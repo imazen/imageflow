@@ -731,16 +731,19 @@ public sealed class RealtimeUpgradeCoordinator : IDisposable
         byte[] sourceBytes = await fetchSourceAsync(ct).ConfigureAwait(false);
         long workingSetEst = await EstimateWorkingSetAsync(sourceBytes, fastEnvelopeJson, ct).ConfigureAwait(false);
 
-        byte[] fastBytes;
+        V2ExecuteOutput fastOut;
         using (SmartEstimateScheduler.Permit _ = await _scheduler
             .AcquireAsync(workingSetEst, isBackgroundUpgrade: false, ct)
             .ConfigureAwait(false))
         {
             using PinnedBufferLease lease = _executor.BufferPool.RentCopy(sourceBytes);
-            fastBytes = await _executor.ExecuteV2ZeroCopyAsync(lease, fastEnvelopeJson, ct).ConfigureAwait(false);
+            fastOut = await _executor.ExecuteV2ZeroCopyWithInfoAsync(lease, fastEnvelopeJson, ct).ConfigureAwait(false);
         }
 
-        string outCt = DetectContentType(fastBytes);
+        byte[] fastBytes = fastOut.Data;
+        // Authoritative MIME from the v2/execute response: with "format":"auto" the fast render's
+        // format is chosen by the engine, so the request alone cannot say what came out.
+        string outCt = fastOut.ContentType;
         string outEtag = ComputeEtag(fastBytes);
         // Persist fast-mode encode to BOTH L1 memory and L2 disk cache under `fastKey`.
         PutMemory(fastKey, new MemEntry(fastBytes, outCt, outEtag, CompressionTier.Realtime));
@@ -863,27 +866,31 @@ public sealed class RealtimeUpgradeCoordinator : IDisposable
                 long estWorkingSet = await EstimateWorkingSetAsync(source, item.ThoroughEnvelopeJson, stop)
                     .ConfigureAwait(false);
 
-                byte[] thoroughBytes;
+                V2ExecuteOutput thoroughOut;
                 using (SmartEstimateScheduler.Permit _ = await _scheduler
                     .AcquireAsync(estWorkingSet, isBackgroundUpgrade: true, stop)
                     .ConfigureAwait(false))
                 {
                     using PinnedBufferLease lease = _executor.BufferPool.RentCopy(source);
-                    thoroughBytes = await _executor
-                        .ExecuteV2ZeroCopyAsync(lease, item.ThoroughEnvelopeJson, stop)
+                    thoroughOut = await _executor
+                        .ExecuteV2ZeroCopyWithInfoAsync(lease, item.ThoroughEnvelopeJson, stop)
                         .ConfigureAwait(false);
                 }
+                byte[] thoroughBytes = thoroughOut.Data;
 
                 // Never regress size: keep thorough bytes if smaller, else promote fast bytes as Optimal.
-                byte[] winningBytes = thoroughBytes.Length < item.RealtimeEncodedLength
-                    ? thoroughBytes
-                    : item.RealtimeEncodedBytes;
-                if (thoroughBytes.Length < item.RealtimeEncodedLength)
+                // The two renders may be different formats (format=auto: fast WebP/JPEG vs thorough
+                // AVIF/JXL), so the winner's Content-Type always comes from the winner's own render;
+                // promoting the smaller fast render keeps its fast-format Content-Type and gets an
+                // ETag computed from those bytes.
+                bool thoroughWins = thoroughBytes.Length < item.RealtimeEncodedLength;
+                byte[] winningBytes = thoroughWins ? thoroughBytes : item.RealtimeEncodedBytes;
+                if (thoroughWins)
                 {
                     Interlocked.Add(ref _upgradesBytesSaved, item.RealtimeEncodedLength - thoroughBytes.Length);
                 }
 
-                string winCt = DetectContentType(winningBytes);
+                string winCt = thoroughWins ? thoroughOut.ContentType : item.ContentType;
                 string winEtag = ComputeEtag(winningBytes);
 
                 // Commit Optimal BEFORE invalidating Fast so concurrent readers NEVER see a miss window!
@@ -965,20 +972,9 @@ public sealed class RealtimeUpgradeCoordinator : IDisposable
         return $"\"{AtomicDiskCache.FormatLowerHex(hash[..16])}\"";
     }
 
-    private static string DetectContentType(byte[] data)
-    {
-        if (data.Length >= 12)
-        {
-            if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) return "image/jpeg";
-            if (data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47) return "image/png";
-            if (data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F'
-                && data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' && data[11] == (byte)'P')
-                return "image/webp";
-            if (data[4] == (byte)'f' && data[5] == (byte)'t' && data[6] == (byte)'y' && data[7] == (byte)'p')
-                return "image/avif";
-        }
-        return "application/octet-stream";
-    }
+    // Disk-cache entries store raw bytes only, so their Content-Type is recovered from the
+    // payload signature (accurate for AVIF vs HEIC vs MP4 brands, JXL codestream + container, ...).
+    private static string DetectContentType(byte[] data) => ImageContentType.Detect(data);
 
     public void Dispose()
     {

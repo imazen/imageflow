@@ -1285,6 +1285,88 @@ pub(crate) fn probe_selected_video_track_descriptor(
     select_video_track_descriptor(&rep.tracks, track_policy)
 }
 
+/// Output format an encode will produce for estimation purposes.
+///
+/// `Exact` is the explicit format, `Keep` the probed source format, and `Auto` the first
+/// candidate (in the engine's preference order) that has a registered still encoder.
+/// Video targets return `None`.
+fn estimate_target_format(
+    engine: &Engine,
+    intent: &zencodecs::engine::OutputIntent,
+    probe: &crate::media::probe::ImageProbe,
+) -> Option<ImageFormat> {
+    let has_encoder =
+        |f: &ImageFormat| engine.codecs().factories::<ImageEncodeRole>(f).next().is_some();
+    match &intent.target {
+        TargetFormat::Exact(f) => Some(*f),
+        TargetFormat::Keep => Some(probe.format),
+        TargetFormat::Auto(prefs) => prefs.formats().iter().copied().find(|f| has_encoder(f)),
+        _ => None,
+    }
+}
+
+/// Follow an encode's upstream chain through geometry nodes to its decode, returning the decode
+/// slot and the output size implied by the probed source size and every geometry step.
+///
+/// Returns `None` for chains containing non-geometry nodes (filters, compositing, canvases),
+/// so callers fall back to the source size, which is never smaller than a constrained output.
+fn still_output_geometry<'j>(
+    job: &'j zenpipe::canonical::CanonicalJob,
+    src: zenpipe::canonical::ImageId,
+    probes: &BTreeMap<&str, crate::media::probe::ImageProbe>,
+) -> Option<(&'j str, (u32, u32))> {
+    use zenpipe::canonical::GeometryOp;
+    let mut steps: Vec<&GeometryOp> = Vec::new();
+    let mut cur = src;
+    let slot = loop {
+        if steps.len() > 256 {
+            return None;
+        }
+        match job.graph().node(cur)? {
+            ImageOp::Decode(dec) => break dec.slot.as_str(),
+            ImageOp::Geometry(g) => {
+                cur = match g {
+                    GeometryOp::Orient { src, .. }
+                    | GeometryOp::Crop { src, .. }
+                    | GeometryOp::Resize { src, .. }
+                    | GeometryOp::Constrain { src, .. }
+                    | GeometryOp::ExtendCanvas { src, .. } => *src,
+                    _ => return None,
+                };
+                steps.push(g);
+            }
+            _ => return None,
+        }
+    };
+    let (mut w, mut h) = probes.get(slot)?.dimensions()?;
+    for g in steps.iter().rev() {
+        (w, h) = match g {
+            GeometryOp::Orient { orientation, .. } => orientation.output_dimensions(w, h),
+            GeometryOp::Crop { rect, .. } => (rect.width, rect.height),
+            GeometryOp::Resize { width, height, .. } => match (*width, *height) {
+                (Some(rw), Some(rh)) => (rw, rh),
+                (Some(rw), None) => {
+                    (rw, ((u64::from(h) * u64::from(rw)) / u64::from(w.max(1))).max(1) as u32)
+                }
+                (None, Some(rh)) => {
+                    (((u64::from(w) * u64::from(rh)) / u64::from(h.max(1))).max(1) as u32, rh)
+                }
+                (None, None) => (w, h),
+            },
+            GeometryOp::Constrain { constraint, .. } => {
+                let layout = constraint.compute(w, h).ok()?;
+                (layout.canvas.width, layout.canvas.height)
+            }
+            GeometryOp::ExtendCanvas { canvas, .. } => (canvas.width, canvas.height),
+            _ => return None,
+        };
+        if w == 0 || h == 0 {
+            return None;
+        }
+    }
+    Some((slot, (w, h)))
+}
+
 /// Compute a non-mutating `v2/estimate` admission report with real [`StartupDependenciesV2`]
 /// derived directly from live route-selected `select_demuxer` and `select_muxer` offers
 /// using the job's actual `TrackPolicy`-selected track, timing policy, publication mode,
@@ -1326,7 +1408,7 @@ pub fn build_estimate_report(
     let probe_limits = ProbeLimits::default();
     let mut random_access_slots = BTreeSet::new();
     let mut slot_tracks: BTreeMap<&str, Vec<InspectTrackV2>> = BTreeMap::new();
-    let mut probed_still_inputs: Vec<(u32, u32, Option<ImageFormat>)> = Vec::new();
+    let mut probed_still_inputs: BTreeMap<&str, crate::media::probe::ImageProbe> = BTreeMap::new();
 
     for &(slot, prefix) in input_prefixes {
         check_stop()?;
@@ -1356,9 +1438,18 @@ pub fn build_estimate_report(
         } else if !prefix.is_empty()
             && let Ok(probed) = engine.probe(prefix, &probe_run)
         {
-            let env = &probed.inspection().envelope;
-            if env.width > 0 && env.height > 0 {
-                probed_still_inputs.push((env.width, env.height, env.image_format));
+            let inspection = probed.inspection();
+            let env = &inspection.envelope;
+            let probe = inspection
+                .image_info
+                .as_ref()
+                .map(crate::media::probe::ImageProbe::from_image_info)
+                .or_else(|| crate::media::probe::probe_image(prefix));
+            if env.width > 0
+                && env.height > 0
+                && let Some(probe) = probe.filter(|p| p.header.is_some())
+            {
+                probed_still_inputs.insert(slot, probe);
             }
         }
     }
@@ -1441,45 +1532,48 @@ pub fn build_estimate_report(
         Some(false)
     };
 
+    // Header-only resource estimate per still output: probed source facts (alpha, bit depth)
+    // drive the working pixel format, the encode's geometry chain drives the output size, and the
+    // encode intent's target format, effort and coding drive the encoder estimate.
     let (estimated_peak_memory_bytes, estimated_working_set_bytes, estimated_pixels) =
         if !probed_still_inputs.is_empty() {
-            let compute = zencodecs::estimate::ComputeEnvironment::conservative();
-            let mut total_pixels: u64 = 0;
+            use crate::media::probe::{estimate_still_job, EncodeEstimateTarget};
+            let total_pixels: u64 = probed_still_inputs
+                .values()
+                .filter_map(|p| p.dimensions())
+                .map(|(w, h)| u64::from(w).saturating_mul(u64::from(h)))
+                .fold(0u64, u64::saturating_add);
             let mut max_working_set: u64 = 0;
             let mut max_peak: u64 = 0;
-
-            for &(w, h, src_fmt) in &probed_still_inputs {
-                let chars = zencodecs::estimate::ImageCharacteristics::new(
-                    w,
-                    h,
-                    zenpixels::PixelFormat::RGBA8_SRGB,
-                );
-                let pixels = u64::from(w).saturating_mul(u64::from(h));
-                total_pixels = total_pixels.saturating_add(pixels);
-                // Native RGB/RGBA intermediate working frame (4 B/px conservative upper bound).
-                let frame_bytes = pixels.saturating_mul(4);
-                let dec_est = src_fmt
-                    .map(|f| zencodecs::estimate::estimate_decode(f, &chars, &compute))
-                    .unwrap_or_else(zencodecs::estimate::ResourceEstimate::unknown);
-                let dec_peak = dec_est.peak_memory_bytes_est().unwrap_or(frame_bytes);
-                let mut job_peak = dec_peak.max(frame_bytes);
-
-                for out_op in job.graph().outputs() {
-                    if let OutputOp::Encode(enc) = out_op
-                        && let TargetFormat::Exact(dst_fmt) = enc.intent.target
-                    {
-                        let qi = zencodecs::QualityIntent::default();
-                        if let Ok(enc_est) = zencodecs::estimate::estimate_encode(
-                            dst_fmt, &qi, None, &chars, &compute,
-                        ) {
-                            let (avg_peak, _) =
-                                zencodecs::estimate::peak_job_bytes(&dec_est, &enc_est, &chars);
-                            job_peak = job_peak.max(avg_peak);
-                        }
-                    }
+            for probe in probed_still_inputs.values() {
+                if let Some(est) = estimate_still_job(probe, None, None) {
+                    max_working_set = max_working_set.max(est.working_set_bytes);
+                    max_peak = max_peak.max(est.peak_memory_bytes);
                 }
-                max_working_set = max_working_set.max(frame_bytes);
-                max_peak = max_peak.max(job_peak);
+            }
+            for out_op in job.graph().outputs() {
+                let OutputOp::Encode(enc) = out_op else { continue };
+                // Non-geometry chains (filters, compositing) fall back to the source size of the
+                // only probed input; with several inputs the owning slot is unknown.
+                let resolved = still_output_geometry(job, enc.src, &probed_still_inputs)
+                    .and_then(|(slot, dims)| probed_still_inputs.get(slot).map(|p| (p, dims)))
+                    .or_else(|| {
+                        let mut it = probed_still_inputs.values();
+                        match (it.next(), it.next()) {
+                            (Some(p), None) => p.dimensions().map(|d| (p, d)),
+                            _ => None,
+                        }
+                    });
+                let Some((probe, out_dims)) = resolved else { continue };
+                let Some(dst_fmt) = estimate_target_format(engine, &enc.intent, probe) else {
+                    continue;
+                };
+                let target = EncodeEstimateTarget::new(dst_fmt, enc.intent.effort)
+                    .with_coding(&enc.intent.coding);
+                if let Some(est) = estimate_still_job(probe, Some(out_dims), Some(&target)) {
+                    max_working_set = max_working_set.max(est.working_set_bytes);
+                    max_peak = max_peak.max(est.peak_memory_bytes);
+                }
             }
 
             (

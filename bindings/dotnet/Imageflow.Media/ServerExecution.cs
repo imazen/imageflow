@@ -820,6 +820,12 @@ public sealed class DedicatedComputePool : IDisposable
 }
 
 /// <summary>Parsed summary of a <c>v2/estimate</c> admission and working-set report.</summary>
+/// <summary>Encoded <c>v2/execute</c> output with its authoritative MIME type.</summary>
+/// <param name="Data">Encoded output bytes.</param>
+/// <param name="ContentType">MIME type reported by <c>v2/execute</c> (or detected from the bytes).</param>
+/// <param name="RawResponseJson">Raw <c>v2/execute</c> response JSON.</param>
+public sealed record V2ExecuteOutput(byte[] Data, string ContentType, string RawResponseJson);
+
 public sealed class V2EstimateSummary
 {
     public long? EstimatedPeakMemoryBytes { get; init; }
@@ -912,16 +918,39 @@ public sealed class ImageflowServerExecutor : IDisposable
         ArgumentNullException.ThrowIfNull(input);
         ArgumentException.ThrowIfNullOrWhiteSpace(v2EnvelopeJson);
 
+        V2ExecuteOutput result = await ExecuteV2ZeroCopyWithInfoAsync(input, v2EnvelopeJson, ct)
+            .ConfigureAwait(false);
+        return result.Data;
+    }
+
+    /// <summary>
+    /// Like <see cref="ExecuteV2ZeroCopyAsync"/>, but also returns the output MIME type reported by
+    /// the <c>v2/execute</c> response. With <c>"format":"auto"</c> the encoder that runs depends on
+    /// <c>"effort"</c> and the source, so this response field, not the request, says which format
+    /// came out. Falls back to <see cref="ImageContentType.Detect"/> when the response omits it.
+    /// </summary>
+    public async Task<V2ExecuteOutput> ExecuteV2ZeroCopyWithInfoAsync(
+        PinnedBufferLease input,
+        string v2EnvelopeJson,
+        CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentException.ThrowIfNullOrWhiteSpace(v2EnvelopeJson);
+
         // Pin borrow BEFORE queueing so even if the caller disposes `input` while waiting,
         // the POH array cannot return to the pool until native ContextDestroy completes!
         (byte[] pinnedBuf, int srcLen) = input.AcquireBorrow();
         try
         {
-            return await _computePool
+            (byte[] data, string respJson) = await _computePool
                 .RunAsync(
                     token => ExecuteV2ZeroCopyCore(pinnedBuf, srcLen, v2EnvelopeJson, token),
                     ct)
                 .ConfigureAwait(false);
+            string contentType = ImageContentType.FromV2ExecuteResponse(respJson)
+                ?? ImageContentType.Detect(data);
+            return new V2ExecuteOutput(data, contentType, respJson);
         }
         finally
         {
@@ -1040,7 +1069,7 @@ public sealed class ImageflowServerExecutor : IDisposable
         }
     }
 
-    private static unsafe byte[] ExecuteV2ZeroCopyCore(
+    private static unsafe (byte[] Data, string ResponseJson) ExecuteV2ZeroCopyCore(
         byte[] pinnedSource,
         int sourceLen,
         string v2EnvelopeJson,
@@ -1074,7 +1103,7 @@ public sealed class ImageflowServerExecutor : IDisposable
             int maxUtf8 = Encoding.UTF8.GetMaxByteCount(v2EnvelopeJson.Length);
             Span<byte> payloadBuf = maxUtf8 <= 2048 ? stackalloc byte[2048] : new byte[maxUtf8];
             int payloadLen = Encoding.UTF8.GetBytes(v2EnvelopeJson, payloadBuf);
-            SendJsonChecked(raw, "v2/execute", V2ExecuteMethod, payloadBuf[..payloadLen], ct);
+            string respJson = SendJsonChecked(raw, "v2/execute", V2ExecuteMethod, payloadBuf[..payloadLen], ct);
 
             if (!Native.ContextGetOutputBufferById(raw, 1, out byte* resPtr, out nuint resLen))
             {
@@ -1085,7 +1114,7 @@ public sealed class ImageflowServerExecutor : IDisposable
             {
                 new ReadOnlySpan<byte>(resPtr, output.Length).CopyTo(output);
             }
-            return output;
+            return (output, respJson);
         }
         finally
         {
