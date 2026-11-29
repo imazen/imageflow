@@ -150,6 +150,9 @@ internal static class WireConstants
     internal const uint NotifyStop = 1u << 1;
     internal const uint NotifyProgress = 1u << 2;
 
+    internal const int LifetimeOutlivesFunctionCall = 0;
+    internal const int LifetimeOutlivesContext = 1;
+
     /// <summary>
     /// Verifies exact managed struct sizes and field offsets match <c>imageflow_stream_v1.h</c>.
     /// </summary>
@@ -252,6 +255,59 @@ internal static unsafe partial class Native
     [LibraryImport(Lib, EntryPoint = "imageflow_stream_job_progress_json_v1")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int ProgressJson(JobHandle job, byte* dst, nuint cap, nuint* needed);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_create")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial nint ContextCreate(uint abiMajor, uint abiMinor);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_destroy")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void ContextDestroy(nint context);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_request_cancellation")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void ContextRequestCancellation(nint context);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_add_input_buffer")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static partial bool ContextAddInputBuffer(
+        nint context,
+        int ioId,
+        byte* buf,
+        nuint len,
+        int lifetime);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_add_output_buffer")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static partial bool ContextAddOutputBuffer(nint context, int ioId);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_get_output_buffer_by_id")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static partial bool ContextGetOutputBufferById(
+        nint context,
+        int ioId,
+        out byte* buf,
+        out nuint len);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_error_code")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int ContextErrorCode(nint context);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_error_as_http_code")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int ContextErrorAsHttpCode(nint context);
+
+    [LibraryImport(Lib, EntryPoint = "imageflow_context_error_write_to_buffer")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static partial bool ContextErrorWriteToBuffer(
+        nint context,
+        byte* buffer,
+        nuint bufferSize,
+        out nuint bytesWritten);
 
     [LibraryImport(Lib, EntryPoint = "imageflow_context_has_error")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]

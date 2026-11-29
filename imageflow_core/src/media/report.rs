@@ -96,6 +96,15 @@ pub struct EstimateReportV2 {
     pub input_bytes: String,
     pub workspace_policy: String,
     pub startup_dependencies: StartupDependenciesV2,
+    /// Header-probed estimated peak memory footprint in bytes (decimal string) for smart scheduling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_peak_memory_bytes: Option<String>,
+    /// Header-probed estimated active pixel working set in bytes (decimal string) for L2/L3 cache budgeting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_working_set_bytes: Option<String>,
+    /// Header-probed estimated total decoded pixels across probed inputs (decimal string).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_pixels: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -1317,6 +1326,7 @@ pub fn build_estimate_report(
     let probe_limits = ProbeLimits::default();
     let mut random_access_slots = BTreeSet::new();
     let mut slot_tracks: BTreeMap<&str, Vec<InspectTrackV2>> = BTreeMap::new();
+    let mut probed_still_inputs: Vec<(u32, u32, Option<ImageFormat>)> = Vec::new();
 
     for &(slot, prefix) in input_prefixes {
         check_stop()?;
@@ -1342,6 +1352,13 @@ pub fn build_estimate_report(
             }
             if let Ok(rep) = inspect_bytes_with_stop(engine, services, prefix, None, false, None) {
                 slot_tracks.insert(slot, rep.tracks);
+            }
+        } else if !prefix.is_empty()
+            && let Ok(probed) = engine.probe(prefix, &probe_run)
+        {
+            let env = &probed.inspection().envelope;
+            if env.width > 0 && env.height > 0 {
+                probed_still_inputs.push((env.width, env.height, env.image_format));
             }
         }
     }
@@ -1424,6 +1441,56 @@ pub fn build_estimate_report(
         Some(false)
     };
 
+    let (estimated_peak_memory_bytes, estimated_working_set_bytes, estimated_pixels) =
+        if !probed_still_inputs.is_empty() {
+            let compute = zencodecs::estimate::ComputeEnvironment::conservative();
+            let mut total_pixels: u64 = 0;
+            let mut max_working_set: u64 = 0;
+            let mut max_peak: u64 = 0;
+
+            for &(w, h, src_fmt) in &probed_still_inputs {
+                let chars = zencodecs::estimate::ImageCharacteristics::new(
+                    w,
+                    h,
+                    zenpixels::PixelFormat::RGBA8_SRGB,
+                );
+                let pixels = u64::from(w).saturating_mul(u64::from(h));
+                total_pixels = total_pixels.saturating_add(pixels);
+                // Native RGB/RGBA intermediate working frame (4 B/px conservative upper bound).
+                let frame_bytes = pixels.saturating_mul(4);
+                let dec_est = src_fmt
+                    .map(|f| zencodecs::estimate::estimate_decode(f, &chars, &compute))
+                    .unwrap_or_else(zencodecs::estimate::ResourceEstimate::unknown);
+                let dec_peak = dec_est.peak_memory_bytes_est().unwrap_or(frame_bytes);
+                let mut job_peak = dec_peak.max(frame_bytes);
+
+                for out_op in job.graph().outputs() {
+                    if let OutputOp::Encode(enc) = out_op
+                        && let TargetFormat::Exact(dst_fmt) = enc.intent.target
+                    {
+                        let qi = zencodecs::QualityIntent::default();
+                        if let Ok(enc_est) = zencodecs::estimate::estimate_encode(
+                            dst_fmt, &qi, None, &chars, &compute,
+                        ) {
+                            let (avg_peak, _) =
+                                zencodecs::estimate::peak_job_bytes(&dec_est, &enc_est, &chars);
+                            job_peak = job_peak.max(avg_peak);
+                        }
+                    }
+                }
+                max_working_set = max_working_set.max(frame_bytes);
+                max_peak = max_peak.max(job_peak);
+            }
+
+            (
+                Some(max_peak.to_string()),
+                Some(max_working_set.to_string()),
+                Some(total_pixels.to_string()),
+            )
+        } else {
+            (None, None, None)
+        };
+
     check_stop()?;
 
     Ok(EstimateReportV2 {
@@ -1440,6 +1507,9 @@ pub fn build_estimate_report(
             needs_patch,
             needs_replay,
         },
+        estimated_peak_memory_bytes,
+        estimated_working_set_bytes,
+        estimated_pixels,
         warnings,
     })
 }

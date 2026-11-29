@@ -17,8 +17,8 @@ pub mod worker;
 
 #[cfg(feature = "streaming-async")]
 pub use async_driver::{
-    AsyncJobHandle, AsyncJobHooks, AsyncProgressMode, AsyncStartError, NOTIFY_EVENT,
-    NOTIFY_PROGRESS, NOTIFY_STOP, NotificationActivator,
+    AsyncJobHandle, AsyncJobHooks, AsyncProgressMode, AsyncStartError, NotificationActivator,
+    NOTIFY_EVENT, NOTIFY_PROGRESS, NOTIFY_STOP,
 };
 pub use bindings::{
     BindingAccess, BindingSpec, FileReadAtSource, IoEvent, IoInput, IoTicket, JobStop,
@@ -240,63 +240,99 @@ pub fn host_services_from_parts(
     services
 }
 
-/// Map a `zenpipe::PipeError` into an Imageflow [`FlowError`] with accurate [`ErrorCategory`].
+/// Format a `whereat::At<E>` error preserving the readable headline, every nested
+/// [`std::error::Error::source`] cause, and the full `whereat` location trace (`{err:?}`).
+fn format_whereat_diagnostic<E: std::error::Error>(err: &whereat::At<E>) -> String {
+    use std::fmt::Write;
+    let mut msg = format!("{err}");
+    let mut source = err.error().source();
+    while let Some(s) = source {
+        let _ = write!(msg, "\n  caused by: {s}");
+        source = s.source();
+    }
+    let debug = format!("{err:?}");
+    if !debug.is_empty() && debug != msg {
+        let _ = write!(msg, "\nwhereat trace:\n{debug}");
+    }
+    msg
+}
+
+/// Construct a [`FlowError`] recording the `#[track_caller]` call site in its location stack.
+#[track_caller]
+fn traced_flow_error(kind: ErrorKind, msg: String) -> FlowError {
+    let loc = std::panic::Location::caller();
+    FlowError::without_location(kind, msg).at(crate::errors::CodeLocation::new(
+        loc.file(),
+        loc.line(),
+        loc.column(),
+    ))
+}
+
+/// Map a `zenpipe::PipeError` into an Imageflow [`FlowError`] with accurate [`ErrorCategory`],
+/// preserving the full `whereat` location trace and nested source chain.
+#[track_caller]
 pub(crate) fn map_pipe_error(err: whereat::At<zenpipe::PipeError>) -> FlowError {
-    let msg = err.to_string();
+    let msg = format_whereat_diagnostic(&err);
     match err.error() {
         zenpipe::PipeError::LimitExceeded(_) => {
-            nerror!(ErrorKind::SizeLimitExceeded, "{}", msg)
+            traced_flow_error(ErrorKind::SizeLimitExceeded, msg)
         }
-        zenpipe::PipeError::Stopped(_) => {
-            nerror!(ErrorKind::OperationCancelled, "{}", msg)
-        }
+        zenpipe::PipeError::Stopped(_) => traced_flow_error(ErrorKind::OperationCancelled, msg),
         zenpipe::PipeError::FormatMismatch { .. } => {
-            nerror!(ErrorKind::Category(crate::ErrorCategory::ActionNotSupported), "{}", msg)
+            traced_flow_error(ErrorKind::Category(crate::ErrorCategory::ActionNotSupported), msg)
         }
         zenpipe::PipeError::DimensionMismatch(_) => {
-            nerror!(ErrorKind::InvalidArgument, "{}", msg)
+            traced_flow_error(ErrorKind::InvalidArgument, msg)
         }
         zenpipe::PipeError::Codec(boxed) => {
             if let Some(eng) = boxed.downcast_ref::<zencodecs::engine::EngineError>() {
                 map_engine_error_ref(eng, &msg)
+            } else if let Some(at_eng) =
+                boxed.downcast_ref::<whereat::At<zencodecs::engine::EngineError>>()
+            {
+                map_engine_error_ref(at_eng.error(), &msg)
             } else {
-                nerror!(ErrorKind::InternalError, "{}", msg)
+                traced_flow_error(ErrorKind::InternalError, msg)
             }
         }
         zenpipe::PipeError::Op(s) => {
             if s.contains("cancelled") || s.contains("Cancelled") {
-                nerror!(ErrorKind::OperationCancelled, "{}", msg)
+                traced_flow_error(ErrorKind::OperationCancelled, msg)
             } else if s.contains("not found") || s.contains("missing") || s.contains("unknown") {
-                nerror!(ErrorKind::InvalidArgument, "{}", msg)
+                traced_flow_error(ErrorKind::InvalidArgument, msg)
             } else if s.contains("unsupported") || s.contains("Unsupported") || s.contains("policy")
             {
-                nerror!(ErrorKind::Category(crate::ErrorCategory::ActionNotSupported), "{}", msg)
+                traced_flow_error(
+                    ErrorKind::Category(crate::ErrorCategory::ActionNotSupported),
+                    msg,
+                )
             } else if s.contains("limit") || s.contains("exceeds") || s.contains("budget") {
-                nerror!(ErrorKind::SizeLimitExceeded, "{}", msg)
+                traced_flow_error(ErrorKind::SizeLimitExceeded, msg)
             } else {
-                nerror!(ErrorKind::InvalidOperation, "{}", msg)
+                traced_flow_error(ErrorKind::InvalidOperation, msg)
             }
         }
-        _ => nerror!(ErrorKind::InternalError, "{}", msg),
+        _ => traced_flow_error(ErrorKind::InternalError, msg),
     }
 }
 
-/// Map a `zencodecs::engine::EngineError` into an Imageflow [`FlowError`].
+/// Map a `zencodecs::engine::EngineError` into an Imageflow [`FlowError`], preserving its
+/// `whereat` location trace and nested source chain.
+#[track_caller]
 pub(crate) fn map_engine_error(err: whereat::At<zencodecs::engine::EngineError>) -> FlowError {
-    let msg = err.to_string();
+    let msg = format_whereat_diagnostic(&err);
     map_engine_error_ref(err.error(), &msg)
 }
 
+#[track_caller]
 pub(crate) fn map_engine_error_ref(err: &zencodecs::engine::EngineError, msg: &str) -> FlowError {
     use zencodecs::engine::Failure;
-    match err.failure() {
-        Failure::Stopped(_) => nerror!(ErrorKind::OperationCancelled, "{}", msg),
-        Failure::ResourceLimit => nerror!(ErrorKind::SizeLimitExceeded, "{}", msg),
-        Failure::InvalidRequest => nerror!(ErrorKind::InvalidArgument, "{}", msg),
-        Failure::InvalidData | Failure::UnrecognizedFormat => {
-            nerror!(ErrorKind::ImageDecodingError, "{}", msg)
-        }
-        Failure::Io => nerror!(ErrorKind::DecodingIoError, "{}", msg),
+    let kind = match err.failure() {
+        Failure::Stopped(_) => ErrorKind::OperationCancelled,
+        Failure::ResourceLimit => ErrorKind::SizeLimitExceeded,
+        Failure::InvalidRequest => ErrorKind::InvalidArgument,
+        Failure::InvalidData | Failure::UnrecognizedFormat => ErrorKind::ImageDecodingError,
+        Failure::Io => ErrorKind::DecodingIoError,
         Failure::TargetUnmet
         | Failure::PolicyRefusal
         | Failure::UnsupportedEffect
@@ -305,13 +341,12 @@ pub(crate) fn map_engine_error_ref(err: &zencodecs::engine::EngineError, msg: &s
         | Failure::DeniedFormat(_)
         | Failure::MissingCms
         | Failure::UnknownInterpretation => {
-            nerror!(ErrorKind::Category(crate::ErrorCategory::ActionNotSupported), "{}", msg)
+            ErrorKind::Category(crate::ErrorCategory::ActionNotSupported)
         }
-        Failure::BackendFailure | Failure::CorruptOutput => {
-            nerror!(ErrorKind::InternalError, "{}", msg)
-        }
-        _ => nerror!(ErrorKind::InternalError, "{}", msg),
-    }
+        Failure::BackendFailure | Failure::CorruptOutput => ErrorKind::InternalError,
+        _ => ErrorKind::InternalError,
+    };
+    traced_flow_error(kind, msg.to_string())
 }
 
 fn min_opt_u32(a: Option<u32>, b: Option<u32>) -> Option<u32> {
@@ -327,5 +362,97 @@ fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
         (Some(x), Some(y)) => Some(x.min(y)),
         (Some(x), None) | (None, Some(x)) => Some(x),
         (None, None) => None,
+    }
+}
+
+#[cfg(test)]
+mod whereat_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn map_pipe_error_preserves_whereat_trace_and_caller_location() {
+        let pipe_err =
+            whereat::At::wrap(zenpipe::PipeError::LimitExceeded("max memory exceeded".into()))
+                .at()
+                .at();
+        let flow_err = map_pipe_error(pipe_err);
+        assert_eq!(flow_err.kind, ErrorKind::SizeLimitExceeded);
+        assert!(
+            flow_err.message.contains("max memory exceeded"),
+            "headline lost: {}",
+            flow_err.message
+        );
+        assert!(
+            flow_err.message.contains("whereat trace:") && flow_err.message.contains("mod.rs"),
+            "whereat trace lost: {}",
+            flow_err.message
+        );
+        assert!(!flow_err.at.is_empty(), "caller CodeLocation should be recorded");
+    }
+
+    #[test]
+    fn map_engine_error_preserves_whereat_trace_and_classifies_decoding_error() {
+        let eng_err = whereat::At::wrap(zencodecs::engine::EngineError::simple(
+            zencodecs::engine::Stage::Inspect,
+            zencodecs::engine::Failure::UnrecognizedFormat,
+            "not an image",
+        ))
+        .at();
+        let flow_err = map_engine_error(eng_err);
+        assert_eq!(flow_err.kind, ErrorKind::ImageDecodingError);
+        assert!(flow_err.message.contains("not an image"));
+        assert!(
+            flow_err.message.contains("whereat trace:") && flow_err.message.contains("mod.rs"),
+            "whereat trace lost: {}",
+            flow_err.message
+        );
+    }
+
+    #[test]
+    fn alloc_exhaustion_max_memory_limit_and_estimate_report() {
+        // Encode a real valid 32x32 RGB PNG in memory via the png crate
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 32, 32);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().expect("png header");
+            let pixels = vec![128u8; 32 * 32 * 3];
+            writer.write_image_data(&pixels).expect("png data");
+        }
+
+        // 1. Verify v2/estimate reports real header-probed working set & pixels
+        {
+            let mut ctx = crate::Context::create().expect("context");
+            ctx.set_input_registration_deferred(true);
+            ctx.add_input_vector(0, png_bytes.clone()).expect("input");
+            let env = br#"{"inputs":{"in":0},"outputs":{"out":1},"pipeline":{"steps":[{"decode":{"input":"in"}},{"encode":{"output":"out","format":"webp"}}]}}"#;
+            let (resp, res) = ctx.message("v2/estimate", env);
+            res.expect("v2/estimate should succeed");
+            let v: serde_json::Value =
+                serde_json::from_slice(&resp.response_json).expect("valid json");
+            assert_eq!(v["data"]["estimated_pixels"], "1024");
+            let ws: u64 = v["data"]["estimated_working_set_bytes"]
+                .as_str()
+                .expect("estimated_working_set_bytes")
+                .parse()
+                .expect("u64");
+            assert!(ws >= 32 * 32 * 4, "working set too small: {ws}");
+        }
+
+        // 2. Verify tight max_memory_bytes exhaustion rejects cleanly with SizeLimitExceeded + whereat trace
+        let mut ctx = crate::Context::create().expect("context");
+        ctx.set_input_registration_deferred(true);
+        ctx.add_input_vector(0, png_bytes).expect("input");
+        ctx.add_output_buffer(1).expect("output");
+        let env = br#"{"inputs":{"in":0},"outputs":{"out":1},"limits":{"max_memory_bytes":16},"pipeline":{"steps":[{"decode":{"input":"in"}},{"encode":{"output":"out","format":"webp"}}]}}"#;
+        let (_resp, res) = ctx.message("v2/execute", env);
+        let err = res.expect_err("tight max_memory_bytes must reject cleanly without OOM/panic");
+        assert_eq!(err.kind, ErrorKind::SizeLimitExceeded, "got: {:?}", err);
+        assert!(
+            err.message.contains("whereat trace:"),
+            "expected whereat trace in exhaustion error, got: {}",
+            err.message
+        );
     }
 }
