@@ -2712,8 +2712,9 @@ mod media_impl {
             ));
         }
         match &fmt.color {
-            ColorSpace::Rgb { primaries, transfer, range, alpha, white } => {
-                if *primaries == Primaries::Unknown || *transfer == Transfer::Unknown {
+            ColorSpace::Rgb { transfer, range, alpha, white, .. }
+            | ColorSpace::RgbCustom { transfer, range, alpha, white, .. } => {
+                if fmt.color.primaries() == Some(Primaries::Unknown) || *transfer == Transfer::Unknown {
                     return Err(nerror!(
                         ErrorKind::Category(ErrorCategory::ActionNotSupported),
                         "v2/compare refuses unresolved/unknown RGB color interpretation on {}",

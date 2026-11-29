@@ -93,8 +93,8 @@ zenbitmaps = { version = "0.2.0", features = ["bmp", "zencodec"], optional = tru
 mozjpeg-rs = { version = "0.9.2", optional = true, default-features = false, features = ["zencodec"] }
 
 # --- Modern canonical pipeline, video media, sans-I/O & async streaming (all opt-in) ---
-zenpipe = { git = "https://github.com/imazen/zenpipe", rev = "07885b2e21a1032d2eee10e51e509b163b09373c", optional = true, default-features = false }
-zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "07885b2e21a1032d2eee10e51e509b163b09373c", optional = true, default-features = false }
+zenpipe = { git = "https://github.com/imazen/zenpipe", rev = "53db4f610e69663bdf9ea08d16733897dec6a729", optional = true, default-features = false }
+zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "53db4f610e69663bdf9ea08d16733897dec6a729", optional = true, default-features = false }
 zencodec-media = { version = "0.2.0", optional = true, default-features = false }
 zencodec-io = { version = "0.2.0", optional = true, default-features = false }
 how-far-along = { version = "0.1.0", optional = true }
