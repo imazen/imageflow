@@ -64,7 +64,7 @@ zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdba
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "e1c366b089b29511ef66f1b5af5d9e208dbff5d1" }
 
 [patch."https://github.com/imazen/zenlayout.git"]
-zenlayout = { git = "https://github.com/imazen/zenpipe", rev = "07885b2e21a1032d2eee10e51e509b163b09373c" }
+zenlayout = { git = "https://github.com/imazen/zenpipe", rev = "952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b" }
 # load_image.git = "https://gitlab.com/lilith6/load_image.git"
 # TODO(rgb-0.8.91): Uncomment when rgb 0.8.91+ is published to crates.io
 # This enables: root-level BGR8/BGRA8/RGB8/RGBA8 exports, Gray_v09 compat type,

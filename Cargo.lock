@@ -4488,7 +4488,7 @@ dependencies = [
 [[package]]
 name = "zencodecs"
 version = "0.1.0"
-source = "git+https://github.com/imazen/zenpipe?rev=07885b2e21a1032d2eee10e51e509b163b09373c#07885b2e21a1032d2eee10e51e509b163b09373c"
+source = "git+https://github.com/imazen/zenpipe?rev=952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b#952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b"
 dependencies = [
  "butteraugli",
  "bytemuck",
@@ -4530,7 +4530,7 @@ dependencies = [
 [[package]]
 name = "zenfilters"
 version = "0.1.1"
-source = "git+https://github.com/imazen/zenpipe?rev=07885b2e21a1032d2eee10e51e509b163b09373c#07885b2e21a1032d2eee10e51e509b163b09373c"
+source = "git+https://github.com/imazen/zenpipe?rev=952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b#952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b"
 dependencies = [
  "archmage 0.9.33",
  "bytemuck",
@@ -4671,7 +4671,7 @@ dependencies = [
 [[package]]
 name = "zenlayout"
 version = "0.2.2"
-source = "git+https://github.com/imazen/zenpipe?rev=07885b2e21a1032d2eee10e51e509b163b09373c#07885b2e21a1032d2eee10e51e509b163b09373c"
+source = "git+https://github.com/imazen/zenpipe?rev=952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b#952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b"
 dependencies = [
  "num-traits",
  "whereat",
@@ -4719,7 +4719,7 @@ dependencies = [
 [[package]]
 name = "zenpipe"
 version = "0.1.0"
-source = "git+https://github.com/imazen/zenpipe?rev=07885b2e21a1032d2eee10e51e509b163b09373c#07885b2e21a1032d2eee10e51e509b163b09373c"
+source = "git+https://github.com/imazen/zenpipe?rev=952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b#952b8bf84a29ca9d83a935ecb99a1f2d408d8d4b"
 dependencies = [
  "bytemuck",
  "enough",
