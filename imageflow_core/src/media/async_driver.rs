@@ -14,7 +14,7 @@
 //! - Invokes `release_user()` EXACTLY ONCE strictly AFTER both the worker AND the notifier
 //!   task have exited on BOTH normal and exceptional unwind paths.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -76,71 +76,46 @@ struct PendingOutputSnapshot {
     bytes: Vec<u8>,
 }
 
-struct ReplyCompletion {
-    result: Mutex<Option<std::result::Result<(), SessionError>>>,
-    cv: Condvar,
-}
-
-impl ReplyCompletion {
-    fn new() -> Self {
-        Self { result: Mutex::new(None), cv: Condvar::new() }
-    }
-
-    fn complete(&self, res: std::result::Result<(), SessionError>) {
-        let mut g = match self.result.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        if g.is_none() {
-            *g = Some(res);
-            self.cv.notify_all();
-        }
-    }
-
-    fn wait(&self) -> std::result::Result<(), SessionError> {
-        let mut g = match self.result.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        loop {
-            if let Some(res) = g.take() {
-                return res;
-            }
-            g = match self.cv.wait(g) {
-                Ok(guard) => guard,
-                Err(p) => p.into_inner(),
-            };
-        }
-    }
-}
-
-/// Unwind-safe guard around an in-flight `ReplyCompletion` taken from `MailboxState` so even
+/// Unwind-safe guard around an in-flight reply taken from `MailboxState` so even
 /// if `session.reply(...)` unwinds, `reply_in_flight` is cleared (strictly AFTER the reply's
 /// `OwnedReply` buffer drops!) and the waiting caller is ALWAYS woken immediately!
 struct InFlightReplyGuard<'a> {
     state: &'a Mutex<MailboxState>,
-    completion: Option<Arc<ReplyCompletion>>,
+    reply_cv: &'a Condvar,
+    ticket: IoTicket,
+    completed: bool,
 }
 
 impl<'a> InFlightReplyGuard<'a> {
-    fn new(state: &'a Mutex<MailboxState>, completion: Arc<ReplyCompletion>) -> Self {
-        Self { state, completion: Some(completion) }
+    fn new(state: &'a Mutex<MailboxState>, reply_cv: &'a Condvar, ticket: IoTicket) -> Self {
+        Self { state, reply_cv, ticket, completed: false }
     }
 
-    fn complete(mut self, res: std::result::Result<(), SessionError>) {
-        if let Some(c) = self.completion.take() {
-            c.complete(res);
-        }
+    fn mark_completed_under_lock(
+        mut self,
+        g: &mut MailboxState,
+        res: std::result::Result<(), SessionError>,
+    ) {
+        g.reply_in_flight = false;
+        g.reply_result = Some((self.ticket, res));
+        self.completed = true;
     }
 }
 
 impl Drop for InFlightReplyGuard<'_> {
     fn drop(&mut self) {
-        if let Some(c) = self.completion.take() {
-            state_lock(self.state).reply_in_flight = false;
-            c.complete(Err(SessionError::Internal(
-                "async worker unwound while applying reply".to_string(),
-            )));
+        if !self.completed {
+            {
+                let mut g = state_lock(self.state);
+                g.reply_in_flight = false;
+                g.reply_result = Some((
+                    self.ticket,
+                    Err(SessionError::Internal(
+                        "async worker unwound while applying reply".to_string(),
+                    )),
+                ));
+            }
+            self.reply_cv.notify_all();
         }
     }
 }
@@ -148,18 +123,25 @@ impl Drop for InFlightReplyGuard<'_> {
 struct ReplyEnvelope {
     ticket: IoTicket,
     kind: OwnedReply,
-    completion: Arc<ReplyCompletion>,
 }
 
 enum OwnedReply {
     Bytes(Vec<u8>),
-    End { total_len: Option<u64> },
+    End {
+        total_len: Option<u64>,
+    },
     Length(u64),
     UnknownLength,
-    Ack { bytes: u64 },
+    Ack {
+        bytes: u64,
+    },
     Aborted,
     /// Inline fixed-size diagnostic buffer (zero heap allocation for IoError diagnostics).
-    IoError { accepted_prefix: Option<u64>, diagnostic: [u8; 512], diagnostic_len: u16 },
+    IoError {
+        accepted_prefix: Option<u64>,
+        diagnostic: [u8; 512],
+        diagnostic_len: u16,
+    },
 }
 
 struct MailboxState {
@@ -167,11 +149,35 @@ struct MailboxState {
     pending_output: Option<PendingOutputSnapshot>,
     terminal_json: Option<Vec<u8>>,
     incoming_reply: Option<ReplyEnvelope>,
+    /// Keyed by strictly monotonic `IoTicket` (zero per-reply `Arc<Mutex<Condvar>>` allocation).
+    reply_result: Option<(IoTicket, std::result::Result<(), SessionError>)>,
+    /// Single reusable transport scratch buffer (`capacity <= transport_cap`), shared across
+    /// mutually-exclusive `OwnedReply::Bytes` and `PendingOutputSnapshot` (already reserved inside
+    /// `MediaSession::live_mem_bytes` via `reserve_async_transport_budget`).
+    reusable_transport_buf: Vec<u8>,
+    transport_cap: usize,
     /// True from the instant the worker takes `incoming_reply` until the reply's owned buffer
-    /// has been applied AND dropped, preventing concurrent Rust callers from allocating a second
-    /// transport buffer against the single reserved transport slot!
+    /// has been applied AND recycled/dropped, preventing concurrent Rust callers from allocating
+    /// a second transport buffer against the single reserved transport slot!
     reply_in_flight: bool,
     worker_done: bool,
+}
+
+impl MailboxState {
+    fn recycle_transport_buf(&mut self, mut buf: Vec<u8>) {
+        buf.clear();
+        if buf.capacity() <= self.transport_cap
+            && buf.capacity() > self.reusable_transport_buf.capacity()
+        {
+            self.reusable_transport_buf = buf;
+        }
+    }
+
+    fn clear_pending_output(&mut self) {
+        if let Some(snap) = self.pending_output.take() {
+            self.recycle_transport_buf(snap.bytes);
+        }
+    }
 }
 
 /// Lock-free notification coalescer owned by ONE dedicated Tokio notification task.
@@ -244,6 +250,7 @@ impl ReleaseOnce {
 struct JobFinalizer {
     rt_handle: tokio::runtime::Handle,
     state: Arc<Mutex<MailboxState>>,
+    reply_cv: Arc<Condvar>,
     notifier: Arc<NotifierDispatch>,
     notifier_handle: Option<tokio::task::JoinHandle<()>>,
     release: Arc<ReleaseOnce>,
@@ -266,14 +273,16 @@ impl JobFinalizer {
     }
 
     fn wake_pending_reply(&self) {
-        let pending = {
+        {
             let mut g = state_lock(&self.state);
             g.worker_done = true;
-            g.incoming_reply.take()
-        };
-        if let Some(env) = pending {
-            env.completion.complete(Err(SessionError::Closed));
+            g.clear_pending_output();
+            g.reusable_transport_buf = Vec::new();
+            if let Some(env) = g.incoming_reply.take() {
+                g.reply_result = Some((env.ticket, Err(SessionError::Closed)));
+            }
         }
+        self.reply_cv.notify_all();
     }
 }
 
@@ -332,6 +341,7 @@ impl Drop for NotificationActivator {
 /// `release` exactly once.
 pub struct AsyncJobHandle {
     state: Arc<Mutex<MailboxState>>,
+    reply_cv: Arc<Condvar>,
     stop: JobStop,
     reply_wake: Arc<Notify>,
     notifier: Arc<NotifierDispatch>,
@@ -365,8 +375,10 @@ impl AsyncJobHandle {
         session: MediaSession,
         hooks: AsyncJobHooks,
         deadline: Option<Duration>,
-    ) -> std::result::Result<(Self, NotificationActivator), (AsyncStartError, MediaSession, AsyncJobHooks)>
-    {
+    ) -> std::result::Result<
+        (Self, NotificationActivator),
+        (AsyncStartError, MediaSession, AsyncJobHooks),
+    > {
         Self::start_paused_with_progress(session, hooks, deadline, AsyncProgressMode::Disabled)
     }
 
@@ -376,8 +388,10 @@ impl AsyncJobHandle {
         hooks: AsyncJobHooks,
         deadline: Option<Duration>,
         progress_mode: AsyncProgressMode,
-    ) -> std::result::Result<(Self, NotificationActivator), (AsyncStartError, MediaSession, AsyncJobHooks)>
-    {
+    ) -> std::result::Result<
+        (Self, NotificationActivator),
+        (AsyncStartError, MediaSession, AsyncJobHooks),
+    > {
         let handle = Self::start_internal(session, hooks, deadline, false, progress_mode)?;
         let activator = NotificationActivator { notifier: Arc::clone(&handle.notifier) };
         Ok((handle, activator))
@@ -427,8 +441,7 @@ impl AsyncJobHandle {
         }
 
         // Unify caller deadline and session deadline onto ONE single absolute monotonic `Instant`!
-        let caller_deadline_at =
-            deadline.and_then(|d| std::time::Instant::now().checked_add(d));
+        let caller_deadline_at = deadline.and_then(|d| std::time::Instant::now().checked_add(d));
         let effective_deadline_at = match (caller_deadline_at, session.deadline_at()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) | (None, Some(a)) => Some(a),
@@ -475,6 +488,7 @@ impl AsyncJobHandle {
         // permanently inside `MediaSession::live_mem_bytes` so async `PendingOutputSnapshot` and
         // `OwnedReply::Bytes` NEVER overlap past `max_memory_bytes`!
         plan.reserve_async_transport_budget();
+        let transport_cap = plan.transport_cap();
 
         let release_once = Arc::new(ReleaseOnce::new(hooks.release));
         let notify_fn = hooks.notify;
@@ -483,9 +497,13 @@ impl AsyncJobHandle {
             pending_output: None,
             terminal_json: None,
             incoming_reply: None,
+            reply_result: None,
+            reusable_transport_buf: Vec::new(),
+            transport_cap,
             reply_in_flight: false,
             worker_done: false,
         }));
+        let reply_cv = Arc::new(Condvar::new());
         let reply_wake = Arc::new(Notify::new());
 
         // Wire lock-free stop hook: NEVER invokes host callback synchronously!
@@ -502,6 +520,7 @@ impl AsyncJobHandle {
         let resident_permits = rt.resident_permits();
         let compute_permits = rt.compute_permits();
         let w_state = Arc::clone(&state);
+        let w_reply_cv = Arc::clone(&reply_cv);
         let w_stop = stop.clone();
         let w_reply_wake = Arc::clone(&reply_wake);
         let w_notif = Arc::clone(&notifier);
@@ -551,6 +570,7 @@ impl AsyncJobHandle {
             let finalizer = JobFinalizer {
                 rt_handle: coord_rt_handle,
                 state: Arc::clone(&w_state),
+                reply_cv: Arc::clone(&w_reply_cv),
                 notifier: Arc::clone(&w_notif),
                 notifier_handle: Some(notifier_handle),
                 release: Arc::clone(&w_release),
@@ -573,6 +593,7 @@ impl AsyncJobHandle {
 
             // Construct and drive thread-affine session on one 2 MiB-stack worker thread.
             let b_state = Arc::clone(&w_state);
+            let b_reply_cv = Arc::clone(&w_reply_cv);
             let b_notif = Arc::clone(&w_notif);
             let b_stop = w_stop.clone();
             let b_reply_wake = Arc::clone(&w_reply_wake);
@@ -583,6 +604,7 @@ impl AsyncJobHandle {
                 drive_session_worker(
                     session,
                     &b_state,
+                    &b_reply_cv,
                     &b_stop,
                     &b_reply_wake,
                     &b_notif,
@@ -596,27 +618,29 @@ impl AsyncJobHandle {
             }
 
             if final_session_res.is_err() {
-                let pending = {
+                {
                     let mut g = state_lock(&w_state);
                     if !g.worker_done {
                         g.visible_event = Some(IoEvent::Failed {
                             category: ErrorCategory::InternalError,
                             cause: StopCause::None,
                         });
-                        g.pending_output = None;
+                        g.clear_pending_output();
+                        g.reusable_transport_buf = Vec::new();
                         g.terminal_json = Some(
                             br#"{"version":2,"success":false,"category":18,"stop_reason":0,"message":"async worker panicked","publications":[]}"#
                                 .to_vec(),
                         );
                         g.worker_done = true;
                     }
-                    g.incoming_reply.take()
-                };
-                if let Some(env) = pending {
-                    env.completion.complete(Err(SessionError::Internal(
-                        "async worker panicked".to_string(),
-                    )));
+                    if let Some(env) = g.incoming_reply.take() {
+                        g.reply_result = Some((
+                            env.ticket,
+                            Err(SessionError::Internal("async worker panicked".to_string())),
+                        ));
+                    }
                 }
+                w_reply_cv.notify_all();
                 w_notif.signal(NOTIFY_EVENT);
             }
 
@@ -624,7 +648,7 @@ impl AsyncJobHandle {
             finalizer.finish_quiesced().await;
         });
 
-        Ok(Self { state, stop, reply_wake, notifier, progress: progress_observer })
+        Ok(Self { state, reply_cv, stop, reply_wake, notifier, progress: progress_observer })
     }
 
     /// Non-blocking poll for the currently published event (`None` => `IFX_WOULD_BLOCK`).
@@ -665,8 +689,11 @@ impl AsyncJobHandle {
     /// - Never runs codec compute before returning: the worker validates the reply immediately
     ///   and signals this reply's dedicated completion latch before acquiring a compute permit
     ///   for the next `session.next` burst.
-    pub fn reply(&self, ticket: IoTicket, reply: Reply<'_>) -> std::result::Result<(), SessionError> {
-        let completion = Arc::new(ReplyCompletion::new());
+    pub fn reply(
+        &self,
+        ticket: IoTicket,
+        reply: Reply<'_>,
+    ) -> std::result::Result<(), SessionError> {
         {
             let mut g = state_lock(&self.state);
             if g.worker_done
@@ -687,15 +714,16 @@ impl AsyncJobHandle {
                 return Err(SessionError::StaleTicket);
             }
             if g.incoming_reply.is_some() || g.reply_in_flight {
-                return Err(SessionError::InvalidArgument("reply already pending or in flight".into()));
+                return Err(SessionError::InvalidArgument(
+                    "reply already pending or in flight".into(),
+                ));
             }
 
-            // Pre-validate byte length against active transfer credit BEFORE cloning bytes!
+            // Pre-validate byte length against active transfer credit BEFORE copying bytes!
             if let Reply::Bytes(b) = reply {
                 let max_allowed = match active_ev {
                     IoEvent::NeedInput {
-                        request: IoInput::AtLeast { max_transfer, .. },
-                        ..
+                        request: IoInput::AtLeast { max_transfer, .. }, ..
                     } => max_transfer as usize,
                     IoEvent::NeedInput { request: IoInput::Range { len, .. }, .. } => len as usize,
                     _ => {
@@ -715,11 +743,18 @@ impl AsyncJobHandle {
 
             let owned = match reply {
                 Reply::Bytes(b) => {
-                    // Exact-capacity allocation bounded by active credit (<= reserved transport_cap).
-                    let mut owned_bytes = Vec::new();
-                    owned_bytes.try_reserve_exact(b.len()).map_err(|_| {
-                        SessionError::ResourceLimit("async reply bytes reserve failed".into())
-                    })?;
+                    // Reuse the single bounded transport scratch buffer (`capacity <= transport_cap`)
+                    // so streaming input chunks incur zero per-chunk malloc/free churn!
+                    let mut owned_bytes = std::mem::take(&mut g.reusable_transport_buf);
+                    owned_bytes.clear();
+                    if owned_bytes.capacity() < b.len() {
+                        if owned_bytes.try_reserve_exact(b.len()).is_err() {
+                            g.recycle_transport_buf(owned_bytes);
+                            return Err(SessionError::ResourceLimit(
+                                "async reply bytes reserve failed".into(),
+                            ));
+                        }
+                    }
                     owned_bytes.extend_from_slice(b);
                     OwnedReply::Bytes(owned_bytes)
                 }
@@ -740,13 +775,27 @@ impl AsyncJobHandle {
                 }
             };
 
-            g.incoming_reply =
-                Some(ReplyEnvelope { ticket, kind: owned, completion: Arc::clone(&completion) });
+            g.reply_result = None;
+            g.incoming_reply = Some(ReplyEnvelope { ticket, kind: owned });
         }
 
-        // Wake worker outside MailboxState mutex, then wait on this reply's dedicated completion!
+        // Wake worker outside MailboxState mutex, then wait for this ticket's completion!
         self.reply_wake.notify_waiters();
-        completion.wait()
+        let mut g = state_lock(&self.state);
+        loop {
+            if let Some((t, _)) = g.reply_result
+                && t == ticket
+            {
+                return g.reply_result.take().expect("checked Some").1;
+            }
+            if g.worker_done && g.incoming_reply.is_none() && !g.reply_in_flight {
+                return Err(SessionError::Closed);
+            }
+            g = match self.reply_cv.wait(g) {
+                Ok(guard) => guard,
+                Err(p) => p.into_inner(),
+            };
+        }
     }
 
     /// Copy finalized terminal JSON into an owned vector if terminal (`None` => `WOULD_BLOCK`).
@@ -754,6 +803,21 @@ impl AsyncJobHandle {
     pub fn result_json_cloned(&self) -> Option<Vec<u8>> {
         let g = state_lock(&self.state);
         g.terminal_json.clone()
+    }
+
+    /// Copy finalized terminal JSON directly into `dst` with zero intermediate `Vec` clone
+    /// (`None` => `WOULD_BLOCK`, `Some(Err(needed))` => `BUFFER_TOO_SMALL`).
+    #[doc(hidden)]
+    pub fn copy_result_json(&self, dst: &mut [u8]) -> Option<std::result::Result<usize, usize>> {
+        let g = state_lock(&self.state);
+        let bytes = g.terminal_json.as_deref()?;
+        if dst.len() < bytes.len() {
+            return Some(Err(bytes.len()));
+        }
+        if !bytes.is_empty() {
+            dst[..bytes.len()].copy_from_slice(bytes);
+        }
+        Some(Ok(bytes.len()))
     }
 
     /// Thread-safe instant cancellation (may race any driver call and may be called safely
@@ -777,8 +841,16 @@ async fn acquire_permit_or_stop(
     wake: &Notify,
 ) -> Option<tokio::sync::OwnedSemaphorePermit> {
     use std::future::Future as _;
-    let mut acq = Box::pin(Arc::clone(sem).acquire_owned());
-    let mut stopped = Box::pin(wait_until_stopped(stop, wake));
+    if stop.is_stopped() {
+        return None;
+    }
+    if let Ok(permit) = Arc::clone(sem).try_acquire_owned() {
+        return Some(permit);
+    }
+    let acq = Arc::clone(sem).acquire_owned();
+    let stopped = wait_until_stopped(stop, wake);
+    tokio::pin!(acq);
+    tokio::pin!(stopped);
     std::future::poll_fn(|cx| {
         if stop.is_stopped() {
             return std::task::Poll::Ready(None);
@@ -814,6 +886,7 @@ fn state_lock(m: &Mutex<MailboxState>) -> std::sync::MutexGuard<'_, MailboxState
 fn drive_session_worker(
     mut session: MediaSession,
     state: &Mutex<MailboxState>,
+    reply_cv: &Condvar,
     stop: &JobStop,
     reply_wake: &Notify,
     notifier: &NotifierDispatch,
@@ -823,29 +896,34 @@ fn drive_session_worker(
 
     loop {
         // Acquire compute permit ONLY for this bounded `session.next` burst — immediately
-        // dropped before waiting for host input or output ACK!
+        // dropped before waiting for host input or output ACK! Fast-path uncontended permits
+        // without entering `rt_handle.block_on(...)`!
         let ev = {
-            let _compute_permit =
-                rt_handle.block_on(acquire_permit_or_stop(compute_permits, stop, reply_wake));
+            let _compute_permit = if stop.is_stopped() {
+                None
+            } else if let Ok(p) = Arc::clone(compute_permits).try_acquire_owned() {
+                Some(p)
+            } else {
+                rt_handle.block_on(acquire_permit_or_stop(compute_permits, stop, reply_wake))
+            };
             match session.next(WorkQuota::DEFAULT) {
                 Ok(ev) => ev,
                 Err(e) => {
-                    let term_ev = session.fail_unpublished_ticket(
-                        ErrorCategory::InternalError,
-                        format!("{e:?}"),
-                    );
+                    let term_ev = session
+                        .fail_unpublished_ticket(ErrorCategory::InternalError, format!("{e:?}"));
                     let json = session.result_json().map(|b| b.to_vec());
-                    let pending = {
+                    {
                         let mut g = state_lock(state);
                         g.visible_event = Some(term_ev);
-                        g.pending_output = None;
+                        g.clear_pending_output();
+                        g.reusable_transport_buf = Vec::new();
                         g.terminal_json = json;
                         g.worker_done = true;
-                        g.incoming_reply.take()
-                    };
-                    if let Some(env) = pending {
-                        env.completion.complete(Err(SessionError::Closed));
+                        if let Some(env) = g.incoming_reply.take() {
+                            g.reply_result = Some((env.ticket, Err(SessionError::Closed)));
+                        }
                     }
+                    reply_cv.notify_all();
                     notifier.signal(NOTIFY_EVENT);
                     return;
                 }
@@ -856,43 +934,45 @@ fn drive_session_worker(
             IoEvent::Yield => continue,
             IoEvent::Complete | IoEvent::Failed { .. } => {
                 let json = session.result_json().map(|b| b.to_vec());
-                let pending = {
+                {
                     let mut g = state_lock(state);
                     g.visible_event = Some(ev);
-                    g.pending_output = None;
+                    g.clear_pending_output();
+                    g.reusable_transport_buf = Vec::new();
                     g.terminal_json = json;
                     g.worker_done = true;
-                    g.incoming_reply.take()
-                };
-                if let Some(env) = pending {
-                    env.completion.complete(Err(SessionError::Closed));
+                    if let Some(env) = g.incoming_reply.take() {
+                        g.reply_result = Some((env.ticket, Err(SessionError::Closed)));
+                    }
                 }
+                reply_cv.notify_all();
                 notifier.signal(NOTIFY_EVENT);
                 return;
             }
             IoEvent::Output { ticket, len, .. } | IoEvent::Patch { ticket, len, .. } => {
-                // Exact-capacity snapshot bounded strictly by `transfer_max <= reserved transport_cap`
-                // and mutually exclusive with `OwnedReply::Bytes`. Any allocation or copy failure
-                // terminates through `session.fail_unpublished_ticket` BEFORE publishing the event
-                // so previously acknowledged per-sink publication receipts are preserved verbatim
-                // and the unpublished ticket has zero external effect!
-                let snap_res = capture_output_snapshot(&session, ticket, len as usize);
+                // Reuse the single bounded transport scratch buffer (`capacity <= transport_cap`),
+                // mutually exclusive with `OwnedReply::Bytes`, without pre-zeroing! Any allocation
+                // or copy failure terminates through `session.fail_unpublished_ticket` BEFORE
+                // publishing the event so previously acknowledged receipts are preserved verbatim!
+                let scratch = std::mem::take(&mut state_lock(state).reusable_transport_buf);
+                let snap_res = capture_output_snapshot(&session, ticket, len as usize, scratch);
                 let buf = match snap_res {
                     Ok(buf) => buf,
                     Err((cat, msg)) => {
                         let term_ev = session.fail_unpublished_ticket(cat, msg.to_string());
                         let json = session.result_json().map(|b| b.to_vec());
-                        let pending = {
+                        {
                             let mut g = state_lock(state);
                             g.visible_event = Some(term_ev);
-                            g.pending_output = None;
+                            g.clear_pending_output();
+                            g.reusable_transport_buf = Vec::new();
                             g.terminal_json = json;
                             g.worker_done = true;
-                            g.incoming_reply.take()
-                        };
-                        if let Some(env) = pending {
-                            env.completion.complete(Err(SessionError::Closed));
+                            if let Some(env) = g.incoming_reply.take() {
+                                g.reply_result = Some((env.ticket, Err(SessionError::Closed)));
+                            }
                         }
+                        reply_cv.notify_all();
                         notifier.signal(NOTIFY_EVENT);
                         return;
                     }
@@ -900,6 +980,7 @@ fn drive_session_worker(
                 {
                     let mut g = state_lock(state);
                     g.visible_event = Some(ev);
+                    g.clear_pending_output();
                     g.pending_output = Some(PendingOutputSnapshot { ticket, bytes: buf });
                 }
                 notifier.signal(NOTIFY_EVENT);
@@ -908,7 +989,7 @@ fn drive_session_worker(
                 {
                     let mut g = state_lock(state);
                     g.visible_event = Some(ev);
-                    g.pending_output = None;
+                    g.clear_pending_output();
                 }
                 notifier.signal(NOTIFY_EVENT);
             }
@@ -929,8 +1010,8 @@ fn drive_session_worker(
             if let Some(env) = reply_opt {
                 // Declare `guard` BEFORE `kind` so on unwind Rust drops `kind` (freeing any
                 // `OwnedReply::Bytes` buffer) STRICTLY BEFORE `guard::drop` clears `reply_in_flight`!
-                let guard = InFlightReplyGuard::new(state, env.completion);
                 let ticket = env.ticket;
+                let guard = InFlightReplyGuard::new(state, reply_cv, ticket);
                 let kind = env.kind;
                 let res = match &kind {
                     OwnedReply::Bytes(b) => session.reply(ticket, Reply::Bytes(b)),
@@ -943,55 +1024,64 @@ fn drive_session_worker(
                         session.reply(ticket, Reply::Ack { bytes: *bytes })
                     }
                     OwnedReply::Aborted => session.reply(ticket, Reply::Aborted),
-                    OwnedReply::IoError { accepted_prefix, diagnostic, diagnostic_len } => {
-                        session.reply(
+                    OwnedReply::IoError { accepted_prefix, diagnostic, diagnostic_len } => session
+                        .reply(
                             ticket,
                             Reply::IoError {
                                 accepted_prefix: *accepted_prefix,
                                 diagnostic: &diagnostic[..usize::from(*diagnostic_len)],
                             },
-                        )
-                    }
+                        ),
                 };
-                // Explicitly free any owned reply buffer BEFORE releasing `reply_in_flight`!
-                drop(kind);
+                // Extract any `OwnedReply::Bytes` buffer so we recycle it into `MailboxState`
+                // instead of freeing back to the OS allocator on every chunk!
+                let recycled_buf = match kind {
+                    OwnedReply::Bytes(b) => Some(b),
+                    _ => None,
+                };
                 match res {
                     Ok(()) => {
                         {
                             let mut g = state_lock(state);
                             g.visible_event = None;
-                            g.pending_output = None;
-                            g.reply_in_flight = false;
+                            g.clear_pending_output();
+                            if let Some(b) = recycled_buf {
+                                g.recycle_transport_buf(b);
+                            }
+                            guard.mark_completed_under_lock(&mut g, Ok(()));
                         }
-                        guard.complete(Ok(()));
+                        reply_cv.notify_all();
                         break;
                     }
                     Err(e) => {
-                        // If the session transitioned to a terminal state during `reply`
-                        // (e.g., cancellation/deadline raced `Reply::IoError` and returned
-                        // `SessionError::Closed`), publish the terminal event and exact
-                        // `StreamErrorReportV2` receipt BEFORE waking the caller so `poll_event`
-                        // can NEVER observe the stale pre-failure non-terminal event!
+                        // If the session transitioned to a terminal state during `reply`,
+                        // publish the terminal event and exact `StreamErrorReportV2` receipt
+                        // BEFORE waking the caller so `poll_event` never sees stale state!
                         if let Some(term_ev) = session.current_terminal_event_if_done() {
+                            drop(recycled_buf);
                             let json = session.result_json().map(|b| b.to_vec());
-                            let extra_pending = {
+                            {
                                 let mut g = state_lock(state);
                                 g.visible_event = Some(term_ev);
-                                g.pending_output = None;
+                                g.clear_pending_output();
+                                g.reusable_transport_buf = Vec::new();
                                 g.terminal_json = json;
                                 g.worker_done = true;
-                                g.reply_in_flight = false;
-                                g.incoming_reply.take()
-                            };
-                            guard.complete(Err(e));
-                            if let Some(extra) = extra_pending {
-                                extra.completion.complete(Err(SessionError::Closed));
+                                guard.mark_completed_under_lock(&mut g, Err(e));
+                                let _ = g.incoming_reply.take();
                             }
+                            reply_cv.notify_all();
                             notifier.signal(NOTIFY_EVENT);
                             return;
                         }
-                        state_lock(state).reply_in_flight = false;
-                        guard.complete(Err(e));
+                        {
+                            let mut g = state_lock(state);
+                            if let Some(b) = recycled_buf {
+                                g.recycle_transport_buf(b);
+                            }
+                            guard.mark_completed_under_lock(&mut g, Err(e));
+                        }
+                        reply_cv.notify_all();
                     }
                 }
             }
@@ -1008,8 +1098,8 @@ fn drive_session_worker(
             rt_handle.block_on(async {
                 let fut = reply_wake.notified();
                 let has_reply = state_lock(state).incoming_reply.is_some();
-                let should_wake = has_reply
-                    || if is_commit { stop.is_abandoned() } else { stop.is_stopped() };
+                let should_wake =
+                    has_reply || if is_commit { stop.is_abandoned() } else { stop.is_stopped() };
                 if should_wake {
                     return;
                 }
@@ -1027,6 +1117,7 @@ fn capture_output_snapshot(
     session: &MediaSession,
     ticket: IoTicket,
     len: usize,
+    mut buf: Vec<u8>,
 ) -> std::result::Result<Vec<u8>, (ErrorCategory, &'static str)> {
     #[cfg(test)]
     {
@@ -1051,16 +1142,11 @@ fn capture_output_snapshot(
             }
         }
     }
-    let mut buf = Vec::new();
-    if buf.try_reserve_exact(len).is_err() {
-        return Err((
-            ErrorCategory::OutOfMemory,
-            "out of memory allocating async output snapshot",
-        ));
-    }
-    buf.resize(len, 0);
-    match session.copy_pending(ticket, &mut buf) {
+    match session.copy_pending_into_vec(ticket, &mut buf) {
         Ok(n) if n == len => Ok(buf),
+        Err(CopyPendingError::BufferTooSmall(_)) => {
+            Err((ErrorCategory::OutOfMemory, "out of memory allocating async output snapshot"))
+        }
         _ => Err((
             ErrorCategory::InternalError,
             "failed to copy pending output bytes for async snapshot",
@@ -1071,7 +1157,7 @@ fn capture_output_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::{BindingSpec, OperationKind, Visibility, shared_modern_engine};
+    use crate::media::{shared_modern_engine, BindingSpec, OperationKind, Visibility};
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
@@ -1146,7 +1232,9 @@ mod tests {
             match handle.poll_event() {
                 Some(ev @ IoEvent::Failed { .. }) => break ev,
                 Some(IoEvent::Output { ticket, .. }) => {
-                    panic!("unpublished failing second Output ticket {ticket:?} must never be exposed");
+                    panic!(
+                        "unpublished failing second Output ticket {ticket:?} must never be exposed"
+                    );
                 }
                 _ => {
                     assert!(Instant::now() < dl2, "timed out waiting for terminal Failed");
@@ -1156,15 +1244,11 @@ mod tests {
         };
         assert_eq!(
             term,
-            IoEvent::Failed {
-                category: ErrorCategory::OutOfMemory,
-                cause: StopCause::None,
-            }
+            IoEvent::Failed { category: ErrorCategory::OutOfMemory, cause: StopCause::None }
         );
 
-        let receipt_bytes = handle
-            .result_json_cloned()
-            .expect("terminal StreamErrorReportV2 must be present");
+        let receipt_bytes =
+            handle.result_json_cloned().expect("terminal StreamErrorReportV2 must be present");
         let rv: serde_json::Value = serde_json::from_slice(&receipt_bytes).unwrap();
         assert_eq!(rv["success"], false);
         assert_eq!(rv["publications"][0]["slot"], "out");

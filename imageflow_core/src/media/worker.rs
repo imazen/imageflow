@@ -32,14 +32,12 @@ impl AsyncMediaRuntime {
         static RUNTIME: OnceLock<std::result::Result<Arc<AsyncMediaRuntime>, String>> =
             OnceLock::new();
         let res = RUNTIME.get_or_init(|| {
-            let max_compute = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-                .clamp(2, 16);
-            let max_resident = max_compute.saturating_mul(8).clamp(16, 128);
+            let max_compute =
+                std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 64);
+            let max_resident = max_compute.saturating_mul(8).clamp(16, 256);
             let max_admitted = max_resident.saturating_mul(2);
             let runtime = Builder::new_multi_thread()
-                .worker_threads(max_compute.min(4))
+                .worker_threads(max_compute.min(8))
                 .max_blocking_threads(max_resident)
                 .thread_stack_size(WORKER_STACK_SIZE_BYTES)
                 .thread_name("imageflow-media")

@@ -13,13 +13,14 @@ public sealed class StreamInputAdapter : IMediaInputAdapter
     private readonly Stream _stream;
     private readonly bool _leaveOpen;
     private readonly long _origin;
-    private readonly SemaphoreSlim _posLock = new(1, 1);
+    private readonly SemaphoreSlim? _posLock;
 
     public StreamInputAdapter(Stream stream, bool leaveOpen = true)
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _leaveOpen = leaveOpen;
         _origin = stream.CanSeek ? stream.Position : 0;
+        _posLock = stream.CanSeek ? new SemaphoreSlim(1, 1) : null;
     }
 
     public bool SupportsRange => _stream.CanSeek;
@@ -36,7 +37,7 @@ public sealed class StreamInputAdapter : IMediaInputAdapter
 
     public async ValueTask<int> ReadAtAsync(long offset, Memory<byte> dst, CancellationToken ct)
     {
-        if (!_stream.CanSeek)
+        if (!_stream.CanSeek || _posLock is null)
         {
             throw new NotSupportedException("Underlying Stream does not support seeking.");
         }
@@ -54,7 +55,7 @@ public sealed class StreamInputAdapter : IMediaInputAdapter
 
     public async ValueTask DisposeAsync()
     {
-        _posLock.Dispose();
+        _posLock?.Dispose();
         if (!_leaveOpen)
         {
             await _stream.DisposeAsync().ConfigureAwait(false);

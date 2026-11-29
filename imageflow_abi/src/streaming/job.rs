@@ -5,32 +5,32 @@
 
 use core::ffi::c_void;
 use core::mem::size_of;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::ThreadId;
 
 use imageflow_core::media::{
-    BindingSpec, CopyPendingError, IoEvent, IoInput, IoTicket, JobStop, MediaSession,
-    OperationKind, ProgressMode, ProgressObserver, ProgressStatus, Reply, SessionError, StopCause,
-    WorkQuota, host_services_from_context, shared_modern_engine,
+    host_services_from_context, shared_modern_engine, BindingSpec, CopyPendingError, IoEvent,
+    IoInput, IoTicket, JobStop, MediaSession, OperationKind, ProgressMode, ProgressObserver,
+    ProgressStatus, Reply, SessionError, StopCause, WorkQuota,
 };
 use imageflow_core::ThreadSafeContext;
 
 use crate::streaming::wire::{
-    IFX_BUFFER_TOO_SMALL, IFX_BUSY, IFX_CLOSED, IFX_EVENT_COMMIT, IFX_EVENT_COMPLETE,
-    IFX_EVENT_FAILED, IFX_EVENT_FLAG_INCREMENTAL, IFX_EVENT_FLUSH, IFX_EVENT_NEED_AT_LEAST,
-    IFX_EVENT_NEED_LEN, IFX_EVENT_NEED_RANGE, IFX_EVENT_OUTPUT, IFX_EVENT_PATCH, IFX_EVENT_YIELD,
-    IFX_HOOK_PROGRESS_NOTIFY, IFX_HOOK_PROGRESS_PULL, IFX_INTERNAL, IFX_INVALID_ARGUMENT, IFX_OK,
-    IFX_PROGRESS_ABANDONED, IFX_PROGRESS_CANCELLED, IFX_PROGRESS_DISABLED, IFX_PROGRESS_FAILED,
+    IfxBindingV1, IfxEventV1, IfxProgressV1, IfxReplyV1, IfxU64V1, IFX_BUFFER_TOO_SMALL, IFX_BUSY,
+    IFX_CLOSED, IFX_EVENT_COMMIT, IFX_EVENT_COMPLETE, IFX_EVENT_FAILED, IFX_EVENT_FLAG_INCREMENTAL,
+    IFX_EVENT_FLUSH, IFX_EVENT_NEED_AT_LEAST, IFX_EVENT_NEED_LEN, IFX_EVENT_NEED_RANGE,
+    IFX_EVENT_OUTPUT, IFX_EVENT_PATCH, IFX_EVENT_YIELD, IFX_HOOK_PROGRESS_NOTIFY,
+    IFX_HOOK_PROGRESS_PULL, IFX_INTERNAL, IFX_INVALID_ARGUMENT, IFX_OK, IFX_PROGRESS_ABANDONED,
+    IFX_PROGRESS_CANCELLED, IFX_PROGRESS_DISABLED, IFX_PROGRESS_FAILED,
     IFX_PROGRESS_FLAG_HAS_FRACTION, IFX_PROGRESS_FLAG_TERMINAL, IFX_PROGRESS_NOT_STARTED,
     IFX_PROGRESS_RUNNING, IFX_PROGRESS_SUCCEEDED, IFX_REPLY_ABORTED, IFX_REPLY_ACK,
     IFX_REPLY_BYTES, IFX_REPLY_END, IFX_REPLY_FLAG_HAS_VALUE, IFX_REPLY_IO_ERROR, IFX_REPLY_LENGTH,
     IFX_REPLY_UNKNOWN_LENGTH, IFX_RESOURCE_LIMIT, IFX_STALE_TICKET, IFX_STREAM_ABI_VERSION_V1,
     IFX_STREAM_FEAT_ASYNC_V1, IFX_STREAM_FEAT_MANUAL_V1, IFX_STREAM_FEAT_PROGRESS_V1,
-    IFX_UNSUPPORTED, IFX_WOULD_BLOCK, IFX_WRONG_THREAD, IfxBindingV1, IfxEventV1, IfxProgressV1,
-    IfxReplyV1, IfxU64V1,
+    IFX_UNSUPPORTED, IFX_WOULD_BLOCK, IFX_WRONG_THREAD,
 };
 
 #[cfg(feature = "async-ffi")]
@@ -41,6 +41,8 @@ enum JobState {
         session: MediaSession,
         stepped: bool,
     },
+    #[cfg(feature = "async-ffi")]
+    Transitioning,
     #[cfg(feature = "async-ffi")]
     Async(imageflow_core::media::AsyncJobHandle),
 }
@@ -217,6 +219,8 @@ pub unsafe extern "C" fn imageflow_stream_job_next_v1(
                 }
             }
             #[cfg(feature = "async-ffi")]
+            JobState::Transitioning => IFX_INTERNAL,
+            #[cfg(feature = "async-ffi")]
             JobState::Async(handle) => {
                 if work != 0 {
                     return IFX_INVALID_ARGUMENT;
@@ -259,11 +263,8 @@ pub unsafe extern "C" fn imageflow_stream_job_copy_pending_v1(
         let Some(t) = IoTicket::from_raw(unsafe { (*ticket).to_u64() }) else {
             return IFX_STALE_TICKET;
         };
-        let dst_slice = if cap == 0 {
-            &mut []
-        } else {
-            unsafe { std::slice::from_raw_parts_mut(dst, cap) }
-        };
+        let dst_slice =
+            if cap == 0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(dst, cap) } };
         let Ok(state) = j.state.lock() else {
             return IFX_INTERNAL;
         };
@@ -274,6 +275,8 @@ pub unsafe extern "C" fn imageflow_stream_job_copy_pending_v1(
                 }
                 session.copy_pending(t, dst_slice)
             }
+            #[cfg(feature = "async-ffi")]
+            JobState::Transitioning => return IFX_INTERNAL,
             #[cfg(feature = "async-ffi")]
             JobState::Async(handle) => handle.copy_pending(t, dst_slice),
         };
@@ -323,11 +326,7 @@ pub unsafe extern "C" fn imageflow_stream_job_reply_v1(
         let Some(ticket) = IoTicket::from_raw(raw.ticket.to_u64()) else {
             return IFX_STALE_TICKET;
         };
-        let slice = if len == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(bytes, len) }
-        };
+        let slice = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(bytes, len) } };
         let parsed = match decode_reply(raw, slice) {
             Ok(r) => r,
             Err(code) => return code,
@@ -342,6 +341,8 @@ pub unsafe extern "C" fn imageflow_stream_job_reply_v1(
                 }
                 session.reply(ticket, parsed)
             }
+            #[cfg(feature = "async-ffi")]
+            JobState::Transitioning => return IFX_INTERNAL,
             #[cfg(feature = "async-ffi")]
             JobState::Async(handle) => handle.reply(ticket, parsed),
         };
@@ -375,34 +376,54 @@ pub unsafe extern "C" fn imageflow_stream_job_result_json_v1(
         let Ok(state) = j.state.lock() else {
             return IFX_INTERNAL;
         };
-        let json_opt: Option<Vec<u8>> = match &*state {
+        let dst_slice =
+            if cap == 0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(dst, cap) } };
+        match &*state {
             JobState::Manual { session, .. } => {
                 if !check_owner_thread_if_bound(&j.owner_thread) {
                     return IFX_WRONG_THREAD;
                 }
-                session.result_json().map(|b| b.to_vec())
+                let Some(bytes) = session.result_json() else {
+                    unsafe {
+                        *needed = 0;
+                    }
+                    return IFX_WOULD_BLOCK;
+                };
+                unsafe {
+                    *needed = bytes.len();
+                }
+                if cap < bytes.len() {
+                    return IFX_BUFFER_TOO_SMALL;
+                }
+                if !bytes.is_empty() {
+                    dst_slice[..bytes.len()].copy_from_slice(bytes);
+                }
+                IFX_OK
             }
             #[cfg(feature = "async-ffi")]
-            JobState::Async(handle) => handle.result_json_cloned(),
-        };
-        let Some(bytes) = json_opt else {
-            unsafe {
-                *needed = 0;
-            }
-            return IFX_WOULD_BLOCK;
-        };
-        unsafe {
-            *needed = bytes.len();
+            JobState::Transitioning => IFX_INTERNAL,
+            #[cfg(feature = "async-ffi")]
+            JobState::Async(handle) => match handle.copy_result_json(dst_slice) {
+                None => {
+                    unsafe {
+                        *needed = 0;
+                    }
+                    IFX_WOULD_BLOCK
+                }
+                Some(Ok(n)) => {
+                    unsafe {
+                        *needed = n;
+                    }
+                    IFX_OK
+                }
+                Some(Err(req)) => {
+                    unsafe {
+                        *needed = req;
+                    }
+                    IFX_BUFFER_TOO_SMALL
+                }
+            },
         }
-        if cap < bytes.len() {
-            return IFX_BUFFER_TOO_SMALL;
-        }
-        if !bytes.is_empty() {
-            unsafe {
-                ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-            }
-        }
-        IFX_OK
     }));
     res.unwrap_or(IFX_INTERNAL)
 }
@@ -450,6 +471,8 @@ pub unsafe extern "C" fn imageflow_stream_job_release_v1(job: *mut IfxJobV1) -> 
         };
         match inner {
             JobState::Manual { session, .. } => drop(session),
+            #[cfg(feature = "async-ffi")]
+            JobState::Transitioning => {}
             #[cfg(feature = "async-ffi")]
             JobState::Async(handle) => handle.release_caller_handle(),
         }
@@ -640,7 +663,9 @@ pub unsafe extern "C" fn imageflow_stream_job_start_async_v1(
             // Reject double-start or starting after manual stepping WITHOUT taking hook ownership!
             match &*state {
                 JobState::Manual { stepped: false, .. } => {}
-                JobState::Manual { stepped: true, .. } | JobState::Async(_) => {
+                JobState::Manual { stepped: true, .. }
+                | JobState::Transitioning
+                | JobState::Async(_) => {
                     return IFX_INVALID_ARGUMENT;
                 }
             }
@@ -656,23 +681,8 @@ pub unsafe extern "C" fn imageflow_stream_job_start_async_v1(
                 }),
             };
 
-            // Temporarily move session out of JobState::Manual to start paused async worker.
-            let placeholder_stop = j.stop.clone();
-            let old = std::mem::replace(
-                &mut *state,
-                JobState::Manual {
-                    session: MediaSession::create_with_stop(
-                        shared_modern_engine().expect("engine initialized at create"),
-                        Default::default(),
-                        OperationKind::Inspect,
-                        br#"{"inputs":{"_p":0},"input":"_p"}"#,
-                        &[BindingSpec::forward_source(0, false)],
-                        placeholder_stop,
-                    )
-                    .expect("placeholder"),
-                    stepped: true,
-                },
-            );
+            // Zero-allocation move out of JobState::Manual using a zero-sized Transitioning sentinel.
+            let old = std::mem::replace(&mut *state, JobState::Transitioning);
             let JobState::Manual { session, .. } = old else {
                 unreachable!();
             };

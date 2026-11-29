@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 
 namespace Imageflow.Media;
 
@@ -757,8 +758,9 @@ public static class MediaJob
         IProgress<MediaProgress>? progress,
         MediaProgressMonitor? progressMonitor)
     {
+        using var ioStop = CancellationTokenSource.CreateLinkedTokenSource(caller);
         var job = createdJob;
-        var pump = new Pump(job, sources, destinations, commitTransaction, progress);
+        var pump = new Pump(job, sources, destinations, commitTransaction, progress, ioStop);
 
         uint hookFlags = 0;
         if (progress is not null)
@@ -770,12 +772,10 @@ public static class MediaJob
             hookFlags |= WireConstants.HookProgressPull;
         }
 
-        using var ioStop = CancellationTokenSource.CreateLinkedTokenSource(caller);
-        CancellationTokenRegistration registration = caller.UnsafeRegister(
-            static state => { _ = Native.Cancel((JobHandle)state!); },
-            job);
+        CancellationTokenRegistration registration = caller.CanBeCanceled
+            ? caller.UnsafeRegister(static state => { _ = Native.Cancel((JobHandle)state!); }, job)
+            : default;
 
-        Task? watchStop = null;
         bool started = false;
         bool monitorAttached = false;
         try
@@ -793,7 +793,6 @@ public static class MediaJob
                 throw new InvalidOperationException($"imageflow_stream_job_start_async_v1 failed with code {accepted}");
             }
             started = true;
-            watchStop = pump.ObserveStopAsync(ioStop);
             return await pump.DriveAsync(ioStop.Token).ConfigureAwait(false);
         }
         catch (MediaIoException)
@@ -817,6 +816,7 @@ public static class MediaJob
             // 2. Flush final progress (only if native start succeeded).
             // 3. Unregister caller cancel hook BEFORE disposing JobHandle.
             // 4. Dispose JobHandle BEFORE awaiting NativeReleased so abandoned Commit quiesces.
+            // 5. Detach ioStop & return pooled transfer buffer strictly before ioStop disposes.
             try
             {
                 if (monitorAttached)
@@ -843,11 +843,8 @@ public static class MediaJob
             if (started)
             {
                 await pump.NativeReleased.Task.ConfigureAwait(false);
-                if (watchStop is not null)
-                {
-                    await watchStop.ConfigureAwait(false);
-                }
             }
+            pump.CleanupAfterQuiescence();
         }
     }
 
@@ -858,8 +855,10 @@ public static class MediaJob
         IReadOnlyDictionary<int, IMediaInputAdapter> sources,
         IReadOnlyDictionary<int, IMediaOutputAdapter> destinations)
     {
-        byte[] jsonBytes = Encoding.UTF8.GetBytes(envelopeJson);
-        var bindings = new BindingV1[sources.Count + destinations.Count];
+        int totalBindings = sources.Count + destinations.Count;
+        Span<BindingV1> bindings = totalBindings <= 8
+            ? stackalloc BindingV1[totalBindings]
+            : new BindingV1[totalBindings];
         int i = 0;
         foreach (var kv in sources)
         {
@@ -888,22 +887,38 @@ public static class MediaJob
             };
         }
 
-        fixed (byte* pJson = jsonBytes)
-        fixed (BindingV1* pBind = bindings)
+        int maxUtf8 = Encoding.UTF8.GetMaxByteCount(envelopeJson.Length);
+        byte[]? rentedJson = null;
+        Span<byte> jsonBuf = maxUtf8 <= 1024
+            ? stackalloc byte[1024]
+            : (rentedJson = ArrayPool<byte>.Shared.Rent(maxUtf8));
+        try
         {
-            int rc = Native.Create(
-                context,
-                operation,
-                pJson,
-                (nuint)jsonBytes.Length,
-                bindings.Length == 0 ? null : pBind,
-                (nuint)bindings.Length,
-                out nint rawJob);
-            if (rc != WireConstants.Ok || rawJob == nint.Zero)
+            int jsonLen = Encoding.UTF8.GetBytes(envelopeJson, jsonBuf);
+            fixed (byte* pJson = jsonBuf)
+            fixed (BindingV1* pBind = bindings)
             {
-                throw new InvalidOperationException($"imageflow_stream_job_create_v1 failed with code {rc}");
+                int rc = Native.Create(
+                    context,
+                    operation,
+                    pJson,
+                    (nuint)jsonLen,
+                    bindings.Length == 0 ? null : pBind,
+                    (nuint)bindings.Length,
+                    out nint rawJob);
+                if (rc != WireConstants.Ok || rawJob == nint.Zero)
+                {
+                    throw new InvalidOperationException($"imageflow_stream_job_create_v1 failed with code {rc}");
+                }
+                return new JobHandle(rawJob);
             }
-            return new JobHandle(rawJob);
+        }
+        finally
+        {
+            if (rentedJson is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedJson);
+            }
         }
     }
 
@@ -931,6 +946,7 @@ public static class MediaJob
             var pump = (Pump)root.Target!;
             root.Free();
             pump.NativeReleased.TrySetResult(true);
+            pump.Enqueue(WireConstants.NotifyEvent);
         }
         catch
         {
@@ -962,16 +978,20 @@ public static class MediaJob
         }
     }
 
-    private sealed class Pump
+    private sealed class Pump : IValueTaskSource<bool>
     {
         private readonly IReadOnlyDictionary<int, IMediaInputAdapter> _sources;
         private readonly IReadOnlyDictionary<int, IMediaOutputAdapter> _sinks;
         private readonly IStagedCommitTransaction? _commitTransaction;
         private readonly IProgress<MediaProgress>? _progress;
         private readonly object _sigLock = new();
+        private CancellationTokenSource? _ioStop;
+        private bool _stopQueued;
         private bool _eventPending;
         private bool _progressPending;
-        private TaskCompletionSource<bool>? _waiter;
+        private bool _waiterArmed;
+        private ManualResetValueTaskSourceCore<bool> _waitCore;
+        private byte[]? _xferBuf;
         private bool _committed;
         private bool _rolledBack;
         private bool _hasLastProgress;
@@ -980,51 +1000,103 @@ public static class MediaJob
         internal JobHandle Job { get; }
         internal TaskCompletionSource<bool> NativeReleased { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource<bool> StopLatched { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal Pump(
             JobHandle job,
             IReadOnlyDictionary<int, IMediaInputAdapter> sources,
             IReadOnlyDictionary<int, IMediaOutputAdapter> sinks,
             IStagedCommitTransaction? commitTransaction,
-            IProgress<MediaProgress>? progress)
+            IProgress<MediaProgress>? progress,
+            CancellationTokenSource ioStop)
         {
             Job = job;
             _sources = sources;
             _sinks = sinks;
             _commitTransaction = commitTransaction;
             _progress = progress;
+            _ioStop = ioStop;
+            _waitCore.RunContinuationsAsynchronously = true;
+        }
+
+        private byte[] EnsureXferBuf(int minSize)
+        {
+            if (_xferBuf is not null && _xferBuf.Length >= minSize)
+            {
+                return _xferBuf;
+            }
+            if (_xferBuf is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_xferBuf);
+                _xferBuf = null;
+            }
+            int rentSize = Math.Max(minSize, 64 * 1024);
+            _xferBuf = ArrayPool<byte>.Shared.Rent(rentSize);
+            return _xferBuf;
+        }
+
+        internal void CleanupAfterQuiescence()
+        {
+            lock (_sigLock)
+            {
+                _ioStop = null;
+            }
+            if (_xferBuf is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_xferBuf);
+                _xferBuf = null;
+            }
+        }
+
+        private void CancelIoStopNoThrow()
+        {
+            CancellationTokenSource? cts;
+            lock (_sigLock)
+            {
+                cts = _ioStop;
+            }
+            if (cts is not null)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
         }
 
         internal void Enqueue(uint flags)
         {
-            if ((flags & WireConstants.NotifyStop) != 0)
-            {
-                StopLatched.TrySetResult(true);
-            }
+            bool queueStopCancel = false;
             bool hasEventOrStop = (flags & (WireConstants.NotifyEvent | WireConstants.NotifyStop)) != 0;
             bool hasProgress = (flags & WireConstants.NotifyProgress) != 0 && _progress is not null;
-            if (hasEventOrStop || hasProgress)
+
+            lock (_sigLock)
             {
-                TaskCompletionSource<bool>? toWake = null;
-                lock (_sigLock)
+                if ((flags & WireConstants.NotifyStop) != 0 && !_stopQueued && _ioStop is not null)
                 {
-                    if (hasProgress)
+                    _stopQueued = true;
+                    queueStopCancel = true;
+                }
+                if (hasProgress)
+                {
+                    _progressPending = true;
+                }
+                if (hasEventOrStop || hasProgress)
+                {
+                    if (_waiterArmed)
                     {
-                        _progressPending = true;
-                    }
-                    if (_waiter is not null)
-                    {
-                        toWake = _waiter;
-                        _waiter = null;
+                        _waiterArmed = false;
+                        // RunContinuationsAsynchronously = true guarantees SetResult never runs
+                        // user continuations inline, while holding _sigLock strictly serializes
+                        // SetResult completion before any subsequent WaitForSignalAsync Reset().
+                        _waitCore.SetResult(true);
                     }
                     else
                     {
                         _eventPending = true;
                     }
                 }
-                toWake?.TrySetResult(true);
+            }
+
+            if (queueStopCancel)
+            {
+                ThreadPool.UnsafeQueueUserWorkItem(static p => p.CancelIoStopNoThrow(), this, preferLocal: false);
             }
         }
 
@@ -1079,32 +1151,28 @@ public static class MediaJob
 
         internal void SignalInteropFailureNoThrow()
         {
-            StopLatched.TrySetResult(true);
-            Enqueue(WireConstants.NotifyEvent);
+            Enqueue(WireConstants.NotifyStop | WireConstants.NotifyEvent);
         }
 
-        internal async Task ObserveStopAsync(CancellationTokenSource ioStop)
-        {
-            Task finished = await Task.WhenAny(StopLatched.Task, NativeReleased.Task).ConfigureAwait(false);
-            if (ReferenceEquals(finished, StopLatched.Task))
-            {
-                try { ioStop.Cancel(); } catch (ObjectDisposedException) { }
-            }
-        }
-
-        private Task WaitForSignalAsync()
+        private ValueTask<bool> WaitForSignalAsync()
         {
             lock (_sigLock)
             {
                 if (_eventPending)
                 {
                     _eventPending = false;
-                    return Task.CompletedTask;
+                    return new ValueTask<bool>(true);
                 }
-                _waiter ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                return _waiter.Task;
+                _waitCore.Reset();
+                _waiterArmed = true;
+                return new ValueTask<bool>(this, _waitCore.Version);
             }
         }
+
+        bool IValueTaskSource<bool>.GetResult(short token) => _waitCore.GetResult(token);
+        ValueTaskSourceStatus IValueTaskSource<bool>.GetStatus(short token) => _waitCore.GetStatus(token);
+        void IValueTaskSource<bool>.OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
+            _waitCore.OnCompleted(continuation, state, token, flags);
 
         internal async Task<MediaResult> DriveAsync(CancellationToken ioCt)
         {
@@ -1202,30 +1270,26 @@ public static class MediaJob
         {
             var src = _sources[ev.IoId];
             int cap = checked((int)Math.Min(ev.TransferMax, 256u * 1024u));
-            byte[] rented = ArrayPool<byte>.Shared.Rent(cap);
+            byte[] buf = EnsureXferBuf(cap);
             try
             {
                 // Honor absolute offset whenever the source supports seeking/ReadAt!
                 int read = src.SupportsRange
-                    ? await src.ReadAtAsync(checked((long)ev.Offset.Value), rented.AsMemory(0, cap), ct)
+                    ? await src.ReadAtAsync(checked((long)ev.Offset.Value), buf.AsMemory(0, cap), ct)
                         .ConfigureAwait(false)
-                    : await src.ReadForwardAsync(rented.AsMemory(0, cap), ct).ConfigureAwait(false);
+                    : await src.ReadForwardAsync(buf.AsMemory(0, cap), ct).ConfigureAwait(false);
                 if (read == 0)
                 {
                     CheckReplyStatus(SendEnd(ev.Ticket, null), "NeedAtLeast End");
                 }
                 else
                 {
-                    CheckReplyStatus(SendBytes(ev.Ticket, rented.AsSpan(0, read)), "NeedAtLeast Bytes");
+                    CheckReplyStatus(SendBytes(ev.Ticket, buf.AsSpan(0, read)), "NeedAtLeast Bytes");
                 }
             }
             catch (Exception ex)
             {
                 throw await FailWithNativeReceiptAsync(ev.Ticket, "NeedAtLeast", ex).ConfigureAwait(false);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(rented);
             }
         }
 
@@ -1233,10 +1297,10 @@ public static class MediaJob
         {
             var src = _sources[ev.IoId];
             int cap = checked((int)Math.Min(ev.TransferMax, 256u * 1024u));
-            byte[] rented = ArrayPool<byte>.Shared.Rent(cap);
+            byte[] buf = EnsureXferBuf(cap);
             try
             {
-                int read = await src.ReadAtAsync(checked((long)ev.Offset.Value), rented.AsMemory(0, cap), ct)
+                int read = await src.ReadAtAsync(checked((long)ev.Offset.Value), buf.AsMemory(0, cap), ct)
                     .ConfigureAwait(false);
                 if (read == 0)
                 {
@@ -1244,16 +1308,12 @@ public static class MediaJob
                 }
                 else
                 {
-                    CheckReplyStatus(SendBytes(ev.Ticket, rented.AsSpan(0, read)), "NeedRange Bytes");
+                    CheckReplyStatus(SendBytes(ev.Ticket, buf.AsSpan(0, read)), "NeedRange Bytes");
                 }
             }
             catch (Exception ex)
             {
                 throw await FailWithNativeReceiptAsync(ev.Ticket, "NeedRange", ex).ConfigureAwait(false);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(rented);
             }
         }
 
@@ -1278,18 +1338,18 @@ public static class MediaJob
         {
             var sink = _sinks[ev.IoId];
             int len = checked((int)ev.Length.Value);
-            byte[] rented = ArrayPool<byte>.Shared.Rent(len);
+            byte[] buf = EnsureXferBuf(len);
             try
             {
-                int copied = CopyPendingBytes(ev.Ticket, rented.AsSpan(0, len));
+                int copied = CopyPendingBytes(ev.Ticket, buf.AsSpan(0, len));
                 if (isPatch)
                 {
-                    await sink.WritePatchAsync(checked((long)ev.Offset.Value), rented.AsMemory(0, copied), ct)
+                    await sink.WritePatchAsync(checked((long)ev.Offset.Value), buf.AsMemory(0, copied), ct)
                         .ConfigureAwait(false);
                 }
                 else
                 {
-                    await sink.WriteAppendAsync(rented.AsMemory(0, copied), ct).ConfigureAwait(false);
+                    await sink.WriteAppendAsync(buf.AsMemory(0, copied), ct).ConfigureAwait(false);
                 }
                 int rc = SendSimpleReply(ev.Ticket, WireConstants.ReplyAck, (ulong)copied, 0);
                 CheckReplyStatus(rc, isPatch ? "Patch Ack" : "Output Ack");
@@ -1298,10 +1358,6 @@ public static class MediaJob
             {
                 throw await FailWithNativeReceiptAsync(ev.Ticket, isPatch ? "Patch" : "Output", ex)
                     .ConfigureAwait(false);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(rented);
             }
         }
 
@@ -1467,9 +1523,8 @@ public static class MediaJob
                         return null;
                     }
 
-                    Task waitSig = WaitForSignalAsync();
-                    Task finished = await Task.WhenAny(waitSig, NativeReleased.Task).ConfigureAwait(false);
-                    if (ReferenceEquals(finished, NativeReleased.Task))
+                    await WaitForSignalAsync().ConfigureAwait(false);
+                    if (NativeReleased.Task.IsCompleted)
                     {
                         int lastRc = PollNext(out EventV1 lastEv);
                         if (lastRc == WireConstants.Ok
@@ -1574,22 +1629,38 @@ public static class MediaJob
         private unsafe string ReadResultJson()
         {
             nuint needed = 0;
-            int q = Native.ResultJson(Job, null, 0, &needed);
-            if (q == WireConstants.Ok && needed == 0) return "{}";
-            if (q != WireConstants.BufferTooSmall && q != WireConstants.Ok)
+            Span<byte> stackBuf = stackalloc byte[2048];
+            fixed (byte* pStack = stackBuf)
             {
-                throw new InvalidOperationException($"imageflow_stream_job_result_json_v1 query failed: {q}");
-            }
-            byte[] buf = new byte[checked((int)needed)];
-            fixed (byte* ptr = buf)
-            {
-                int rc = Native.ResultJson(Job, ptr, (nuint)buf.Length, &needed);
-                if (rc != WireConstants.Ok)
+                int firstRc = Native.ResultJson(Job, pStack, (nuint)stackBuf.Length, &needed);
+                if (firstRc == WireConstants.Ok)
                 {
-                    throw new InvalidOperationException($"imageflow_stream_job_result_json_v1 copy failed: {rc}");
+                    return needed == 0 ? "{}" : Encoding.UTF8.GetString(stackBuf.Slice(0, checked((int)needed)));
+                }
+                if (firstRc != WireConstants.BufferTooSmall)
+                {
+                    throw new InvalidOperationException($"imageflow_stream_job_result_json_v1 query failed: {firstRc}");
                 }
             }
-            return Encoding.UTF8.GetString(buf, 0, checked((int)needed));
+
+            int req = checked((int)needed);
+            byte[] rented = ArrayPool<byte>.Shared.Rent(req);
+            try
+            {
+                fixed (byte* ptr = rented)
+                {
+                    int rc = Native.ResultJson(Job, ptr, (nuint)req, &needed);
+                    if (rc != WireConstants.Ok)
+                    {
+                        throw new InvalidOperationException($"imageflow_stream_job_result_json_v1 copy failed: {rc}");
+                    }
+                }
+                return Encoding.UTF8.GetString(rented, 0, checked((int)needed));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
     }
 }

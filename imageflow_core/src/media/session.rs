@@ -195,6 +195,10 @@ impl MediaSessionPlan {
             self.live_mem_bytes = self.live_mem_bytes.saturating_add(transport_cap);
         }
     }
+
+    pub(crate) fn transport_cap(&self) -> usize {
+        self.transfer_max as usize
+    }
 }
 
 struct DirectPumpDriver {
@@ -943,6 +947,34 @@ impl MediaSession {
         Ok(rem.len())
     }
 
+    /// Copy the exact pending output or patch chunk window for `ticket` into a reusable `Vec<u8>`
+    /// without pre-zeroing `dst` (clears `dst`, reserves fallibly only if `capacity < len`,
+    /// then extends from slice).
+    #[cfg(feature = "streaming-async")]
+    pub(crate) fn copy_pending_into_vec(
+        &self,
+        ticket: IoTicket,
+        dst: &mut Vec<u8>,
+    ) -> std::result::Result<usize, CopyPendingError> {
+        if self.is_terminal() {
+            return Err(CopyPendingError::Closed);
+        }
+        let ActiveWait::Output(ref chunk) = self.active_wait else {
+            return Err(CopyPendingError::StaleTicket);
+        };
+        if chunk.ticket != ticket {
+            return Err(CopyPendingError::StaleTicket);
+        }
+        let end = chunk.sent_offset + chunk.window_len;
+        let rem = &chunk.bytes[chunk.sent_offset..end];
+        dst.clear();
+        if dst.capacity() < rem.len() && dst.try_reserve_exact(rem.len()).is_err() {
+            return Err(CopyPendingError::BufferTooSmall(rem.len()));
+        }
+        dst.extend_from_slice(rem);
+        Ok(rem.len())
+    }
+
     /// Deliver a host reply for the active outstanding [`IoTicket`].
     ///
     /// Invalid or stale replies return an error without mutating session progress.
@@ -1285,6 +1317,16 @@ impl MediaSession {
                         })?;
                         if needed_len > cur_cap {
                             let base_live = self.live_mem_bytes.saturating_sub(prev_charged);
+                            // When total source length is already known and modest (<= 8 MiB),
+                            // pre-reserve once on the first chunk to avoid 3-4 realloc+memcpy passes.
+                            let prealloc_hint = if cur_cap == 0 {
+                                self.inputs[input_idx]
+                                    .known_len
+                                    .filter(|&l| l <= 8 * 1024 * 1024 && l <= self.max_input_bytes)
+                                    .and_then(|l| usize::try_from(l).ok())
+                            } else {
+                                None
+                            };
                             let target_cap = if let Some(cap) = self.max_memory_bytes {
                                 let headroom = cap.saturating_sub(base_live);
                                 if needed_len as u64 > headroom {
@@ -1303,9 +1345,19 @@ impl MediaSession {
                                     ));
                                 }
                                 let headroom_u = usize::try_from(headroom).unwrap_or(usize::MAX);
-                                cur_cap.saturating_mul(2).max(needed_len).min(headroom_u)
+                                let hinted = prealloc_hint
+                                    .filter(|&h| (h as u64) <= headroom / 2)
+                                    .unwrap_or(0);
+                                cur_cap
+                                    .saturating_mul(2)
+                                    .max(needed_len)
+                                    .max(hinted)
+                                    .min(headroom_u)
                             } else {
-                                cur_cap.saturating_mul(2).max(needed_len)
+                                cur_cap
+                                    .saturating_mul(2)
+                                    .max(needed_len)
+                                    .max(prealloc_hint.unwrap_or(0))
                             };
                             if self.inputs[input_idx]
                                 .data
