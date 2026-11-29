@@ -36,8 +36,8 @@ public class ImageContentTypeTests
         yield return [Ftyp("avif", "mif1", "miaf"), "image/avif"];
         yield return [Ftyp("avis", "msf1"), "image/avif"];
         yield return [Ftyp("mif1", "avif", "miaf"), "image/avif"];
-        yield return [Ftyp("heic", "mif1"), "image/heic"];
-        yield return [Ftyp("mif1", "heic"), "image/heic"];
+        yield return [Ftyp("heic", "mif1"), "image/heif"];
+        yield return [Ftyp("mif1", "heic"), "image/heif"];
         yield return [new byte[] { 0xFF, 0x0A, 0xFA, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0 }, "image/jxl"];
         yield return [new byte[] { 0, 0, 0, 0x0C, (byte)'J', (byte)'X', (byte)'L', (byte)' ', 0x0D, 0x0A, 0x87, 0x0A, 0, 0, 0, 0x14 }, "image/jxl"];
         yield return [Encoding.ASCII.GetBytes("BM6\0\0\0\0\0\0\06\0"), "image/bmp"];

@@ -55,7 +55,7 @@ public static class ImageContentType
             || (data.Length >= 12 && data[..12].SequenceEqual(JxlContainerSignature)))
             return "image/jxl";
         if (MatchesFtyp(data, HeicBrands))
-            return "image/heic";
+            return "image/heif";
         if (data.Length >= 2 && data[0] == (byte)'B' && data[1] == (byte)'M')
             return "image/bmp";
         if (data.Length >= 4
