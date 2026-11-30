@@ -542,25 +542,17 @@ impl Context {
 
     /// Whether deferred input registration is active on this [`Context`].
     pub fn is_input_registration_deferred(&self) -> bool {
-        self.extras
-            .as_ref()
-            .is_some_and(|e| e.modern_config.input_registration_deferred)
+        self.extras.as_ref().is_some_and(|e| e.modern_config.input_registration_deferred)
     }
 
     /// Snapshot modern policy configuration on this [`Context`].
     pub fn modern_config(&self) -> ModernContextConfig {
-        self.extras
-            .as_ref()
-            .map(|e| e.modern_config.clone())
-            .unwrap_or_default()
+        self.extras.as_ref().map(|e| e.modern_config.clone()).unwrap_or_default()
     }
 
     /// Mutably access modern policy configuration on this [`Context`].
     pub fn modern_config_mut(&mut self) -> &mut ModernContextConfig {
-        &mut self
-            .extras
-            .get_or_insert_with(|| Box::new(ContextExtras::default()))
-            .modern_config
+        &mut self.extras.get_or_insert_with(|| Box::new(ContextExtras::default())).modern_config
     }
 
     /// Clone this context's live cancellation token (`enough::Stop`).

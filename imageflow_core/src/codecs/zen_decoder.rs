@@ -512,15 +512,16 @@ fn copy_pixel_slice_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &PixelView<
     let format = ps.format();
 
     let is_bgra =
-        format.layout.order == ChannelOrder::Bgra && format.layout.sample == SampleType::U8;
+        format.layout().order() == ChannelOrder::Bgra && format.layout().sample() == SampleType::U8;
     let is_rgba =
-        format.layout.order == ChannelOrder::Rgba && format.layout.sample == SampleType::U8;
+        format.layout().order() == ChannelOrder::Rgba && format.layout().sample() == SampleType::U8;
     // CMYK: pass through bytes verbatim into the BGRA bitmap slot — the
     // downstream CMS stage (SourceProfile::CmykIcc) interprets the inverted CMYK
     // bytes and applies the ICC transform to BGRA. Swizzling here would corrupt
     // the C/M/Y/K channel order that CMS expects.
-    let is_cmyk = matches!(format.layout.order, ChannelOrder::Cmyk | ChannelOrder::CmykInverted)
-        && format.layout.sample == SampleType::U8;
+    let is_cmyk =
+        matches!(format.layout().order(), ChannelOrder::Cmyk | ChannelOrder::CmykInverted)
+            && format.layout().sample() == SampleType::U8;
 
     let row_bytes = w as usize * 4;
 
@@ -538,7 +539,7 @@ fn copy_pixel_slice_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &PixelView<
         }
         let _ = garb::bytes::rgba_to_bgra_inplace_strided(dst, w as usize, h as usize, dst_stride);
     } else {
-        let channels = format.layout.channels();
+        let channels = format.layout().channels();
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
@@ -606,9 +607,9 @@ impl BitmapRowSink<'_> {
 
     /// Convert a non-4bpp U8 strip from `self.temp` into the bitmap.
     fn convert_strip(&mut self, meta: StripMeta) {
-        let bpp = meta.format.layout.bytes_per_pixel();
+        let bpp = meta.format.layout().bytes_per_pixel();
         let src_stride = meta.width as usize * bpp;
-        let channels = meta.format.layout.channels();
+        let channels = meta.format.layout().channels();
 
         for row in 0..meta.height as usize {
             let src_start = row * src_stride;
@@ -631,14 +632,14 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         height: u32,
         format: PixelFormat,
     ) -> std::result::Result<(), SinkError> {
-        if format.layout.sample != SampleType::U8 {
+        if format.layout().sample() != SampleType::U8 {
             self.rejected_format = true;
             return Err(format!("BitmapRowSink requires U8 channels, got {:?}", format).into());
         }
         self.width = width;
         self.height = height;
-        self.is_4bpp = format.layout.bytes_per_pixel() == 4;
-        self.needs_swizzle = format.layout.order == ChannelOrder::Rgba;
+        self.is_4bpp = format.layout().bytes_per_pixel() == 4;
+        self.needs_swizzle = format.layout().order() == ChannelOrder::Rgba;
         Ok(())
     }
 
@@ -685,7 +686,7 @@ impl DecodeRowSink for BitmapRowSink<'_> {
                 self.convert_strip(meta);
             }
 
-            let bpp = pixel_format.layout.bytes_per_pixel();
+            let bpp = pixel_format.layout().bytes_per_pixel();
             let src_stride = width as usize * bpp;
             let needed = height as usize * src_stride;
             self.temp.resize(needed, 0);

@@ -2088,7 +2088,7 @@ mod media_impl {
     }
 
     fn decoded_retained_icc_bytes(buf: &zenpixels::PixelBuf) -> u64 {
-        match &buf.format().color {
+        match &buf.format().color() {
             zenpixels::ColorSpace::Icc { profile, .. } => profile.len() as u64,
             _ => 0,
         }
@@ -2624,8 +2624,7 @@ mod media_impl {
                 if let Some(icc) = info.icc_profile.take().filter(|b| !b.is_empty()) {
                     source_color = source_color.with_icc_profile(icc);
                 }
-                let corrected_to: Option<ColorSpace> =
-                    info.is_xyb.then_some(PixelFormat::RGB8_SRGB.color);
+                let corrected_to: Option<ColorSpace> = info.is_xyb.then_some(ColorSpace::SRGB);
                 let pixel_fmt = zc::helpers::pixel_format_for_decoded_pixels(
                     layout,
                     &source_color,
@@ -2697,24 +2696,26 @@ mod media_impl {
         stop: &DeadlineStop,
     ) -> Result<u64> {
         use zenpixels::{AlphaMode, BitPacking, ColorSpace, Primaries, SignalRange, Transfer};
-        if fmt.layout.packing != BitPacking::Full {
+        if fmt.layout().packing() != BitPacking::Full {
             return Err(nerror!(
                 ErrorKind::Category(ErrorCategory::ActionNotSupported),
                 "v2/compare requires full-packed pixel layout on {}",
                 role
             ));
         }
-        if fmt.color.is_hdr() {
+        if fmt.color().is_hdr() {
             return Err(nerror!(
                 ErrorKind::Category(ErrorCategory::ActionNotSupported),
                 "v2/compare refuses HDR pixel format on {}",
                 role
             ));
         }
-        match &fmt.color {
+        match &fmt.color() {
             ColorSpace::Rgb { transfer, range, alpha, white, .. }
             | ColorSpace::RgbCustom { transfer, range, alpha, white, .. } => {
-                if fmt.color.primaries() == Some(Primaries::Unknown) || *transfer == Transfer::Unknown {
+                if fmt.color().primaries() == Some(Primaries::Unknown)
+                    || *transfer == Transfer::Unknown
+                {
                     return Err(nerror!(
                         ErrorKind::Category(ErrorCategory::ActionNotSupported),
                         "v2/compare refuses unresolved/unknown RGB color interpretation on {}",
@@ -2820,7 +2821,7 @@ mod media_impl {
             validate_decoded_compare_format(effective_fmt, role, live_mem, total_mem_cap, stop)?;
 
         let src_is_opaque = matches!(
-            effective_fmt.color.alpha(),
+            effective_fmt.color().alpha(),
             AlphaMode::None | AlphaMode::Opaque | AlphaMode::Undefined
         );
         let target = PixelFormat::RGBA8_SRGB;
@@ -3116,7 +3117,7 @@ mod media_impl {
                 let px = decoded.as_view();
                 let raw_bytes = u64::from(px.width())
                     .saturating_mul(u64::from(px.height()))
-                    .saturating_mul(px.format().layout.bytes_per_pixel() as u64);
+                    .saturating_mul(px.format().layout().bytes_per_pixel() as u64);
                 let decoded_held_bytes = raw_bytes.saturating_add(decoded_icc_bytes);
                 charge_mem(&mut live_mem, decoded_held_bytes, "decoded reference raster and ICC")?;
                 charge_mem(&mut live_mem, norm_bytes, "normalized reference raster")?;
@@ -3171,7 +3172,7 @@ mod media_impl {
                 }
                 let raw_bytes = u64::from(px.width())
                     .saturating_mul(u64::from(px.height()))
-                    .saturating_mul(px.format().layout.bytes_per_pixel() as u64);
+                    .saturating_mul(px.format().layout().bytes_per_pixel() as u64);
                 let decoded_held_bytes = raw_bytes.saturating_add(decoded_icc_bytes);
                 charge_mem(&mut live_mem, decoded_held_bytes, "decoded candidate raster and ICC")?;
                 charge_mem(&mut live_mem, norm_bytes, "normalized candidate raster")?;

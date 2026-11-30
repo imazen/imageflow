@@ -163,12 +163,18 @@ fn resize_and_composite(
     // Output linear f32 so we can composite in linear space. `next_output_row_f32` undoes the
     // resizer's internal premultiplication, so rows with meaningful alpha arrive straight.
     let out_format = if alpha_meaningful {
-        PixelFormat::RGBAF32_LINEAR.with_alpha(AlphaMode::Straight)
+        PixelFormat::RGBAF32_LINEAR
     } else {
         // No meaningful alpha → 4-channel padding format without alpha semantics
-        PixelFormat::new(
+        PixelFormat::new_const(
             SampleLayout::new(SampleType::F32, ChannelOrder::Rgbx),
-            ColorSpace::LINEAR_SRGB.with_alpha(AlphaMode::Undefined),
+            ColorSpace::Rgb {
+                primaries: zenpixels::Primaries::Bt709,
+                transfer: zenpixels::Transfer::Linear,
+                range: zenpixels::SignalRange::Full,
+                white: None,
+                alpha: AlphaMode::Undefined,
+            },
         )
     };
 

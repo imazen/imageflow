@@ -31,40 +31,40 @@ opt-level = 2
 libpng-sys = { git = "https://github.com/imazen/rust-libpng-sys" }
 lcms2-sys = { git = "https://github.com/imazen/rust-lcms2-sys", branch = "update-lcms2-2.18" }
 # zenpixels 0.5 + zencodec 0.3 + updated zen codec cohort pins
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zencodec-media = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zencodec-render = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zenresize = { git = "https://github.com/imazen/zenresize", rev = "f6e5cdee90a0b468b2a97d21205f67f82ddca232" }
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "0a5fdaded0b050392d1096b6116938daa28dbe4b" }
-zenyuv = { git = "https://github.com/imazen/zenjpeg", rev = "0a5fdaded0b050392d1096b6116938daa28dbe4b" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "a25ffa82da11610e86c869529fed3c12cc9ec613" }
-zenwebp = { git = "https://github.com/imazen/zenwebp", rev = "7283b85b428e47390ab46f28a58c1fafa9e0c43d" }
-zengif = { git = "https://github.com/imazen/zengif", rev = "114917c045384af7a79427f5c01b2b2ad9b85114" }
-zenavif = { git = "https://github.com/imazen/zenavif", rev = "3d612bb60a2716d4ec74ce1ad5ca3c6fa807a3bd" }
-zenavif-serialize = { git = "https://github.com/imazen/zenavif", rev = "3d612bb60a2716d4ec74ce1ad5ca3c6fa807a3bd" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-media = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-render = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zenresize = { git = "https://github.com/imazen/zenresize", rev = "13dd36ad56348f72a00d966cec98428cc4b27854" }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "df1fc273ed0a00ed71bb5b7ba69003202694200a" }
+zenyuv = { git = "https://github.com/imazen/zenjpeg", rev = "df1fc273ed0a00ed71bb5b7ba69003202694200a" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "d00977dd5d3cfe275dee3656404229972783e99d" }
+zenwebp = { git = "https://github.com/imazen/zenwebp", rev = "c73096f84045ba4eae6dcf45daaad223d2386d32" }
+zengif = { git = "https://github.com/imazen/zengif", rev = "fc05845e1d8de31fd0bd49ab60f5d5649d2f9684" }
+zenavif = { git = "https://github.com/imazen/zenavif", rev = "c75b8e637cd59fcb28aa032340ca1c34301f64bf" }
+zenavif-serialize = { git = "https://github.com/imazen/zenavif", rev = "c75b8e637cd59fcb28aa032340ca1c34301f64bf" }
 zennode = { git = "https://github.com/imazen/zennode" }
 zennode-derive = { git = "https://github.com/imazen/zennode" }
-jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "cbd935b5629a95fa68bbaec66613d8f604863b15" }
-zenjxl = { git = "https://github.com/imazen/zenjxl", rev = "27e4a04f7ace5209a4758ca6436f4cde650b453d" }
-zenbitmaps = { git = "https://github.com/imazen/zenbitmaps", rev = "0fb0fc3c0986c7b6d444f19c4cddda233ad4ddeb" }
-mozjpeg-rs = { git = "https://github.com/imazen/mozjpeg-rs", rev = "042a9645efe785ceecb513dda5d3154046eac5d6" }
-ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "67aba184d7bd672649b8e8536e1bfc9920796f6b" }
-zensim = { git = "https://github.com/imazen/zensim", rev = "168b46c402c3bcddf58412330f937ad183a19bec" }
-zensim-regress = { git = "https://github.com/imazen/zensim", rev = "168b46c402c3bcddf58412330f937ad183a19bec" }
-fast-ssim2 = { git = "https://github.com/imazen/fast-ssim2", rev = "cebfba3b2c7305fbf668dab47b73b056984edd68" }
-butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "eb042ba64c949588f25ccab70f512c913a3c3834" }
-zenpsy-api = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
+jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "8d61688b2eb5166834732661e77d21e5fed9524d" }
+zenjxl = { git = "https://github.com/imazen/zenjxl", rev = "5b5f6e813fb3062660eacc24a915110c45b1636e" }
+zenbitmaps = { git = "https://github.com/imazen/zenbitmaps", rev = "6a600f33d1e47b80762f0ae522f6a13cd8f74c06" }
+mozjpeg-rs = { git = "https://github.com/imazen/mozjpeg-rs", rev = "5e356e16d7062b7ab8e26f6e8a73ede216ce1117" }
+ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "631855c61db6e84e8cb574644f8fe265e8632b25" }
+zensim = { git = "https://github.com/imazen/zensim", rev = "f6ce89fd6d2675fc124eea7a124417235701c58e" }
+zensim-regress = { git = "https://github.com/imazen/zensim", rev = "f6ce89fd6d2675fc124eea7a124417235701c58e" }
+fast-ssim2 = { git = "https://github.com/imazen/fast-ssim2", rev = "838f9b51ca28a7c1877ae887f04b783e300b0e38" }
+butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "cd9f0c2fcf03c0e85e4ef77ab29072488b4e62b5" }
+zenpsy-api = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
 garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
 linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "ae83f19426737635fee3dd16f228681019f52585" }
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "e1c366b089b29511ef66f1b5af5d9e208dbff5d1" }
 
 [patch."https://github.com/imazen/zenlayout.git"]
-zenlayout = { git = "https://github.com/imazen/zenpipe", rev = "53db4f610e69663bdf9ea08d16733897dec6a729" }
+zenlayout = { git = "https://github.com/imazen/zenpipe", rev = "a6ff2e686f4d0e4b3c6273c9e235a554eb70df3b" }
 # load_image.git = "https://gitlab.com/lilith6/load_image.git"
 # TODO(rgb-0.8.91): Uncomment when rgb 0.8.91+ is published to crates.io
 # This enables: root-level BGR8/BGRA8/RGB8/RGBA8 exports, Gray_v09 compat type,

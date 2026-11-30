@@ -11,8 +11,8 @@
 //!   monotonic interval gate so wake notifications fire at most once per `min_interval` (plus on
 //!   stage/terminal transitions) and never run user callbacks on codec worker threads.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use how_far_along::{
@@ -31,10 +31,7 @@ pub enum ProgressMode {
     PullOnly,
     /// Atomic `FnPulse` + `Observer` with monotonic pacing so `on_notify` fires at most once per
     /// `min_interval` (plus on stage and terminal transitions).
-    PacedNotify {
-        on_notify: Arc<dyn Fn() + Send + Sync>,
-        min_interval: Duration,
-    },
+    PacedNotify { on_notify: Arc<dyn Fn() + Send + Sync>, min_interval: Duration },
 }
 
 /// Wire-stable lifecycle state independent of counted fraction.
@@ -185,10 +182,8 @@ impl ProgressTracker {
         let last_notify_ns = Arc::new(AtomicU64::new(0));
 
         let mut root = Phase::new("job", Total::Unknown);
-        let obs = ProgressObserver {
-            observer: root.observer(),
-            generation: Arc::clone(&generation),
-        };
+        let obs =
+            ProgressObserver { observer: root.observer(), generation: Arc::clone(&generation) };
         let split_res = root.split(
             Execution::Sequence,
             [
@@ -211,15 +206,12 @@ impl ProgressTracker {
             };
 
         let (process_pulse, on_notify, min_interval_ns) = match mode {
-            ProgressMode::PullOnly => (
-                process_phase.map(|p| ProcessPulse::Pull(PulseTree::new(p, stop))),
-                None,
-                0u64,
-            ),
+            ProgressMode::PullOnly => {
+                (process_phase.map(|p| ProcessPulse::Pull(PulseTree::new(p, stop))), None, 0u64)
+            }
             ProgressMode::PacedNotify { on_notify, min_interval } => {
-                let interval_ns = u64::try_from(min_interval.as_nanos())
-                    .unwrap_or(u64::MAX)
-                    .max(1_000_000); // floor 1 ms to prevent storms
+                let interval_ns =
+                    u64::try_from(min_interval.as_nanos()).unwrap_or(u64::MAX).max(1_000_000); // floor 1 ms to prevent storms
                 let cb_stop = stop;
                 let cb_gen = Arc::clone(&generation);
                 let cb_notify = Arc::clone(&on_notify);

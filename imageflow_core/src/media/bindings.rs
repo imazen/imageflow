@@ -158,7 +158,11 @@ impl BindingSpec {
     /// Construct a sink binding from explicit `(patch, visibility)` capabilities.
     #[must_use]
     pub const fn sink(io_id: i32, patch: bool, visibility: Visibility) -> Self {
-        if patch { Self::patch_sink(io_id, visibility) } else { Self::forward_sink(io_id, visibility) }
+        if patch {
+            Self::patch_sink(io_id, visibility)
+        } else {
+            Self::forward_sink(io_id, visibility)
+        }
     }
 
     /// Whether this binding is an input source.
@@ -266,16 +270,9 @@ impl StopCause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoInput {
     /// Supply bytes starting at `next_offset`, up to `max_transfer`, toward `min_remaining`.
-    AtLeast {
-        next_offset: u64,
-        min_remaining: u64,
-        max_transfer: u32,
-    },
+    AtLeast { next_offset: u64, min_remaining: u64, max_transfer: u32 },
     /// Supply an explicit random-access byte range starting at `offset` of length `len`.
-    Range {
-        offset: u64,
-        len: u32,
-    },
+    Range { offset: u64, len: u32 },
     /// Supply total input length (`Reply::Length` or `Reply::UnknownLength`).
     Len,
 }
@@ -284,45 +281,21 @@ pub enum IoInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoEvent {
     /// Session needs input bytes or length for `io_id`.
-    NeedInput {
-        ticket: IoTicket,
-        io_id: i32,
-        request: IoInput,
-    },
+    NeedInput { ticket: IoTicket, io_id: i32, request: IoInput },
     /// Session has `len` pending append output bytes at `offset` for `io_id`.
-    Output {
-        ticket: IoTicket,
-        io_id: i32,
-        offset: u64,
-        len: u32,
-        incremental: bool,
-    },
+    Output { ticket: IoTicket, io_id: i32, offset: u64, len: u32, incremental: bool },
     /// Session has `len` pending seek-back patch bytes at `offset` for `io_id`.
-    Patch {
-        ticket: IoTicket,
-        io_id: i32,
-        offset: u64,
-        len: u32,
-        incremental: bool,
-    },
+    Patch { ticket: IoTicket, io_id: i32, offset: u64, len: u32, incremental: bool },
     /// Session requests sink flush on `io_id`.
-    Flush {
-        ticket: IoTicket,
-        io_id: i32,
-    },
+    Flush { ticket: IoTicket, io_id: i32 },
     /// Session has won the `Finishing -> Committing` race and authorizes transactional commit.
-    Commit {
-        ticket: IoTicket,
-    },
+    Commit { ticket: IoTicket },
     /// Bounded `WorkQuota` exhausted; caller should step again.
     Yield,
     /// Job completed cleanly; `result_json()` is now readable.
     Complete,
     /// Job terminated with failure; `result_json()` contains structured diagnostics.
-    Failed {
-        category: ErrorCategory,
-        cause: StopCause,
-    },
+    Failed { category: ErrorCategory, cause: StopCause },
 }
 
 /// Host reply to an active [`IoTicket`].
@@ -342,10 +315,7 @@ pub enum Reply<'a> {
     Aborted,
     /// Host encountered an I/O failure, optionally reporting known accepted prefix bytes
     /// within the currently offered transfer chunk.
-    IoError {
-        accepted_prefix: Option<u64>,
-        diagnostic: &'a [u8],
-    },
+    IoError { accepted_prefix: Option<u64>, diagnostic: &'a [u8] },
 }
 
 // Single-atomic JobStop state machine unifying stop causes, Commit authorization, and abandonment!
@@ -402,12 +372,7 @@ impl JobStop {
         let won = self
             .inner
             .state
-            .compare_exchange(
-                STATE_RUNNING,
-                cause as u8,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
+            .compare_exchange(STATE_RUNNING, cause as u8, Ordering::AcqRel, Ordering::Acquire)
             .is_ok();
         if won {
             self.fire_hooks(cause);
@@ -631,9 +596,10 @@ impl ReadAtSource for FileReadAtSource {
         if dst.is_empty() {
             return Ok(0);
         }
-        let mut f = self.file.lock().map_err(|_| {
-            nerror!(ErrorKind::DecodingIoError, "FileReadAtSource lock poisoned")
-        })?;
+        let mut f = self
+            .file
+            .lock()
+            .map_err(|_| nerror!(ErrorKind::DecodingIoError, "FileReadAtSource lock poisoned"))?;
         f.seek(SeekFrom::Start(offset))
             .map_err(|e| nerror!(ErrorKind::DecodingIoError, "seek failed at {}: {}", offset, e))?;
         f.read(dst)
@@ -641,9 +607,10 @@ impl ReadAtSource for FileReadAtSource {
     }
 
     fn length(&self) -> Result<Option<u64>> {
-        let f = self.file.lock().map_err(|_| {
-            nerror!(ErrorKind::DecodingIoError, "FileReadAtSource lock poisoned")
-        })?;
+        let f = self
+            .file
+            .lock()
+            .map_err(|_| nerror!(ErrorKind::DecodingIoError, "FileReadAtSource lock poisoned"))?;
         let meta = f
             .metadata()
             .map_err(|e| nerror!(ErrorKind::DecodingIoError, "metadata failed: {}", e))?;
