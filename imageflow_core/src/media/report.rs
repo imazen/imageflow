@@ -1288,8 +1288,9 @@ pub(crate) fn probe_selected_video_track_descriptor(
 /// Output format an encode will produce for estimation purposes.
 ///
 /// `Exact` is the explicit format, `Keep` the probed source format, and `Auto` the first
-/// candidate (in the engine's preference order) that has a registered still encoder.
-/// Video targets return `None`.
+/// candidate of `FormatPreferences::resolve_for` (the engine's effort- and requirement-aware
+/// order: cheap encoders first at `Effort::Fast`, the caller's order at `Balanced`/`Thorough`)
+/// that has a registered still encoder. Video targets return `None`.
 fn estimate_target_format(
     engine: &Engine,
     intent: &zencodecs::engine::OutputIntent,
@@ -1300,8 +1301,36 @@ fn estimate_target_format(
     match &intent.target {
         TargetFormat::Exact(f) => Some(*f),
         TargetFormat::Keep => Some(probe.format),
-        TargetFormat::Auto(prefs) => prefs.formats().iter().copied().find(|f| has_encoder(f)),
+        TargetFormat::Auto(prefs) => {
+            let media = media_envelope_for_probe(probe);
+            prefs.resolve_for(intent, &media).into_iter().find(|f| has_encoder(f))
+        }
         _ => None,
+    }
+}
+
+/// Header-level [`MediaEnvelope`](zencodecs::engine::MediaEnvelope) for a probed still/animated
+/// image, as the engine sees it before decode.
+fn media_envelope_for_probe(
+    probe: &crate::media::probe::ImageProbe,
+) -> zencodecs::engine::MediaEnvelope {
+    let header = probe.header.as_ref();
+    let is_animation = header.is_some_and(|h| h.is_animation);
+    zencodecs::engine::MediaEnvelope {
+        kind: if is_animation {
+            zencodecs::engine::MediaKind::Animation
+        } else {
+            zencodecs::engine::MediaKind::Still
+        },
+        image_format: Some(probe.format),
+        container: None,
+        width: header.map_or(0, |h| h.width),
+        height: header.map_or(0, |h| h.height),
+        has_alpha: header.is_some_and(|h| h.has_alpha),
+        frame_count: if is_animation { header.and_then(|h| h.frame_count) } else { Some(1) },
+        orientation: zenpixels::Orientation::Identity,
+        has_gain_map: false,
+        has_non_video_tracks: false,
     }
 }
 
@@ -1627,5 +1656,51 @@ pub fn video_codec_token(c: &MediaCodecId) -> String {
         MediaCodecId::Vp8 => "vp8".to_string(),
         MediaCodecId::Vp9 => "vp9".to_string(),
         other => format!("{other:?}").to_ascii_lowercase(),
+    }
+}
+
+#[cfg(test)]
+mod estimate_target_tests {
+    use super::*;
+    use zencodecs::engine::{Effort, FormatPreferences, OutputIntent};
+
+    fn png_probe(color: png::ColorType, channels: usize) -> crate::media::probe::ImageProbe {
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, 16, 16);
+            enc.set_color(color);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&vec![7u8; 16 * 16 * channels]).unwrap();
+        }
+        crate::media::probe::probe_image(&bytes).expect("png probe")
+    }
+
+    #[test]
+    fn auto_estimate_follows_effort_aware_selection() {
+        let engine = crate::media::shared_modern_engine().expect("engine");
+        let prefs = FormatPreferences::ordered([
+            ImageFormat::Avif,
+            ImageFormat::Jxl,
+            ImageFormat::WebP,
+            ImageFormat::Jpeg,
+            ImageFormat::Png,
+        ])
+        .unwrap();
+        let auto =
+            |effort| OutputIntent::new(TargetFormat::Auto(prefs.clone())).with_effort(effort);
+        let opaque = png_probe(png::ColorType::Rgb, 3);
+        assert_eq!(
+            estimate_target_format(&engine, &auto(Effort::Fast), &opaque),
+            Some(ImageFormat::WebP)
+        );
+        assert_eq!(
+            estimate_target_format(&engine, &auto(Effort::Thorough), &opaque),
+            Some(ImageFormat::Avif)
+        );
+        let exact = OutputIntent::format(ImageFormat::Avif).with_effort(Effort::Fast);
+        assert_eq!(estimate_target_format(&engine, &exact, &opaque), Some(ImageFormat::Avif));
+        let keep = OutputIntent::new(TargetFormat::Keep).with_effort(Effort::Fast);
+        assert_eq!(estimate_target_format(&engine, &keep, &opaque), Some(ImageFormat::Png));
     }
 }

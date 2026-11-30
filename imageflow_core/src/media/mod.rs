@@ -487,4 +487,55 @@ mod whereat_bridge_tests {
             err.message
         );
     }
+
+    /// The same canonical `format:auto` request emits a fast-to-encode format at
+    /// `effort:fast` and the caller's high-compression head at `effort:thorough`, and the
+    /// `v2/execute` response's `outputs[0].mime` always matches the emitted bytes.
+    #[test]
+    fn v2_execute_format_auto_switches_content_type_by_effort() {
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 48, 32);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().expect("png header");
+            let pixels: Vec<u8> = (0..48 * 32 * 3).map(|i| (i * 7 % 251) as u8).collect();
+            writer.write_image_data(&pixels).expect("png data");
+        }
+        let run = |encode: &str| -> (String, Vec<u8>) {
+            let mut ctx = crate::Context::create().expect("context");
+            ctx.set_input_registration_deferred(true);
+            ctx.add_input_vector(0, png_bytes.clone()).expect("input");
+            ctx.add_output_buffer(1).expect("output");
+            let env = format!(
+                r#"{{"inputs":{{"in":0}},"outputs":{{"out":1}},"pipeline":{{"steps":[{{"decode":{{"input":"in"}}}},{{"geometry":{{"constrain":{{"mode":"within","width":24}}}}}},{{"encode":{{"output":"out",{encode}}}}}]}}}}"#
+            );
+            let (resp, res) = ctx.message("v2/execute", env.as_bytes());
+            res.unwrap_or_else(|e| panic!("v2/execute failed for {encode}: {e}"));
+            let v: serde_json::Value = serde_json::from_slice(&resp.response_json).unwrap();
+            let mime = v["data"]["outputs"][0]["mime"].as_str().expect("mime").to_string();
+            let out = ctx.take_output_buffer(1).expect("output bytes");
+            assert_eq!(
+                crate::media::probe::detect_mime_type(&out),
+                Some(mime.as_str()),
+                "reported mime must match emitted bytes for {encode}"
+            );
+            (mime, out)
+        };
+        let allow = r#""format":"auto","allow":["avif","jxl","webp","jpeg","png"],"coding":{"calibrated_quality":80}"#;
+        let (fast, _) = run(&format!(r#"{allow},"effort":"fast""#));
+        assert_eq!(fast, "image/webp");
+        let (thorough, _) = run(&format!(r#"{allow},"effort":"thorough""#));
+        assert_eq!(thorough, "image/avif");
+        let (balanced, _) = run(allow);
+        assert_eq!(balanced, "image/avif");
+
+        // No WebP accepted: fast falls back to JPEG, thorough to JXL when listed first.
+        let jxl_jpeg = r#""format":"auto","allow":["jxl","jpeg"]"#;
+        assert_eq!(run(&format!(r#"{jxl_jpeg},"effort":"fast""#)).0, "image/jpeg");
+        assert_eq!(run(&format!(r#"{jxl_jpeg},"effort":"thorough""#)).0, "image/jxl");
+
+        // Explicit formats ignore effort.
+        assert_eq!(run(r#""format":"avif","effort":"fast""#).0, "image/avif");
+    }
 }

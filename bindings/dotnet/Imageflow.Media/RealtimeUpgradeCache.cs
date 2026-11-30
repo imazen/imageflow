@@ -586,7 +586,15 @@ public sealed record UpgradeServeResult(
     CompressionTier Tier,
     string CacheControl,
     string OptimizationHeader,
-    bool FromCache);
+    bool FromCache)
+{
+    /// <summary>
+    /// <c>Vary</c> header value the response must carry, or <c>null</c>. Results from
+    /// <see cref="RealtimeUpgradeCoordinator.GetOrProcessAutoFormatAsync"/> set <c>"Accept"</c>: the
+    /// payload's format was negotiated from the request's <c>Accept</c> header.
+    /// </summary>
+    public string? Vary { get; init; }
+}
 
 /// <summary>
 /// Production C# coordinator implementing:
@@ -763,6 +771,31 @@ public sealed class RealtimeUpgradeCoordinator : IDisposable
             fastBytes, outCt, outEtag,
             CompressionTier.Realtime, _options.RealtimeCacheControl,
             enqueued ? "realtime; upgrade=queued" : "realtime", FromCache: false);
+    }
+
+    /// <summary>
+    /// <see cref="GetOrProcessAsync"/> for <c>"format":"auto"</c> renders negotiated from the
+    /// request's <c>Accept</c> header (see <see cref="AutoFormatNegotiation"/>).
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="fastEnvelopeJson"/> and <paramref name="thoroughEnvelopeJson"/> should be the same
+    /// canonical request with <c>"effort":"fast"</c> and <c>"effort":"thorough"</c>; the realtime render is
+    /// then typically WebP/JPEG and the upgrade AVIF/JXL. Every tier keeps the Content-Type and ETag of
+    /// its own bytes, and when the thorough render is not smaller, the fast render is promoted with
+    /// its own Content-Type. <paramref name="optimalKey"/> must include the negotiated allow list
+    /// (<see cref="AutoFormatNegotiation.VariantKey"/>). Every result carries <c>Vary = "Accept"</c>.
+    /// </remarks>
+    public async Task<UpgradeServeResult> GetOrProcessAutoFormatAsync(
+        string optimalKey,
+        string fastEnvelopeJson,
+        string thoroughEnvelopeJson,
+        Func<CancellationToken, Task<byte[]>> fetchSourceAsync,
+        CancellationToken ct = default)
+    {
+        UpgradeServeResult r = await GetOrProcessAsync(
+                optimalKey, fastEnvelopeJson, thoroughEnvelopeJson, fetchSourceAsync, ct)
+            .ConfigureAwait(false);
+        return r with { Vary = "Accept" };
     }
 
     private byte[]? TryReserveSourceBytes(byte[] sourceBytes)
