@@ -7,6 +7,7 @@
 #[cfg(feature = "streaming-async")]
 pub mod async_driver;
 pub mod bindings;
+pub mod probe;
 #[cfg(feature = "streaming")]
 pub mod progress;
 pub mod report;
@@ -438,6 +439,37 @@ mod whereat_bridge_tests {
                 .parse()
                 .expect("u64");
             assert!(ws >= 32 * 32 * 4, "working set too small: {ws}");
+        }
+
+        // 1b. Keep / Auto / Exact targets all get a per-output estimate sized to the constrained
+        //     output (32x32 source + 16x16 output frame at 4 B/px = 5120 bytes live).
+        for target in [
+            r#""format":"keep""#,
+            r#""format":"auto","allow":["avif","webp","jpeg"]"#,
+            r#""format":"png""#,
+        ] {
+            let mut ctx = crate::Context::create().expect("context");
+            ctx.set_input_registration_deferred(true);
+            ctx.add_input_vector(0, png_bytes.clone()).expect("input");
+            let env = format!(
+                r#"{{"inputs":{{"in":0}},"outputs":{{"out":1}},"pipeline":{{"steps":[{{"decode":{{"input":"in"}}}},{{"geometry":{{"constrain":{{"mode":"within","width":16}}}}}},{{"encode":{{"output":"out",{target},"effort":"fast"}}}}]}}}}"#
+            );
+            let (resp, res) = ctx.message("v2/estimate", env.as_bytes());
+            res.expect("v2/estimate should succeed");
+            let v: serde_json::Value =
+                serde_json::from_slice(&resp.response_json).expect("valid json");
+            let ws: u64 = v["data"]["estimated_working_set_bytes"]
+                .as_str()
+                .expect("estimated_working_set_bytes")
+                .parse()
+                .expect("u64");
+            assert_eq!(ws, (32 * 32 + 16 * 16) * 4, "{target}");
+            let peak: u64 = v["data"]["estimated_peak_memory_bytes"]
+                .as_str()
+                .expect("estimated_peak_memory_bytes")
+                .parse()
+                .expect("u64");
+            assert!(peak >= ws, "{target}: peak {peak} < working set {ws}");
         }
 
         // 2. Verify tight max_memory_bytes exhaustion rejects cleanly with SizeLimitExceeded + whereat trace
