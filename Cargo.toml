@@ -1,0 +1,14 @@
+[package]
+name = "imageflow"
+version = "0.1.0-placeholder.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Crates.io placeholder for the Imageflow project"
+license = "AGPL-3.0-only"
+repository = "https://github.com/imazen/imageflow"
+homepage = "https://www.imageflow.io/"
+readme = "README.md"
+include = ["src/lib.rs", "README.md", "LICENSE"]
+
+[lib]
+name = "imageflow_api"

@@ -1,0 +1,39 @@
+name: Imageflow crate placeholder
+
+on:
+  push:
+    tags: ['imageflow-v*-placeholder.*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.repository_owner == 'imazen'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: rustup component add --toolchain stable clippy rustfmt
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked --all-targets
+      - run: cargo +stable test --locked --doc
+      - run: cargo +stable package --locked
+
+  i686:
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable install cross --version 0.2.5 --locked
+      - run: cross +stable test --locked --target i686-unknown-linux-gnu
