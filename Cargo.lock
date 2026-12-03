@@ -1684,9 +1684,9 @@ dependencies = [
 
 [[package]]
 name = "jxl-encoder"
-version = "0.2.0"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9420865e6fca2f6682ad484e258ab8f36f8dc01ebf4cb39cb3e47490b5457e68"
+checksum = "630118972a621da35a54494c7b0a1efb5d672cdc42f0b531cdff2ae9e20f4328"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -1702,11 +1702,12 @@ dependencies = [
 
 [[package]]
 name = "jxl-encoder-simd"
-version = "0.2.0"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "608869c437803761c5413fdb98b193e4a1ba56330cb62225337889758d8563f7"
+checksum = "99ef8d24e3c244a039668df09ee80af9bf833024eff1e8ba8e9eff1b1f260989"
 dependencies = [
  "archmage",
+ "libm",
  "magetypes",
 ]
 
@@ -4109,9 +4110,9 @@ dependencies = [
 
 [[package]]
 name = "zenjxl"
-version = "0.1.1"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b3bd1890c03fd334d21f4d89d3eee245e5fccb029ff1b03faed11a39c0e060f"
+checksum = "3c771e952ca4acc3a45944f8be12dfbf3c96fbf06baa03a585b56158c6284306"
 dependencies = [
  "enough",
  "imgref",
