@@ -279,7 +279,8 @@ mod unwind_tests {
         let mut context = ThreadSafeContext::create_can_panic().unwrap();
         let allocation = context.mem_calloc(64, 64, None, 0).unwrap();
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (_error, _engine) = context.context_mut_and_error_or_poisoned();
+            let _error = context.outward_error.write().unwrap_or_else(PoisonError::into_inner);
+            let _engine = context.context.write().unwrap_or_else(PoisonError::into_inner);
             let _allocations = context.allocations.lock().unwrap_or_else(PoisonError::into_inner);
             panic!("interrupted context operation");
         }));
