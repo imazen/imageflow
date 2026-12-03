@@ -1,6 +1,8 @@
 use imageflow_core::graphics::bitmaps::{Bitmap, BitmapCompositing, ColorSpace};
 use imageflow_core::graphics::whitespace::detect_content;
-use imageflow_core::{Context, NamedDecoders};
+use imageflow_core::Context;
+#[cfg(feature = "zen-codecs")]
+use imageflow_core::NamedDecoders;
 use imageflow_types::{
     Build001GraphRecording, Color, ColorSrgb, Execute001, Framewise, Node, PixelFormat, PixelLayout,
 };
