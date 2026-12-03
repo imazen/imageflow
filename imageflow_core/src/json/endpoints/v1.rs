@@ -619,7 +619,7 @@ pub fn get_openapi_schema_json_inner() -> Result<String> {
 
 #[cfg(feature = "schema-export")]
 pub fn generate_openapi_schema_json_cached() -> Result<String> {
-    let mut schema = OPENAPI_SCHEMA_JSON.lock().unwrap();
+    let mut schema = OPENAPI_SCHEMA_JSON.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if schema.is_empty() {
         *schema = generate_openapi_schema_json()?;
     }

@@ -189,26 +189,21 @@ impl ThreadSafeContext {
     }
 
     pub fn outward_error(&self) -> RwLockReadGuard<'_, OutwardErrorBuffer> {
-        self.outward_error
-            .read()
-            .expect("OutwardErrorBuffer.write failed: lock poisoned from a panic")
+        self.outward_error.read().unwrap_or_else(PoisonError::into_inner)
     }
     pub fn outward_error_mut(&mut self) -> RwLockWriteGuard<'_, OutwardErrorBuffer> {
-        self.outward_error
-            .write()
-            .expect("OutwardErrorBuffer.write failed: lock poisoned from a panic")
+        self.outward_error.write().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Refuse to resume an engine operation after it unwinds while holding
+    /// the context. Error reporting and freeing allocations remain available.
     pub fn context_mut_or_poisoned(&mut self) -> LockResult<RwLockWriteGuard<'_, Context>> {
         self.context.write()
     }
     pub fn context_mut_and_error_or_poisoned(
         &mut self,
     ) -> (RwLockWriteGuard<'_, OutwardErrorBuffer>, LockResult<RwLockWriteGuard<'_, Context>>) {
-        let error = self
-            .outward_error
-            .write()
-            .expect("OutwardErrorBuffer.write failed: lock poisoned from a panic");
+        let error = self.outward_error.write().unwrap_or_else(PoisonError::into_inner);
         let context = self.context.write();
         (error, context)
     }
@@ -252,15 +247,7 @@ impl ThreadSafeContext {
     ) -> Result<*mut u8> {
         let filename_str = filename.unwrap_or("[no filename provided]");
 
-        let mut allocations = self.allocations.lock().map_err(|e| {
-            nerror!(
-                ErrorKind::FailedBorrow,
-                "Cannot allocate due to a previous allocation failure on this Context - make a new Context and drop this one: {:?}\n{}:{}",
-                e,
-                filename_str,
-                line
-            )
-        })?;
+        let mut allocations = self.allocations.lock().unwrap_or_else(PoisonError::into_inner);
 
         let result = allocations.allocate(bytes, alignment).map_err(|e| {
             nerror!(
@@ -279,7 +266,28 @@ impl ThreadSafeContext {
     /// Frees memory previously allocated by `mem_calloc` on this context.
     /// Returns true if the pointer was found and freed.
     pub fn mem_free(&self, ptr: *const u8) -> bool {
-        self.allocations.lock().map(|mut list| list.free(ptr)).unwrap_or(false)
+        self.allocations.lock().unwrap_or_else(PoisonError::into_inner).free(ptr)
+    }
+}
+
+#[cfg(test)]
+mod unwind_tests {
+    use super::*;
+
+    #[test]
+    fn support_locks_recover_while_the_interrupted_engine_is_refused() {
+        let mut context = ThreadSafeContext::create_can_panic().unwrap();
+        let allocation = context.mem_calloc(64, 64, None, 0).unwrap();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (_error, _engine) = context.context_mut_and_error_or_poisoned();
+            let _allocations = context.allocations.lock().unwrap_or_else(PoisonError::into_inner);
+            panic!("interrupted context operation");
+        }));
+        assert!(panic.is_err());
+        assert!(context.context_mut_or_poisoned().is_err());
+        assert!(!context.outward_error().has_error());
+        assert!(context.mem_free(allocation));
+        assert!(context.mem_free(context.mem_calloc(64, 64, None, 0).unwrap()));
     }
 }
 
