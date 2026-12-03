@@ -1,0 +1,46 @@
+# Canonical CodeQL Rust SAST workflow for Imazen repositories.
+# Copy to `.github/workflows/codeql.yml`.
+#
+# Noise policy:
+#   - Never runs on pull requests (zero PR review-comment spam).
+#   - Uses the default CodeQL query suite (low false-positive rate; avoids noisy
+#     `security-extended` rules). Findings appear only in GitHub Security -> Code Scanning.
+#   - Feeds OpenSSF Scorecard's SAST check automatically.
+
+name: CodeQL
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  analyze:
+    name: CodeQL (Rust)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: rust
+          build-mode: autobuild
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: "/language:rust"

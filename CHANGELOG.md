@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/imageflow/latest?style=flat-square)](https://github.com/imazen/imageflow/releases)
+
 All notable changes to Imageflow are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/) with conventional categories (Added, Changed, Deprecated, Removed, Fixed, Security). Every entry is traceable to one or more short commit hashes.
 
 ## [Unreleased]

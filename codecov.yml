@@ -1,0 +1,36 @@
+# Canonical Codecov configuration for Imazen Rust repositories.
+# Copy to repo root as `codecov.yml`.
+#
+# Policy:
+#   - PR comments are DISABLED (zero noise on pull requests).
+#   - Coverage is uploaded from CI via `cargo-llvm-cov --lcov --output-path lcov.info`
+#     and reported cleanly on the Codecov dashboard + README badge + commit checks.
+
+codecov:
+  require_ci_to_pass: true
+  notify:
+    wait_for_ci: true
+
+comment: false
+
+coverage:
+  precision: 2
+  round: down
+  range: "60...95"
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 2%
+        informational: true
+    patch:
+      default:
+        target: auto
+        threshold: 5%
+        informational: true
+
+ignore:
+  - "benches/**"
+  - "examples/**"
+  - "fuzz/**"
+  - "tests/**"
