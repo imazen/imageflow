@@ -5,5 +5,10 @@
   "private": true,
   "devDependencies": {
     "@openapitools/openapi-generator-cli": "^2.40.1"
+  },
+  "overrides": {
+    "@openapitools/openapi-generator-cli": {
+      "glob": "^14.0.6"
+    }
   }
 }
