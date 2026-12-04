@@ -50,7 +50,7 @@ regex-lite = { version = "0.1.6" } #, features = ["pattern"]
 rand = "*"
 rgb = "0.8.53"
 
-base64 = "0.22"
+base64 = "0.23"
 
 
 # HTTPS is a little bit of a nightmare
