@@ -124,7 +124,7 @@ to ensure that poll always has well-defined semantics.
 
 # Not-yet-usable futures draft in rust nightly (futures 0.3)
 
-# https://rust-lang-nursery.github.io/futures-rs/blog/2018/07/19/futures-0.3.0-alpha.1.html
+# https://rust-lang.github.io/futures-rs/blog/2018/07/19/futures-0.3.0-alpha.1.html
 # https://github.com/rust-lang-nursery/futures-rs/blob/05f5e3cd21e47ae290a47c326214c5b859ffdc90/futures-core/src/stream/mod.rs
 
 ```
