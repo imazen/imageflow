@@ -1050,6 +1050,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "garb"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ce29d5e0ef3d0073d8925ac410f010313e7a402436b0cbbf7e42eec95f751c1"
+dependencies = [
+ "archmage",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1414,7 +1423,7 @@ dependencies = [
  "evalchroma",
  "flate2",
  "fs2",
- "garb",
+ "garb 0.3.0",
  "gif",
  "hex",
  "image",
@@ -1984,7 +1993,7 @@ dependencies = [
  "archmage",
  "bytemuck",
  "enough",
- "garb",
+ "garb 0.2.8",
  "safe_unaligned_simd",
  "wide",
  "zencodec",
@@ -3929,7 +3938,7 @@ version = "0.2.0"
 source = "git+https://github.com/imazen/zenanalyze?rev=13d40c3be60e#13d40c3be60ecfc3e482476ef068ff773b2c5b8d"
 dependencies = [
  "archmage",
- "garb",
+ "garb 0.2.8",
  "linear-srgb",
  "magetypes",
  "zenpixels",
@@ -4068,7 +4077,7 @@ dependencies = [
  "bytemuck",
  "color_quant",
  "enough",
- "garb",
+ "garb 0.2.8",
  "gif",
  "linear-srgb",
  "rgb",
@@ -4088,7 +4097,7 @@ dependencies = [
  "archmage",
  "bytemuck",
  "enough",
- "garb",
+ "garb 0.2.8",
  "imgref",
  "linear-srgb",
  "magetypes",
@@ -4188,7 +4197,7 @@ checksum = "c49c5c25ca3577cef11f12f594a9966297d949c1a801f3a79ca9f5df74a09fa2"
 dependencies = [
  "archmage",
  "bytemuck",
- "garb",
+ "garb 0.2.8",
  "linear-srgb",
  "lz4_flex",
  "magetypes",
@@ -4343,7 +4352,7 @@ dependencies = [
  "bytemuck",
  "byteorder-lite",
  "enough",
- "garb",
+ "garb 0.2.8",
  "hashbrown 0.16.1",
  "libm",
  "linear-srgb",
