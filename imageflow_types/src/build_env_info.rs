@@ -1,2 +1,2 @@
-use lazy_static::lazy_static;
+use std::sync::LazyLock;
 include!(concat!(env!("OUT_DIR"), "/build_env_info.rs"));

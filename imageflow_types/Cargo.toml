@@ -29,7 +29,6 @@ doctest = false
 serde = "1"
 serde_json = "1"
 serde_derive = "1"
-lazy_static = "1"
 regex-lite = { version = "0.1.6" }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 append_only_set = { path = "../append_only_set" }

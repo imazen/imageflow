@@ -941,12 +941,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fnv"
-version = "1.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1483,13 +1477,10 @@ dependencies = [
 name = "imageflow_helpers"
 version = "0.1.0"
 dependencies = [
- "backtrace",
  "base64",
  "blake2-rfc",
  "chrono",
  "digest",
- "fnv",
- "lazy_static",
  "libc",
  "mimalloc",
  "rand 0.10.1",
@@ -1500,8 +1491,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "time",
- "twox-hash",
  "uuid",
+ "zenhash",
 ]
 
 [[package]]
@@ -1522,7 +1513,6 @@ dependencies = [
  "ieee754",
  "imageflow_helpers",
  "imageflow_types",
- "lazy_static",
  "macro-attr",
  "option-filter",
  "time",
@@ -1557,7 +1547,6 @@ dependencies = [
  "chrono",
  "imageflow_helpers",
  "imgref",
- "lazy_static",
  "quick-error",
  "rayon",
  "regex-lite",
@@ -1718,12 +1707,6 @@ dependencies = [
  "archmage",
  "magetypes",
 ]
-
-[[package]]
-name = "lazy_static"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "lcms2"
@@ -4087,6 +4070,12 @@ dependencies = [
  "zenpixels",
  "zenquant",
 ]
+
+[[package]]
+name = "zenhash"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bea930ffe448288370027407f7e996a9c478c7101b6b802f7c72bc5761b2902"
 
 [[package]]
 name = "zenjpeg"
