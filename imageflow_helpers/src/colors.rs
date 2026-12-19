@@ -1,5 +1,5 @@
 use crate::preludes::from_std::*;
-use lazy_static::lazy_static;
+use std::sync::LazyLock;
 
 fn parse_rgba_slices(
     r: &str,
@@ -191,10 +191,8 @@ macro_rules! map(
      };
 );
 
-lazy_static! {
 // BGRA form u32
-    static ref COLORS: HashMap<&'static str, u32> = create_css_color_map();
-}
+static COLORS: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(create_css_color_map);
 
 fn create_css_color_map() -> HashMap<&'static str, u32> {
     map! {

@@ -1,10 +1,8 @@
 use crate::preludes::from_std::*;
 use blake2_rfc::blake2b::blake2b;
-use lazy_static::lazy_static;
 use regex_lite::{Captures, Regex};
-use std::hash::Hasher;
 use std::path::MAIN_SEPARATOR;
-use twox_hash::XxHash64;
+use std::sync::LazyLock;
 
 // Guidance for selecting a hash function
 // Need cryptographic? Use black2b 256 or 512 and a secret seed.
@@ -15,12 +13,7 @@ use twox_hash::XxHash64;
 
 /// This is an extremely fast non-cryptographic hash
 pub fn hash_64(bytes: &[u8]) -> u64 {
-    // But metrohash is 20% faster and can do 128bit
-    // https://github.com/arthurprs/metrohash-rs
-    // So maybe we should consider that...
-    let mut h = XxHash64::with_seed(0x8ed1_2ad9_483d_28a0);
-    h.write(bytes);
-    h.finish()
+    zenhash::xxh64(bytes, 0x8ed1_2ad9_483d_28a0)
 }
 
 ///
@@ -46,9 +39,8 @@ pub fn legacy_djb2(bytes: &[u8]) -> u64 {
 ///
 /// No escaping of `{` is supported.
 pub fn bits_format(bits: &[u8], format: &'static str) -> String {
-    lazy_static! {
-        static ref RE: Regex = Regex::new(r"\{([0-9]+)-([0-9]+):(0([0-9]+))?x\}").unwrap();
-    };
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{([0-9]+)-([0-9]+):(0([0-9]+))?x\}").unwrap());
 
     RE.replace_all(format, |c: &Captures | {
         let from = c[1].parse::<usize>().unwrap();
@@ -127,6 +119,13 @@ impl<'a> std::fmt::LowerHex for HexableBytes<'a> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn test_hash_64_matches_xxh64() {
+    assert_eq!(hash_64(b""), 0x3f0c_a3cb_e130_1e34);
+    assert_eq!(hash_64(b"perplexities"), 0x16f9_7e8a_ab90_ad6f);
+    assert_eq!(hash_64(b"imageflow_helpers"), 0xc74b_1bcd_d8dd_0c17);
 }
 
 #[test]

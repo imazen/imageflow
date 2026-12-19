@@ -241,8 +241,8 @@ fn main() {
         let line = format!("  i.insert({:?}, {:?});\n", k, v);
         contents += &line;
     }
-    contents += "  i\n}\nlazy_static! {\n  pub static ref BUILD_ENV_INFO: HashMap<&'static str, Option<&'static str>> = ";
-    contents += "get_build_env_info();\n}\n";
+    contents += "  i\n}\npub static BUILD_ENV_INFO: LazyLock<HashMap<&'static str, Option<&'static str>>> = ";
+    contents += "LazyLock::new(get_build_env_info);\n";
 
     //These vars are required for all builds
     for name in [
