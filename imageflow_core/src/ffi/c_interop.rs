@@ -49,14 +49,14 @@ pub struct CIExyYTRIPLE {
     pub Blue: CIExyY,
 }
 
-impl From<CIExyY> for lcms2::CIExyY {
+impl From<CIExyY> for lcms::api::CiexyY {
     fn from(v: CIExyY) -> Self {
-        lcms2::CIExyY { x: v.x, y: v.y, Y: v.Y }
+        lcms::api::CiexyY { x: v.x, y: v.y, Y: v.Y }
     }
 }
-impl From<CIExyYTRIPLE> for lcms2::CIExyYTRIPLE {
+impl From<CIExyYTRIPLE> for lcms::api::CiexyYTriple {
     fn from(v: CIExyYTRIPLE) -> Self {
-        lcms2::CIExyYTRIPLE { Red: v.Red.into(), Green: v.Green.into(), Blue: v.Blue.into() }
+        lcms::api::CiexyYTriple { Red: v.Red.into(), Green: v.Green.into(), Blue: v.Blue.into() }
     }
 }
 

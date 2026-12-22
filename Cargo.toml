@@ -29,7 +29,6 @@ opt-level = 2
 [patch.crates-io]
 #  libwebp-sys = { git = "https://github.com/imazen/libwebp-sys" }
 libpng-sys = { git = "https://github.com/imazen/rust-libpng-sys" }
-lcms2-sys = { git = "https://github.com/imazen/rust-lcms2-sys", branch = "update-lcms2-2.18" }
 # zencodec 0.1.24 (AllocPreference + estimate_decode_resources) resolves from
 # crates.io — published 2026-06-21; the temporary local path ref is no longer needed.
 # zenpixels 0.2.14 (published — CMYK plumbing landed) resolves from crates.io;

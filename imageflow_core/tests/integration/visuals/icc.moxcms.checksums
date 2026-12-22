@@ -1,8 +1,11 @@
-# icc.checksums — v1
+# icc.moxcms.checksums — v1
+# CMS category: moxcms (optional --features moxcms, IMAGEFLOW_CMS=moxcms).
+# Hashes in this category may shift across upstream moxcms releases.
 
 ## test_icc_adobe_rgb_constrain adobergb_constrain_300
 tolerance zensim:98 (dissim 0.02)
 = grown-sage-31ea2ebbe8:sea  x86_64-avx512  @6e695833  new-baseline
+~ iron-mace-7bb4da99cf:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs grown-sage-31ea2ebbe8:sea
 
 ## test_icc_p3_crop_and_resize p3_crop_200x200
 tolerance zensim:99 (dissim 0.01)
@@ -11,26 +14,32 @@ tolerance zensim:99 (dissim 0.01)
 ## test_icc_display_p3_resize_filter p3_robidoux_300x300
 tolerance zensim:98 (dissim 0.02)
 = fleet-spark-999a1ad460:sea  x86_64-avx512  @6e695833  new-baseline
+~ lean-osprey-316ee20c71:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs fleet-spark-999a1ad460:sea
 
 ## test_icc_adobe_rgb_resize adobergb_resize_400
 tolerance zensim:98 (dissim 0.02)
 = crude-mole-50b6c985ef:sea  x86_64-avx512  @6e695833  new-baseline
+~ moot-ledge-76df62f48d:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs crude-mole-50b6c985ef:sea
 
 ## test_icc_prophoto_resize prophoto_resize_400
 tolerance zensim:98 (dissim 0.02)
 = rusty-wren-44d06224e8:sea  x86_64-avx512  @6e695833  new-baseline
+~ rocky-tulip-999b1454e4:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs rusty-wren-44d06224e8:sea
 
 ## test_icc_display_p3_resize p3_resize_400
 tolerance zensim:98 (dissim 0.02)
 = salty-oak-e9d3f2c21d:sea  x86_64-avx512  @6e695833  new-baseline
+~ rural-hound-bc649b7ad2:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs salty-oak-e9d3f2c21d:sea
 
 ## test_icc_repro_imagemagick_icc imagemagick_icc
 tolerance zensim:98 (dissim 0.02)
 = round-tiger-41e2b79c30:sea  x86_64-avx512  @6e695833  new-baseline
+~ ripe-lime-10083357c2:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs round-tiger-41e2b79c30:sea
 
 ## test_icc_p3_to_webp p3_to_webp_q80
 tolerance zensim:75 (dissim 0.25)
 = only-moth-16f9a2d875:sea  x86_64-avx512  @6e695833  new-baseline
+~ born-frost-f108f78de0:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs only-moth-16f9a2d875:sea
 
 ## test_icc_srgb_sony_a7rv srgb_sony
 tolerance zensim:98 (dissim 0.02)
@@ -43,38 +52,47 @@ tolerance zensim:98 (dissim 0.02)
 ## test_icc_repro_libvips_icc libvips_icc
 tolerance zensim:97 (dissim 0.03)
 ~ royal-trout-f7667ed9c5:sea  x86_64-avx512  @1ebabe5d  auto-accepted
+~ jade-toad-9804e6274e:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs royal-trout-f7667ed9c5:sea
 
 ## test_icc_repro_sharp_icc sharp_icc
 tolerance zensim:99 (dissim 0.01)
 = cold-cod-fbd1704ac1:sea  x86_64-avx512  @6e695833  new-baseline
+~ old-cork-029e58634b:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs cold-cod-fbd1704ac1:sea
 
 ## test_icc_rec2020_decode_1 rec2020_decode
 tolerance zensim:97 (dissim 0.03)
 = extra-heron-36faf97a2c:sea  x86_64-avx512  @6e695833  new-baseline
+~ rude-stork-58ae7881cf:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs extra-heron-36faf97a2c:sea
 
 ## test_icc_p3_to_jpeg_roundtrip p3_to_jpeg_q85
 tolerance zensim:70 (dissim 0.30)
 = fair-peach-0372a89301:sea  x86_64-avx512  @6e695833  new-baseline
+~ fast-gecko-4e61b02e95:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs fair-peach-0372a89301:sea
 
 ## test_icc_prophoto_decode prophoto_decode
 tolerance zensim:97 (dissim 0.03)
 = moist-shore-4dc03e0370:sea  x86_64-avx512  @6e695833  new-baseline
+~ gold-pond-577885b5dd:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs moist-shore-4dc03e0370:sea
 
 ## test_icc_rec2020_decode_2 rec2020_decode
 tolerance zensim:96 (dissim 0.04)
 = able-ash-684f3036b9:sea  x86_64-avx512  @6e695833  new-baseline
+~ coral-puma-46466b4d8b:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs able-ash-684f3036b9:sea
 
 ## test_icc_repro_pillow_icc pillow_icc
 tolerance zensim:95 (dissim 0.05)
 ~ crisp-beam-c27b72ac42:sea  x86_64-avx512  @1ebabe5d  auto-accepted
+~ core-bead-75388b207e:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs crisp-beam-c27b72ac42:sea
 
 ## test_icc_display_p3_decode_3 p3_decode
 tolerance zensim:97 (dissim 0.03)
 = known-crane-9ca529bf17:sea  x86_64-avx512  @6e695833  new-baseline
+~ slow-cliff-1596b89c7f:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs known-crane-9ca529bf17:sea
 
 ## test_icc_display_p3_decode_2 p3_decode
 tolerance zensim:97 (dissim 0.03)
 = keen-sage-075119cbeb:sea  x86_64-avx512  @6e695833  new-baseline
+~ funny-moon-091ec0b91d:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs keen-sage-075119cbeb:sea
 
 ## test_icc_srgb_canon_5d srgb_canon5d
 tolerance zensim:98 (dissim 0.02)
@@ -83,15 +101,19 @@ tolerance zensim:98 (dissim 0.02)
 ## test_icc_adobe_rgb_decode_2 adobergb_decode
 tolerance zensim:98 (dissim 0.02)
 = plush-marsh-8328b491ed:sea  x86_64-avx512  @6e695833  new-baseline
+~ poor-frog-f72e3dbfb9:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs plush-marsh-8328b491ed:sea
 
 ## test_icc_adobe_rgb_decode_1 adobergb_decode
 tolerance zensim:98 (dissim 0.02)
 = stiff-mace-cc9e75a12a:sea  x86_64-avx512  @6e695833  new-baseline
+~ damp-plume-7e7f5e6aa8:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs stiff-mace-cc9e75a12a:sea
 
 ## test_icc_display_p3_decode_1 p3_decode
 tolerance zensim:98 (dissim 0.02)
 = silly-coal-233b8b0277:sea  x86_64-avx512  @6e695833  new-baseline
+~ false-cod-99ce7bbf9b:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs silly-coal-233b8b0277:sea
 
 ## test_icc_p3_crop_and_resize p3_crop_500x500
 tolerance zensim:97 (dissim 0.03)
 ~ brisk-ledge-85bb133ea6:sea  x86_64-avx512  @a142ff97  new-baseline
+~ famed-silk-e1bc8723af:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs brisk-ledge-85bb133ea6:sea

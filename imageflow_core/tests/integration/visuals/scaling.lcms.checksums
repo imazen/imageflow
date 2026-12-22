@@ -1,0 +1,10 @@
+# scaling.lcms.checksums — v1
+# CMS category: lcms (ICC-tagged scaling fixtures; stable across releases and platforms).
+
+## test_jpeg_icc4_color_profile mars_v4_robidoux_400x300
+tolerance max-delta:2 zensim:80 (dissim 0.20) pixels-changed:100.0%
+= old-ant-f705618161:sea  x86_64-avx512  @8ca16e2d  new-baseline
+
+## test_jpeg_icc2_color_profile mars_robidoux_400x300
+tolerance off-by-one
+= edgy-bud-3c5ab5c483:sea  x86_64-avx512  @8ca16e2d  new-baseline
