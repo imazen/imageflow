@@ -79,68 +79,42 @@ because of the checksum self-comparison below. zenresize 0.3.1 (and its master, 
 `AlphaMode::Premultiplied` on f32 output; imageflow now requests and handles straight alpha. Tests:
 `composite_tests` in `scaling.rs` check blended values numerically.
 
-### OPEN (2026-11-04) — visual checksum tests pass any mismatch on a checkout without local references (CI included)
-`check_visual_bitmap` and `check_visual_bytes` call `save_reference_if_missing(actual)` before
+### FIXED (2026-12-22) — visual checksum tests pass any mismatch on a checkout without local references (CI included)
+`check_visual_bitmap` and `check_visual_bytes` previously called `save_reference_if_missing(actual)` before
 `check_hash_with_image`, and zensim-regress 0.3.1 `find_reference_image` returns the local
 `visuals/images/<module>/<test>_<detail>.png` before downloading the authoritative reference. That directory
-is gitignored and CI never populates it, so on a hash mismatch the output is compared with itself and the test
-passes. This hid the compositing regression above for six months. **Fix ready, not on main:** branch
-`visual-checks-authoritative-reference` (78b89eac) saves the reference only after a match or a new baseline.
-With it, 25 tests fail on x86_64-avx512 against the authoritative references (triage 2026-11-04, on a5e0de2c).
-At bc752d9f^, 24 of them still matched their baseline hash; the 25th is the rendering-intent change below:
-- **13, rounding from the zenresize move (bc752d9f), just outside tolerance, maxΔ 1-4:** `test_icc_adobe_rgb_resize`,
-  `test_icc_prophoto_resize`, `test_matte_transparent_png`, `test_crop_exif`, `test_jpeg_rotation`,
-  `webp_{lossless,lossy}_alpha_decode_and_scale`, `test_watermark_image`, `_command_string`,
-  `_command_string_with_bgcolor`, `_on_png`, `_pixel_margins`, `test_watermark_jpeg_over_pnga`.
-- **5, no reference on S3, so no comparison is possible:** `test_jpeg_crop`, `test_crop_with_preshrink`,
-  `test_icc_p3_crop_and_resize`, `test_watermark_alpha_on_{alpha,jpeg}`. Baselines from a142ff97 and 59b0ceb7 were
-  never uploaded. Output is within 3 levels of the 2.3.1-rc01 tool.
-- **3, reference PNG has alpha 0 on most pixels:** `test_rot_90_and_red_dot`, `_command_string`,
-  `test_watermark_image_small`. RGB is within 2 levels; scores of -319 to -451 come from the stale alpha.
-- **3, lossy encoders amplifying the rounding:** `test_problematic_png_lossy` (Δ71), `test_webp_to_webp_quality` (Δ51),
-  `test_transparent_png_to_jpeg_constrain` (Δ5). Before encoding, output is within 1 level of the 2.3.1-rc01 tool.
-- **1, the deliberate rendering-intent change (a142ff97):** `test_jpeg_icc4_color_profile`, maxΔ 3 against a limit of 2.
-  Reverting that change at 4e2a13f5 restores the baseline hash.
+is gitignored and CI never populates it, so on a hash mismatch the output was compared with itself and the test
+passed. This hid the compositing regression above for six months.
 
-The same 25 fail on all 11 CI test jobs (run 41879365130, on 2f69e35d). Five more fail on some platforms, whose
-output hash differs from x86_64-avx512, and each failure is a reference problem rather than a pixel comparison:
-- `test_icc_repro_{libvips,pillow}_icc`: reference missing from S3. Of 162 baselines, 15 have no S3 reference, and 2 hold
-  an encoded file instead of a PNG: `only-moth-16f9a2d875` (`test_icc_p3_to_webp`) is WebP, and `fair-peach-0372a89301`
-  (`test_icc_p3_to_jpeg_roundtrip`, the third extra failure) is JPEG.
-- `test_trim_whitespace_with_padding`, `_no_resize`: both tests share one reference, and zensim-regress 0.3.1
-  `CachedFetcher::ensure` downloads straight to the cache path with `curl -o`, so a second process sees a partial file
-  (`CRC error`, `unexpected end of file`). It should download to a temporary file and rename.
+**Fixed:** `check_against_baselines` in `imageflow_core/tests/integration/common/mod.rs` now calls
+`save_reference_if_missing` only after `CheckResult::Match` or `CheckResult::NoBaseline`, covered by four
+regression tests in `baseline_check_tests`. With `lcms` as the default CMS (`refactor/cms-native-lcms`),
+20 missing/corrupted/stale-alpha S3 references from `main`, 24 `*.lcms` anchors, 25 `*.moxcms` entries, and
+16 newly human-verified anchors (17 sections: 12 zenresize LUT/rounding ±1–4 shifts, 2 compositing alpha-on-alpha/JPEG
+shifts, and 3 lossy codec amplifications — `test_transparent_png_to_jpeg_constrain`, `test_webp_to_webp_quality`,
+`test_problematic_png_lossy`) were verified and uploaded to S3 (`182/182` active anchors across `190` sections
+confirmed valid PNGs on public S3). Previous pre-zenresize anchors are retained as retired (`x`) entries in
+`.checksums` and remain on S3.
 
-On the moxcms pin (run 41907543236), no comparison newly exceeds its tolerance on any of the 11 jobs. moxcms main changes
-the output of both `test_icc_repro` CMYK tests above, so they now also fail with `no reference image` on the 6 x86 jobs
-where they used to match. `decode_cmyk_jpeg` also changes output and still passes. The only other difference is which job
-loses the trim download race.
+**Historical triage (2026-11-04 on `a5e0de2c` with `moxcms 0.8.1`, and 2026-11-07 on `moxcms 0.9.2`):**
+At `bc752d9f` (the zenresize move), 24 tests shifted from their `bc752d9f^` baselines because zenresize uses a
+4096-entry sRGB encoder table (vs 16384), an f16 row cache (vs f32), and a 12-bit integer path for opaque
+images below 3x with Robidoux (`benchmarks/zenresize-vs-old-resizer_2026-11-04/`). Under `moxcms 0.9.2`
+(`34ed0482`), its D50 white-point adaptation shifted 51 of 140 checks (`benchmarks/moxcms-0.9.2_2026-11-07/`);
+switching default CMS back to pure safe-Rust `lcms` restored matches against the pre-moxcms baselines for
+the ICC, rotation, and PNG tests.
 
-**moxcms 0.9.2 (34ed0482), measured 2026-11-07 on x86_64:** its "fixed d50 adaptation" adapts built-in profiles, including
-the sRGB destination of every transform, to the ICC PCS white (0.9642, 1, 0.8249) instead of D50 from xy. 51 of 140
-checks change hash. Decoded without resizing, 14 test inputs move by at most 1 level per channel (2 in blue on one CMYK
-JPEG), alpha never; and against lcms2, output is closer on 7 of them, equal on 4 and further on 3. Per-check deltas
-between the two versions were not measured. 4 more tests exceed their tolerance against this machine's local
-references, by small margins: `test_transparent_png_to_png_rounded_corners` (max delta 1, but on more than the 100
-bytes it allows), `test_icc_display_p3_resize_filter` (0.0214 against 0.02), `test_icc_repro_libvips_icc` (0.0310 against 0.03)
-and `test_icc_repro_sharp_icc` (0.0128 against 0.01). New baselines must be made on 0.9.2 or later.
-`benchmarks/moxcms-0.9.2_2026-11-07/`.
-
-**Cause of the 24 that changed at bc752d9f, measured 2026-11-04:** moxcms is 0.8.1 on both sides, so these are not moxcms
-version changes. zenresize's internals differ from the old resizer: a 4096-entry sRGB encoder table instead of 16384
-entries, an f16 row cache instead of f32, a 12-bit integer path for opaque images below 3x with Robidoux, and smaller
-differences in decode, weights, kernels and unpremultiply. Swapping the old stages back makes 52 of the 57 changed checks
-bit-exact, including 19 of these 24; the other 5 go through compositing. See the next entry and
-`benchmarks/zenresize-vs-old-resizer_2026-11-04/`.
-
-Landing the fix needs new baselines for these tests, uploading the missing references to S3 (`just upload`, which
-needs S3 write access), replacing the 2 non-PNG references, and the download fix. Local references from before a
-change stay stale and cause false failures; on lilith-wsl the 491 from March-April are parked in
-`.image-cache/stale-visual-references-2026-11-04/`.
-
-Also verified: CI sets `REGRESS_MANIFEST_DIR`, but `with_manifest_from_env` reads `REGRESS_MANIFEST_PATH`, so CI
-writes no manifests and its manifest steps skip. `global_manager` passes `update_mode = false`, so
-`UPDATE_CHECKSUMS=1` has no effect.
+**Remaining test-infra quirks (still open):**
+- `test_trim_whitespace_with_padding` and `test_trim_whitespace_no_resize` share one reference (`oval-flow-0956d8f4f7`),
+  and zensim-regress 0.3.1 `CachedFetcher::ensure` downloads straight to the cache path with `curl -o`, so a
+  concurrent process can see a partial file (`CRC error`, `unexpected end of file`). It should download to a
+  temporary file and rename.
+- CI sets `REGRESS_MANIFEST_DIR`, while `with_manifest_from_env` reads `REGRESS_MANIFEST_PATH`, so CI writes no
+  manifests and its manifest steps skip.
+- `global_manager` passes `update_mode = false`, so `UPDATE_CHECKSUMS=1` has no effect (use `CREATE_BASELINES=1`
+  for brand-new tests).
+- Local references from before a baseline change stay stale and cause false failures; remove stale files under
+  `imageflow_core/tests/integration/visuals/images/` after baseline updates.
 
 ### OPEN (2026-11-04) — zenresize output is further from exact than the resizer it replaced (bc752d9f, unreleased)
 Against an f64 reference, at 2.56x with Robidoux, imageflow's output is off by 1 level on 4.60% of channels on a photo and
