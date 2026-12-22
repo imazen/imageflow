@@ -21,10 +21,10 @@ pub fn copy_rectangle(
 ) -> Result<()> {
     if input.w() <= from_x
         || input.h() <= from_y
-        || input.w() < from_x + w
-        || input.h() < from_y + h
-        || canvas.w() < to_x + w
-        || canvas.h() < to_y + h
+        || from_x.checked_add(w).is_none_or(|end| input.w() < end)
+        || from_y.checked_add(h).is_none_or(|end| input.h() < end)
+        || to_x.checked_add(w).is_none_or(|end| canvas.w() < end)
+        || to_y.checked_add(h).is_none_or(|end| canvas.h() < end)
     {
         return Err(nerror!(crate::ErrorKind::InvalidArgument, "Invalid argument to copy_rect. Canvas is {}x{}, Input is {}x{}, Arguments provided: {:?}",
                          canvas.w(),
@@ -65,18 +65,25 @@ pub fn copy_rectangle(
         input_window.normalize_unused_alpha()?;
     }
 
+    let from_x2 = from_x
+        .checked_add(w)
+        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Input window X overflow"))?;
+    let from_y2 = from_y
+        .checked_add(h)
+        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Input window Y overflow"))?;
+    let to_x2 = to_x
+        .checked_add(w)
+        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Canvas window X overflow"))?;
+    let to_y2 = to_y
+        .checked_add(h)
+        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Canvas window Y overflow"))?;
+
     let mut from_window = input_window
-        .window(from_x, from_y, w + from_x, h + from_y)
-        .ok_or_else(|| {
-            Some(nerror!(crate::ErrorKind::InvalidArgument, "Input window is not valid"))
-        })
-        .unwrap();
+        .window(from_x, from_y, from_x2, from_y2)
+        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Input window is not valid"))?;
     let mut to_window = canvas_window
-        .window(to_x, to_y, w + to_x, h + to_y)
-        .ok_or_else(|| {
-            Some(nerror!(crate::ErrorKind::InvalidArgument, "Canvas window is not valid"))
-        })
-        .unwrap();
+        .window(to_x, to_y, to_x2, to_y2)
+        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Canvas window is not valid"))?;
     cropping_happened = cropping_happened || from_window.is_cropped() || to_window.is_cropped();
 
     if canvas_fmt == input_fmt
@@ -164,5 +171,37 @@ mod tests {
             rows[1],
             vec![15, 25, 35, 255, 45, 55, 65, 255, 75, 85, 95, 255, 105, 115, 125, 255]
         );
+    }
+
+    #[test]
+    fn copy_rectangle_rejects_u32_overflow_without_panicking() {
+        let mut src = Bitmap::create_u8(
+            8,
+            8,
+            PixelLayout::BGRA,
+            true,
+            true,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .unwrap();
+        let mut dst = Bitmap::create_u8(
+            8,
+            8,
+            PixelLayout::BGRA,
+            true,
+            true,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .unwrap();
+
+        let err = copy_rectangle(&mut src, &mut dst, 4, 0, 0, 0, u32::MAX - 2, 1)
+            .expect_err("wrapping from_x + w must return InvalidArgument");
+        assert_eq!(crate::ErrorKind::InvalidArgument, err.kind);
+
+        let err_to = copy_rectangle(&mut src, &mut dst, 0, 0, 4, 0, u32::MAX - 2, 1)
+            .expect_err("wrapping to_x + w must return InvalidArgument");
+        assert_eq!(crate::ErrorKind::InvalidArgument, err_to.kind);
     }
 }

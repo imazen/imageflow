@@ -1227,6 +1227,19 @@ pub struct ExecutionSecurity {
     /// Optional memory-budget assertions (estimate-gated and/or tracked).
     #[serde(default)]
     pub mem_budget_policy: Option<Box<MemBudgetPolicy>>,
+    /// Whether `IoEnum::Filename` (filesystem reads/writes from JSON) is permitted.
+    ///
+    /// `IoEnum::Filename` opens any path the imageflow process can read or
+    /// write — there is no path-traversal protection by design. Denied by
+    /// default (`Some(false)`) in `sane_defaults()` so server frontends
+    /// accepting untrusted JSON cannot accidentally expose arbitrary file
+    /// reads or writes. Trusted CLI callers (such as `imageflow_tool`) opt in
+    /// explicitly on the `Context` via `Context::set_allow_io_filename(true)`.
+    ///
+    /// JSON jobs may narrow `Some(true)` to `Some(false)`, but can never
+    /// widen a denied context back to `Some(true)`.
+    #[serde(default)]
+    pub allow_io_filename: Option<bool>,
 }
 
 impl ExecutionSecurity {
@@ -1242,6 +1255,7 @@ impl ExecutionSecurity {
             max_total_file_pixels: Some(400_000_000),
             max_threads: None,
             mem_budget_policy: None,
+            allow_io_filename: Some(false),
         }
     }
     pub fn unspecified() -> Self {
@@ -1254,6 +1268,7 @@ impl ExecutionSecurity {
             max_total_file_pixels: None,
             max_threads: None,
             mem_budget_policy: None,
+            allow_io_filename: None,
         }
     }
 }

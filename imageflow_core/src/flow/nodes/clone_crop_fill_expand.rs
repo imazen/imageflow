@@ -57,10 +57,10 @@ impl NodeDefOneInputOneCanvas for CopyRectNodeDef {
 
             if input_bitmap.w() <= from_x
                 || input_bitmap.h() <= from_y
-                || input_bitmap.w() < from_x + w
-                || input_bitmap.h() < from_y + h
-                || canvas_bitmap.w() < x + w
-                || canvas_bitmap.h() < y + h
+                || from_x.checked_add(w).is_none_or(|end| input_bitmap.w() < end)
+                || from_y.checked_add(h).is_none_or(|end| input_bitmap.h() < end)
+                || x.checked_add(w).is_none_or(|end| canvas_bitmap.w() < end)
+                || y.checked_add(h).is_none_or(|end| canvas_bitmap.h() < end)
             {
                 return Err(nerror!(
                     crate::ErrorKind::InvalidNodeParams,
@@ -376,11 +376,23 @@ impl NodeDefOneInputExpand for RegionDef {
                 if y2 <= y1 || x2 <= x1 {
                     return Err(nerror!(crate::ErrorKind::InvalidNodeParams, "Invalid coordinates: {},{} {},{} should describe the top-left and bottom-right corners of the region in pixels. Not a rectangle.", x1, y1, x2, y2));
                 }
-                Ok(FrameInfo {
-                    w: x2 - x1,
-                    h: y2 - y1,
-                    fmt: info.fmt
-                })
+                let w = x2.checked_sub(x1).ok_or_else(|| {
+                    nerror!(
+                        crate::ErrorKind::InvalidNodeParams,
+                        "Region width overflows i32: x1={}, x2={}",
+                        x1,
+                        x2
+                    )
+                })?;
+                let h = y2.checked_sub(y1).ok_or_else(|| {
+                    nerror!(
+                        crate::ErrorKind::InvalidNodeParams,
+                        "Region height overflows i32: y1={}, y2={}",
+                        y1,
+                        y2
+                    )
+                })?;
+                Ok(FrameInfo { w, h, fmt: info.fmt })
             })
         } else {
             Err(nerror!(crate::ErrorKind::NodeParamsMismatch, "Need Region, got {:?}", p))
@@ -403,14 +415,30 @@ impl NodeDefOneInputExpand for RegionDef {
         }) = p
         {
             if y2 <= y1 || x2 <= x1 {
-                return Err(nerror!(crate::ErrorKind::InvalidNodeParams, "Invalid coordinates: {},{} {},{} should describe the top-left and bottom-righ corners of the region in pixels. Not a rectangle.", x1, y1, x2, y2));
+                return Err(nerror!(crate::ErrorKind::InvalidNodeParams, "Invalid coordinates: {},{} {},{} should describe the top-left and bottom-right corners of the region in pixels. Not a rectangle.", x1, y1, x2, y2));
             }
+            let region_w = x2.checked_sub(x1).ok_or_else(|| {
+                nerror!(
+                    crate::ErrorKind::InvalidNodeParams,
+                    "Region width overflows i32: x1={}, x2={}",
+                    x1,
+                    x2
+                )
+            })?;
+            let region_h = y2.checked_sub(y1).ok_or_else(|| {
+                nerror!(
+                    crate::ErrorKind::InvalidNodeParams,
+                    "Region height overflows i32: y1={}, y2={}",
+                    y1,
+                    y2
+                )
+            })?;
 
             if x1 >= input.w || y1 >= input.h || x2 <= 0 || y2 <= 0 {
                 // No cropping of input image, we just create a canvas
                 let canvas_params = s::Node::CreateCanvas {
-                    w: (x2 - x1) as usize,
-                    h: (y2 - y1) as usize,
+                    w: region_w as usize,
+                    h: region_h as usize,
                     format: input.fmt,
                     color: background_color.clone(),
                 };
@@ -427,10 +455,10 @@ impl NodeDefOneInputExpand for RegionDef {
                     y2: i32::min(input.h, i32::max(0, y2)) as u32,
                 };
                 let expand_params = imageflow_types::Node::ExpandCanvas {
-                    left: i32::max(0, 0 - x1) as u32,
-                    top: i32::max(0, 0 - y1) as u32,
-                    right: i32::max(0, x2 - input.w) as u32,
-                    bottom: i32::max(0, y2 - input.h) as u32,
+                    left: i64::max(0, -(x1 as i64)) as u32,
+                    top: i64::max(0, -(y1 as i64)) as u32,
+                    right: i64::max(0, (x2 as i64) - (input.w as i64)) as u32,
+                    bottom: i64::max(0, (y2 as i64) - (input.h as i64)) as u32,
                     color: background_color.clone(),
                 };
 
@@ -624,5 +652,25 @@ impl NodeDefOneInputExpand for CropWhitespaceDef {
         } else {
             Err(nerror!(crate::ErrorKind::NodeParamsMismatch, "Need CropWhitespace, got {:?}", p))
         }
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn region_estimate_rejects_i32_subtraction_overflow() {
+        let params = NodeParams::Json(s::Node::Region {
+            x1: i32::MIN,
+            y1: 0,
+            x2: 10,
+            y2: 10,
+            background_color: s::Color::Transparent,
+        });
+        let input = FrameEstimate::Some(FrameInfo { w: 100, h: 100, fmt: s::PixelFormat::Bgra32 });
+        let err = NodeDefOneInputExpand::estimate(&REGION, &params, input)
+            .expect_err("overflowing x2 - x1 must return InvalidNodeParams");
+        assert_eq!(crate::ErrorKind::InvalidNodeParams, err.kind);
     }
 }

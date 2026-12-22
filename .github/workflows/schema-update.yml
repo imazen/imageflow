@@ -7,6 +7,9 @@ on:
       - 'imageflow_types/src/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   # Two of these racing would open two "Update OpenAPI schema" PRs for the same
   # schema drift, since the PR branch name is keyed on `github.run_number`.

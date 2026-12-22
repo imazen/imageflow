@@ -27,13 +27,18 @@ impl WatermarkDef {
                 right,
                 bottom,
             }) => {
-                if left + right < w && top + bottom < h {
-                    Some((
-                        left as i32,
-                        top as i32,
-                        w as i32 - right as i32,
-                        h as i32 - bottom as i32,
-                    ))
+                if left.checked_add(right).is_some_and(|sum| sum < w)
+                    && top.checked_add(bottom).is_some_and(|sum| sum < h)
+                {
+                    let (Ok(x1), Ok(y1), Ok(x2), Ok(y2)) = (
+                        i32::try_from(left),
+                        i32::try_from(top),
+                        i32::try_from(w - right),
+                        i32::try_from(h - bottom),
+                    ) else {
+                        return None;
+                    };
+                    Some((x1, y1, x2, y2))
                 } else {
                     None
                 }
@@ -195,5 +200,29 @@ impl NodeDefOneInputExpand for WatermarkDef {
         } else {
             Err(nerror!(crate::ErrorKind::NodeParamsMismatch, "Need Watermark, got {:?}", params))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_bounding_box_rejects_u32_margin_overflow() {
+        let fit_box = Some(WatermarkConstraintBox::ImageMargins {
+            left: 4_000_000_000,
+            top: 0,
+            right: 300_000_000,
+            bottom: 0,
+        });
+        assert_eq!(None, WatermarkDef::get_bounding_box(100, 100, fit_box));
+
+        let fit_box_y = Some(WatermarkConstraintBox::CanvasMargins {
+            left: 0,
+            top: u32::MAX,
+            right: 0,
+            bottom: 1,
+        });
+        assert_eq!(None, WatermarkDef::get_bounding_box(100, 100, fit_box_y));
     }
 }

@@ -371,6 +371,9 @@ impl CmdBuild {
             }
             let mut sec = s::ExecutionSecurity::sane_defaults();
             sec.max_frame_size = Some(max_frame_size);
+            // Preserve the CLI Context's allow_io_filename policy rather than
+            // resetting it to sane_defaults()'s Some(false).
+            sec.allow_io_filename = None;
             Some(sec)
         };
 
@@ -569,6 +572,8 @@ impl CmdBuild {
 
     fn build(data: s::Build001, stdout_io_ids: &[i32]) -> Result<s::ResponsePayload> {
         let mut context = fc::Context::create()?;
+        // CLI users deliberately pass filesystem paths via --in/--out or JSON recipes.
+        context.set_allow_io_filename(true);
         let response = context.build_1(data)?;
         // Stream `--out -` results to stdout (issue #622). Done here, before the
         // JSON response is considered, so stdout carries only image bytes.
