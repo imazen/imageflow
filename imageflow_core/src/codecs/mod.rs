@@ -9,14 +9,13 @@ use std::any::Any;
 use std::borrow::BorrowMut;
 use std::ops::DerefMut;
 use uuid::Uuid;
-mod gif;
 mod lode;
+#[cfg(feature = "c-codecs")]
 mod pngquant;
 pub use lode::write_png;
 
 mod auto;
 pub(crate) mod cms;
-mod image_png_decoder;
 pub(crate) mod lcms_transform;
 #[cfg(feature = "moxcms")]
 pub(crate) mod moxcms_transform;
@@ -24,8 +23,6 @@ pub(crate) mod source_profile;
 mod tiny_lru;
 
 // C codec modules — require c-codecs feature
-#[cfg(feature = "c-codecs")]
-mod jpeg_decoder;
 #[cfg(feature = "c-codecs")]
 mod libpng_decoder;
 #[cfg(feature = "c-codecs")]
@@ -40,10 +37,10 @@ mod mozjpeg_decoder_helpers;
 mod webp;
 
 // Zen codec adapters (zencodec dyn dispatch). The decoder bridge is also
-// needed by the `bmp` feature (implied by `zen-codecs`).
-#[cfg(feature = "bmp")]
+// needed by `bmp` and `gif` (both implied by `zen-codecs`).
+#[cfg(any(feature = "bmp", feature = "gif"))]
 pub(crate) mod zen_decoder;
-#[cfg(feature = "zen-codecs")]
+#[cfg(any(feature = "zen-codecs", feature = "gif"))]
 pub(crate) mod zen_encoder;
 
 use crate::graphics::bitmaps::BitmapKey;
@@ -83,23 +80,19 @@ enum CodecKind {
     Decoder(Box<dyn Decoder>),
 }
 
-#[derive(PartialEq, Copy, Clone)]
+#[derive(PartialEq, Copy, Clone, Debug)]
 pub enum NamedDecoders {
     #[cfg(feature = "c-codecs")]
     MozJpegRsDecoder,
     #[cfg(feature = "c-codecs")]
-    ImageRsJpegDecoder,
-    ImageRsPngDecoder,
-    #[cfg(feature = "c-codecs")]
     LibPngRsDecoder,
-    GifRsDecoder,
     #[cfg(feature = "c-codecs")]
     WebPDecoder,
     #[cfg(feature = "zen-codecs")]
     ZenJpegDecoder,
     #[cfg(feature = "zen-codecs")]
     ZenWebPDecoder,
-    #[cfg(feature = "zen-codecs")]
+    #[cfg(feature = "gif")]
     ZenGifDecoder,
     #[cfg(feature = "zen-codecs")]
     ZenPngDecoder,
@@ -109,22 +102,59 @@ pub enum NamedDecoders {
     ZenJxlDecoder,
     #[cfg(feature = "bmp")]
     ZenBmpDecoder,
+    #[cfg(not(any(
+        feature = "c-codecs",
+        feature = "zen-codecs",
+        feature = "bmp",
+        feature = "gif"
+    )))]
+    #[doc(hidden)]
+    None,
 }
+
+#[allow(clippy::derivable_impls)]
+impl Default for NamedDecoders {
+    fn default() -> Self {
+        #[cfg(feature = "zen-codecs")]
+        {
+            NamedDecoders::ZenJpegDecoder
+        }
+        #[cfg(all(not(feature = "zen-codecs"), feature = "c-codecs"))]
+        {
+            NamedDecoders::MozJpegRsDecoder
+        }
+        #[cfg(all(not(feature = "zen-codecs"), not(feature = "c-codecs"), feature = "gif"))]
+        {
+            NamedDecoders::ZenGifDecoder
+        }
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            not(feature = "c-codecs"),
+            not(feature = "gif"),
+            feature = "bmp"
+        ))]
+        {
+            NamedDecoders::ZenBmpDecoder
+        }
+        #[cfg(not(any(
+            feature = "c-codecs",
+            feature = "zen-codecs",
+            feature = "bmp",
+            feature = "gif"
+        )))]
+        {
+            NamedDecoders::None
+        }
+    }
+}
+
 impl NamedDecoders {
     pub fn works_for_magic_bytes(&self, bytes: &[u8]) -> bool {
         match self {
             #[cfg(feature = "c-codecs")]
-            NamedDecoders::ImageRsJpegDecoder | NamedDecoders::MozJpegRsDecoder => {
-                bytes.starts_with(b"\xFF\xD8\xFF")
-            }
-            NamedDecoders::GifRsDecoder => {
-                bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a")
-            }
+            NamedDecoders::MozJpegRsDecoder => bytes.starts_with(b"\xFF\xD8\xFF"),
             #[cfg(feature = "c-codecs")]
             NamedDecoders::LibPngRsDecoder => {
-                bytes.starts_with(b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A")
-            }
-            NamedDecoders::ImageRsPngDecoder => {
                 bytes.starts_with(b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A")
             }
             #[cfg(feature = "c-codecs")]
@@ -137,7 +167,7 @@ impl NamedDecoders {
             NamedDecoders::ZenWebPDecoder => {
                 bytes.starts_with(b"RIFF") && bytes.len() >= 12 && bytes[8..12].starts_with(b"WEBP")
             }
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(feature = "gif")]
             NamedDecoders::ZenGifDecoder => {
                 bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a")
             }
@@ -160,6 +190,13 @@ impl NamedDecoders {
             }
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => bytes.starts_with(b"BM"),
+            #[cfg(not(any(
+                feature = "c-codecs",
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif"
+            )))]
+            NamedDecoders::None => false,
         }
     }
 
@@ -167,18 +204,16 @@ impl NamedDecoders {
     pub fn format_name(&self) -> &'static str {
         match self {
             #[cfg(feature = "c-codecs")]
-            NamedDecoders::MozJpegRsDecoder | NamedDecoders::ImageRsJpegDecoder => "jpeg",
+            NamedDecoders::MozJpegRsDecoder => "jpeg",
             #[cfg(feature = "c-codecs")]
             NamedDecoders::LibPngRsDecoder => "png",
-            NamedDecoders::ImageRsPngDecoder => "png",
-            NamedDecoders::GifRsDecoder => "gif",
             #[cfg(feature = "c-codecs")]
             NamedDecoders::WebPDecoder => "webp",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => "jpeg",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenWebPDecoder => "webp",
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(feature = "gif")]
             NamedDecoders::ZenGifDecoder => "gif",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenPngDecoder => "png",
@@ -188,6 +223,13 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => "jxl",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "bmp",
+            #[cfg(not(any(
+                feature = "c-codecs",
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif"
+            )))]
+            NamedDecoders::None => "none",
         }
     }
 
@@ -197,18 +239,14 @@ impl NamedDecoders {
             #[cfg(feature = "c-codecs")]
             NamedDecoders::MozJpegRsDecoder => "mozjpeg",
             #[cfg(feature = "c-codecs")]
-            NamedDecoders::ImageRsJpegDecoder => "jpeg-decoder",
-            #[cfg(feature = "c-codecs")]
             NamedDecoders::LibPngRsDecoder => "libpng",
-            NamedDecoders::ImageRsPngDecoder => "png-rs",
-            NamedDecoders::GifRsDecoder => "gif-rs",
             #[cfg(feature = "c-codecs")]
             NamedDecoders::WebPDecoder => "libwebp",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => "zenjpeg",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenWebPDecoder => "zenwebp",
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(feature = "gif")]
             NamedDecoders::ZenGifDecoder => "zengif",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenPngDecoder => "zenpng",
@@ -218,21 +256,38 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => "zenjxl",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zenbitmaps",
+            #[cfg(not(any(
+                feature = "c-codecs",
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif"
+            )))]
+            NamedDecoders::None => "none",
         }
     }
 
-    /// `v2` for the C / classic pipeline decoders, `zen` for the pure-Rust zen codecs.
+    /// `v2` for the C / classic pipeline decoders, `zen` for the pure safe-Rust zen codecs.
     pub fn backend_name(&self) -> &'static str {
         match self {
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder
             | NamedDecoders::ZenWebPDecoder
-            | NamedDecoders::ZenGifDecoder
             | NamedDecoders::ZenPngDecoder
             | NamedDecoders::ZenAvifDecoder
             | NamedDecoders::ZenJxlDecoder => "zen",
+            #[cfg(feature = "gif")]
+            NamedDecoders::ZenGifDecoder => "zen",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zen",
+            #[cfg(any(
+                feature = "c-codecs",
+                not(any(
+                    feature = "c-codecs",
+                    feature = "zen-codecs",
+                    feature = "bmp",
+                    feature = "gif"
+                ))
+            ))]
             _ => "v2",
         }
     }
@@ -248,14 +303,6 @@ impl NamedDecoders {
             NamedDecoders::LibPngRsDecoder => {
                 Ok(Box::new(libpng_decoder::LibPngDecoder::create(c, io, io_id)?))
             }
-            NamedDecoders::GifRsDecoder => Ok(Box::new(gif::GifDecoder::create(c, io, io_id)?)),
-            #[cfg(feature = "c-codecs")]
-            NamedDecoders::ImageRsJpegDecoder => {
-                Ok(Box::new(jpeg_decoder::JpegDecoder::create(c, io, io_id)?))
-            }
-            NamedDecoders::ImageRsPngDecoder => {
-                Ok(Box::new(image_png_decoder::ImagePngDecoder::create(c, io, io_id)?))
-            }
             #[cfg(feature = "c-codecs")]
             NamedDecoders::WebPDecoder => Ok(Box::new(webp::WebPDecoder::create(c, io, io_id)?)),
             #[cfg(feature = "zen-codecs")]
@@ -266,7 +313,7 @@ impl NamedDecoders {
             NamedDecoders::ZenWebPDecoder => {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_webp(c, io, io_id)?))
             }
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(feature = "gif")]
             NamedDecoders::ZenGifDecoder => {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_gif(c, io, io_id)?))
             }
@@ -286,16 +333,27 @@ impl NamedDecoders {
             NamedDecoders::ZenBmpDecoder => {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_bmp(c, io, io_id)?))
             }
+            #[cfg(not(any(
+                feature = "c-codecs",
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif"
+            )))]
+            NamedDecoders::None => {
+                let _ = (io, io_id);
+                Err(nerror!(ErrorKind::NoEnabledDecoderFound, "No decoders compiled in"))
+            }
         }
     }
 }
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, Default)]
 #[allow(clippy::enum_variant_names)]
 pub enum NamedEncoders {
-    GifEncoder,
     #[cfg(feature = "c-codecs")]
     MozJpegEncoder,
+    #[cfg(feature = "c-codecs")]
     PngQuantEncoder,
+    #[default]
     LodePngEncoder,
     #[cfg(feature = "c-codecs")]
     WebPEncoder,
@@ -305,7 +363,7 @@ pub enum NamedEncoders {
     ZenJpegEncoder,
     #[cfg(feature = "zen-codecs")]
     ZenWebPEncoder,
-    #[cfg(feature = "zen-codecs")]
+    #[cfg(feature = "gif")]
     ZenGifEncoder,
     #[cfg(feature = "zen-codecs")]
     ZenPngEncoder,
@@ -333,9 +391,9 @@ impl NamedEncoders {
     /// Returns true if this encoder writes PNG.
     pub fn is_png(&self) -> bool {
         match self {
-            NamedEncoders::PngQuantEncoder | NamedEncoders::LodePngEncoder => true,
+            NamedEncoders::LodePngEncoder => true,
             #[cfg(feature = "c-codecs")]
-            NamedEncoders::LibPngRsEncoder => true,
+            NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenPngEncoder => true,
             _ => false,
@@ -354,8 +412,7 @@ impl NamedEncoders {
     /// Returns true if this encoder writes GIF.
     pub fn is_gif(&self) -> bool {
         match self {
-            NamedEncoders::GifEncoder => true,
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(feature = "gif")]
             NamedEncoders::ZenGifEncoder => true,
             _ => false,
         }
@@ -364,58 +421,37 @@ impl NamedEncoders {
 
 /// Inline capacity of both codec lists in [`EnabledCodecs`].
 ///
-/// `EnabledCodecs` is stored inline in every `Context`, so the lists spilling to
-/// the heap costs an allocation per context. The default build (`c-codecs` +
-/// `bmp`) registers five decoders, which did not fit the previous inline
-/// capacity of four.
-///
-/// Eight is the largest capacity that is free here. Measured with smallvec
-/// 1.15.2, `size_of::<SmallVec<[u8; N]>>()` is:
-///
-/// | N          | 1  | 4  | 6  | 8  | 9  | 12 | 16 |
-/// |------------|----|----|----|----|----|----|----|
-/// | 64-bit     | 24 | 24 | 24 | 24 | 32 | 32 | 32 |
-/// | i686       | 12 | 12 | 16 | 16 | 16 | 20 | 24 |
-///
-/// So on a 64-bit target every capacity through 8 is the same 24 bytes and 9
-/// starts costing 8 more — the free capacity is `size_of::<usize>()`, not 16.
-///
-/// A `zen-codecs` build registers eleven decoders and fourteen encoders and so
-/// still spills both lists, exactly as it did before. Holding those inline needs
-/// capacity 16, and that is not free: measured, it puts `ThreadSafeContext` at
-/// 568 bytes against its `<= 560` assertion. Raising this therefore has to wait
-/// for room in the `Context` size budget; see
-/// `enabled_codecs_size_tests::enabled_codecs_fit_inline_unless_zen_codecs`.
-const CODEC_LIST_INLINE: usize = 8;
+/// `EnabledCodecs` is stored inline in every `Context`, so using a fixed-capacity
+/// `tinyvec::ArrayVec` keeps both decoder and encoder lists stack-only (36 bytes
+/// total, zero unsafe code, zero heap allocations) and keeps `ThreadSafeContext`
+/// comfortably within its `<= 560` byte budget across all feature combinations.
+const CODEC_LIST_INLINE: usize = 16;
 
 pub struct EnabledCodecs {
-    pub decoders: ::smallvec::SmallVec<[NamedDecoders; CODEC_LIST_INLINE]>,
-    pub encoders: ::smallvec::SmallVec<[NamedEncoders; CODEC_LIST_INLINE]>,
+    pub decoders: ::tinyvec::ArrayVec<[NamedDecoders; CODEC_LIST_INLINE]>,
+    pub encoders: ::tinyvec::ArrayVec<[NamedEncoders; CODEC_LIST_INLINE]>,
 }
 impl Default for EnabledCodecs {
     fn default() -> Self {
         EnabledCodecs {
-            decoders: smallvec::SmallVec::from_slice(&[
+            decoders: [
                 // JPEG: C mozjpeg preferred when available (stable baseline)
                 #[cfg(feature = "c-codecs")]
                 NamedDecoders::MozJpegRsDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenJpegDecoder,
-                // PNG: libpng (C) first, else zenpng, else image-rs
+                // PNG: libpng (C) first when enabled, else zenpng
                 #[cfg(feature = "c-codecs")]
                 NamedDecoders::LibPngRsDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenPngDecoder,
-                #[cfg(all(not(feature = "zen-codecs"), not(feature = "c-codecs")))]
-                NamedDecoders::ImageRsPngDecoder,
-                // WebP: libwebp (C) first, else zenwebp
+                // WebP: libwebp (C) first when enabled, else zenwebp
                 #[cfg(feature = "c-codecs")]
                 NamedDecoders::WebPDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenWebPDecoder,
-                // GIF: gif-rs baseline, zen as alternative
-                NamedDecoders::GifRsDecoder,
-                #[cfg(feature = "zen-codecs")]
+                // GIF: pure safe-Rust zengif
+                #[cfg(feature = "gif")]
                 NamedDecoders::ZenGifDecoder,
                 // Zen-only formats
                 #[cfg(feature = "zen-codecs")]
@@ -424,11 +460,12 @@ impl Default for EnabledCodecs {
                 NamedDecoders::ZenJxlDecoder,
                 #[cfg(feature = "bmp")]
                 NamedDecoders::ZenBmpDecoder,
-            ]),
-            encoders: smallvec::SmallVec::from_slice(&[
-                // GIF: use built-in gif crate first (zen as alternative)
-                NamedEncoders::GifEncoder,
-                #[cfg(feature = "zen-codecs")]
+            ]
+            .into_iter()
+            .collect(),
+            encoders: [
+                // GIF: pure safe-Rust zengif
+                #[cfg(feature = "gif")]
                 NamedEncoders::ZenGifEncoder,
                 // JPEG: C mozjpeg preferred when available (stable output)
                 #[cfg(feature = "c-codecs")]
@@ -442,13 +479,14 @@ impl Default for EnabledCodecs {
                 NamedEncoders::WebPEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenWebPEncoder,
-                // PNG: pngquant/lodepng baseline, libpng (C) or zenpng as alternatives
-                NamedEncoders::PngQuantEncoder,
-                NamedEncoders::LodePngEncoder,
-                #[cfg(feature = "c-codecs")]
-                NamedEncoders::LibPngRsEncoder,
+                // PNG: zenpng (+ zenquant) primary on zen-codecs; lodepng kept with zenflate
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenPngEncoder,
+                NamedEncoders::LodePngEncoder,
+                #[cfg(feature = "c-codecs")]
+                NamedEncoders::PngQuantEncoder,
+                #[cfg(feature = "c-codecs")]
+                NamedEncoders::LibPngRsEncoder,
                 // Zen-only formats
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenAvifEncoder,
@@ -456,7 +494,9 @@ impl Default for EnabledCodecs {
                 NamedEncoders::ZenJxlEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenBmpEncoder,
-            ]),
+            ]
+            .into_iter()
+            .collect(),
         }
     }
 }
@@ -671,12 +711,14 @@ impl CodecInstanceContainer {
     /// After this call, the encoder is consumed and no more frames can be written.
     /// This must be called before reading the output buffer, since some encoders
     /// (e.g., GIF) write trailing data when finalized.
-    fn finalize_encoder(&mut self) -> Result<()> {
+    pub(crate) fn finalize_encoder(&mut self) -> Result<()> {
         if matches!(self.codec, CodecKind::Encoder(_))
             && let CodecKind::Encoder(encoder) =
                 std::mem::replace(&mut self.codec, CodecKind::EncoderFinished)
         {
-            let io = encoder.into_io().map_err(|e| e.at(here!()))?;
+            let mut io = encoder.into_io().map_err(|e| e.at(here!()))?;
+            use std::io::Write;
+            io.flush().map_err(|e| FlowError::from_encoder(e).at(here!()))?;
             self.output_state = OutputBufferState::Ready(io);
         }
         Ok(())
@@ -763,59 +805,41 @@ mod enabled_codecs_size_tests {
 
     /// `EnabledCodecs` lives inline in `Context`, and every context builds one,
     /// so a list that spills costs a heap allocation per context that
-    /// `Context::calculate_heap_allocations` does not model. The default build
-    /// (`c-codecs` + `bmp`) registers five decoders and six encoders; the
-    /// previous decoder inline capacity of four spilled on every context.
-    ///
-    /// A `zen-codecs` build registers eleven and fourteen, which do not fit
-    /// [`CODEC_LIST_INLINE`] and cannot be made to without 16 bytes the
-    /// `Context` size budget does not have (see the constant's docs). This
-    /// asserts the exact expected state per configuration rather than skipping,
-    /// so it fails both if a default build starts spilling and if a `zen-codecs`
-    /// build stops — the latter meaning the capacity was raised and the sizes
-    /// need re-checking.
+    /// `Context::calculate_heap_allocations` does not model. With
+    /// `tinyvec::TinyVec` and `CODEC_LIST_INLINE = 16`, both the decoder and
+    /// encoder lists fit inline without spilling in every feature configuration
+    /// (`c-codecs`, `zen-codecs`, or both).
     #[test]
-    fn enabled_codecs_fit_inline_unless_zen_codecs() {
+    fn enabled_codecs_fit_inline_in_all_builds() {
         let codecs = EnabledCodecs::default();
-        let expect_inline = !cfg!(feature = "zen-codecs");
-        assert_eq!(
-            expect_inline,
-            !codecs.decoders.spilled(),
-            "{} decoders against an inline capacity of {}",
+        assert!(
+            codecs.decoders.len() <= CODEC_LIST_INLINE,
+            "{} decoders exceed inline capacity {}",
             codecs.decoders.len(),
             CODEC_LIST_INLINE
         );
-        assert_eq!(
-            expect_inline,
-            !codecs.encoders.spilled(),
-            "{} encoders against an inline capacity of {}",
+        assert!(
+            codecs.encoders.len() <= CODEC_LIST_INLINE,
+            "{} encoders exceed inline capacity {}",
             codecs.encoders.len(),
             CODEC_LIST_INLINE
         );
     }
 
-    /// Pins the measured smallvec layout that [`CODEC_LIST_INLINE`] is picked
-    /// from. On a 64-bit target every inline capacity through 8 costs the same
-    /// 24 bytes and 9 costs 32, so the decoder list's 4 -> 8 widening was free
-    /// and the 16 a `zen-codecs` build would need is not.
+    /// Pins the `tinyvec::ArrayVec` layout for [`EnabledCodecs`].
     #[test]
     #[cfg(target_pointer_width = "64")]
-    fn smallvec_inline_capacity_is_free_through_eight() {
+    fn tinyvec_inline_layout_stays_compact() {
         assert_eq!(1, size_of::<NamedDecoders>());
         assert_eq!(1, size_of::<NamedEncoders>());
-
-        assert_eq!(24, size_of::<::smallvec::SmallVec<[NamedDecoders; 1]>>());
-        assert_eq!(24, size_of::<::smallvec::SmallVec<[NamedDecoders; 4]>>());
-        assert_eq!(24, size_of::<::smallvec::SmallVec<[NamedDecoders; 8]>>());
-        assert_eq!(32, size_of::<::smallvec::SmallVec<[NamedDecoders; 9]>>());
-        assert_eq!(32, size_of::<::smallvec::SmallVec<[NamedDecoders; 16]>>());
-
-        // `EnabledCodecs` is exactly two of those lists and nothing else, so
-        // widening the decoder list from 4 to 8 left its size unchanged.
         assert_eq!(
-            2 * size_of::<::smallvec::SmallVec<[NamedDecoders; CODEC_LIST_INLINE]>>(),
+            2 * size_of::<::tinyvec::ArrayVec<[NamedDecoders; CODEC_LIST_INLINE]>>(),
             size_of::<EnabledCodecs>()
         );
-        assert_eq!(48, size_of::<EnabledCodecs>());
+        assert!(
+            size_of::<EnabledCodecs>() <= 40,
+            "EnabledCodecs grew to {} bytes",
+            size_of::<EnabledCodecs>()
+        );
     }
 }

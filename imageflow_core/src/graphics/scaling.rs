@@ -2,7 +2,8 @@ use crate::graphics::bitmaps::BitmapCompositing;
 use crate::graphics::color::{self, ColorContext, WorkingFloatspace};
 use crate::graphics::prelude::*;
 use zenresize::{
-    AlphaMode, Filter as ZenFilter, PixelDescriptor, ResizeConfig, SolidBackground, StreamingResize,
+    AlphaMode, ChannelOrder, ColorSpace, Filter as ZenFilter, PixelFormat, ResizeConfig,
+    SampleLayout, SampleType, SolidBackground, StreamingResize,
 };
 
 #[derive(Copy, Clone)]
@@ -126,8 +127,9 @@ fn resize_with_matte(
     matte: rgb::alt::BGRA8,
 ) -> Result<(), FlowError> {
     let desc = pixel_desc(alpha_meaningful);
-    let mut builder =
-        ResizeConfig::builder(input.w(), input.h(), info.w, info.h).filter(filter).format(desc);
+    let mut builder = ResizeConfig::builder(input.w(), input.h(), info.w, info.h)
+        .filter(filter)
+        .format(desc.clone());
     if info.sharpen_percent_goal > 0.0 {
         builder = builder.resize_sharpen(info.sharpen_percent_goal);
     }
@@ -140,9 +142,10 @@ fn resize_with_matte(
 
     // SolidBackground takes (r, g, b, a) positional args. Since our data is BGRA,
     // pass B as the first arg so pixel[0] = linear(B), matching the BGRA channel order.
-    let bg = SolidBackground::from_srgb_u8(matte.b, matte.g, matte.r, matte.a, desc);
-    let mut stream = StreamingResize::with_background(&config, bg)
-        .map_err(|e| nerror!(ErrorKind::InvalidState, "Composite error: {}", e))?;
+    let bg = SolidBackground::from_srgb_u8(matte.b, matte.g, matte.r, matte.a, &desc);
+    let mut stream = StreamingResize::with_background(&config, bg).map_err(|e| {
+        FlowError::from_at_error(ErrorKind::InvalidState, "zenresize composite", &e)
+    })?;
 
     drain_resize_u8(input, &mut stream, canvas, alpha_meaningful)
 }
@@ -161,10 +164,14 @@ fn resize_and_composite(
     // Output linear f32 so we can composite in linear space. `next_output_row_f32` undoes the
     // resizer's internal premultiplication, so rows with meaningful alpha arrive straight.
     let out_desc = if alpha_meaningful {
-        PixelDescriptor::RGBAF32_LINEAR.with_alpha(Some(AlphaMode::Straight))
+        PixelFormat::RGBAF32_LINEAR
     } else {
-        // No meaningful alpha → treat as 4-channel without alpha semantics
-        PixelDescriptor::RGBAF32_LINEAR.with_alpha(None)
+        // No meaningful alpha → treat as 4-channel with undefined padding lane
+        PixelFormat::new(
+            SampleLayout::new(SampleType::F32, ChannelOrder::Rgbx),
+            ColorSpace::LINEAR_SRGB.with_alpha(AlphaMode::Undefined),
+        )
+        .expect("RGBX F32 linear format is valid")
     };
 
     let mut builder = ResizeConfig::builder(input.w(), input.h(), info.w, info.h)
@@ -188,9 +195,9 @@ fn resize_and_composite(
     let mut out_y = 0usize;
 
     for y in 0..input.h() as usize {
-        stream
-            .push_row(input.row(y).unwrap())
-            .map_err(|e| nerror!(ErrorKind::InvalidState, "push_row failed: {}", e))?;
+        stream.push_row(input.row(y).unwrap()).map_err(|e| {
+            FlowError::from_at_error(ErrorKind::InvalidState, "zenresize push_row", &e)
+        })?;
         while let Some(f32_row) = stream.next_output_row_f32() {
             let canvas_row = canvas.row_mut(out_y).unwrap();
             composite_f32_over_srgb_u8(
@@ -232,9 +239,9 @@ fn drain_resize_u8<B: zenresize::Background>(
     let mut out_y = 0usize;
 
     for y in 0..input.h() as usize {
-        stream
-            .push_row(input.row(y).unwrap())
-            .map_err(|e| nerror!(ErrorKind::InvalidState, "push_row failed: {}", e))?;
+        stream.push_row(input.row(y).unwrap()).map_err(|e| {
+            FlowError::from_at_error(ErrorKind::InvalidState, "zenresize push_row", &e)
+        })?;
         while let Some(row) = stream.next_output_row() {
             let dest = canvas.row_mut(out_y).unwrap();
             dest[..out_row_len].copy_from_slice(&row[..out_row_len]);
@@ -316,14 +323,14 @@ fn uchar_clamp_ff(clr: f32) -> u8 {
     color::uchar_clamp_ff(clr)
 }
 
-/// Build the PixelDescriptor for BGRA u8 sRGB with the right alpha mode.
-fn pixel_desc(alpha_meaningful: bool) -> PixelDescriptor {
+/// Build the PixelFormat for BGRA u8 sRGB with the right alpha mode.
+fn pixel_desc(alpha_meaningful: bool) -> PixelFormat {
     if alpha_meaningful {
         // Straight alpha — zenresize will premultiply internally before filtering
-        PixelDescriptor::BGRA8_SRGB
+        PixelFormat::BGRA8_SRGB
     } else {
-        // 4 channels, no meaningful alpha — skip premultiply/unpremultiply
-        PixelDescriptor::BGRA8_SRGB.with_alpha(None)
+        // 4 channels, no meaningful alpha — treat 4th byte as padding so zenresize skips premultiply
+        PixelFormat::BGRX8_SRGB
     }
 }
 

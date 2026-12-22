@@ -395,7 +395,7 @@ impl Context {
     /// An owned, cloneable cancellation token for codec jobs that take ownership
     /// of a stop signal (zencodec `set_stop` stores a `StopToken` for the
     /// duration of decode/encode). Shares the same flag as [`Context::stop`].
-    #[cfg(feature = "bmp")]
+    #[cfg(any(feature = "bmp", feature = "gif"))]
     #[inline]
     pub(crate) fn cancellation_token(&self) -> impl Stop + Clone + 'static {
         self.cancellation_token.clone()
@@ -615,6 +615,22 @@ impl Context {
         }
     }
 
+    /// Finalize and flush all active encoders on this context so deferred
+    /// trailers (e.g. WebP/GIF/JXL/AVIF animation finish) and `BufWriter<File>`
+    /// outputs are written to disk before returning from a job.
+    pub(crate) fn finalize_all_encoders(&self) -> Result<()> {
+        for borrow in self.codecs.iter_mut() {
+            let mut container = borrow.map_err(|_| {
+                nerror!(
+                    ErrorKind::FailedBorrow,
+                    "Could not finalize encoder; codec was exclusively borrowed by another scope."
+                )
+            })?;
+            container.finalize_encoder().map_err(|e| e.at(here!()))?;
+        }
+        Ok(())
+    }
+
     pub fn build_1(&mut self, parsed: s::Build001) -> Result<s::ResponsePayload> {
         let job_result = self.build_inner(parsed).map_err(|e| e.at(here!()))?;
         Ok(s::ResponsePayload::BuildResult(job_result))
@@ -639,15 +655,18 @@ impl Context {
 
         let decodes = self.get_image_decodes();
 
-        let mut engine = crate::flow::execution_engine::Engine::create(self, g);
+        let (perf, raw_encodes) = {
+            let mut engine = crate::flow::execution_engine::Engine::create(self, g);
+            let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
+            let raw_encodes = engine.collect_encode_results();
+            (perf, raw_encodes)
+        };
+        self.finalize_all_encoders().map_err(|e| e.at(here!()))?;
+        let encodes =
+            crate::flow::execution_engine::augment_encode_results(self, raw_encodes, &parsed.io)
+                .map_err(|e| e.at(here!()))?;
 
-        let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
-
-        Ok(s::JobResult {
-            decodes,
-            encodes: engine.collect_augmented_encode_results(&parsed.io),
-            performance: Some(perf),
-        })
+        Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
     }
 
     pub fn configure_graph_recording(&mut self, recording: s::Build001GraphRecording) {
@@ -734,15 +753,15 @@ impl Context {
 
         let decodes = self.get_image_decodes();
 
-        let mut engine = crate::flow::execution_engine::Engine::create(self, g);
+        let (perf, encodes) = {
+            let mut engine = crate::flow::execution_engine::Engine::create(self, g);
+            let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
+            let encodes = engine.collect_encode_results();
+            (perf, encodes)
+        };
+        self.finalize_all_encoders().map_err(|e| e.at(here!()))?;
 
-        let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
-
-        Ok(s::JobResult {
-            decodes,
-            encodes: engine.collect_encode_results(),
-            performance: Some(perf),
-        })
+        Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
     }
 
     pub fn get_version_info(&self) -> Result<s::VersionInfo> {
@@ -776,10 +795,10 @@ impl Context {
     /// Note: RefCell stores its contents inline, not on the heap
     ///
     /// `enabled_codecs` deliberately contributes nothing: both of its lists are
-    /// `SmallVec`s whose inline capacity holds every codec the build registers,
+    /// `TinyVec`s whose inline capacity holds every codec the build registers,
     /// so no allocation happens. That is not free by accident — the decoder list
     /// used to spill on every context, an allocation this function never
-    /// modelled. `codecs::enabled_codecs_size_tests::enabled_codecs_fit_inline_unless_zen_codecs`
+    /// modelled. `codecs::enabled_codecs_size_tests::enabled_codecs_fit_inline_in_all_builds`
     /// keeps it inline.
     pub(crate) fn calculate_heap_allocations() -> (usize, usize) {
         let mut total_bytes = 0;

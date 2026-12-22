@@ -1,10 +1,11 @@
 //! PNG color management code path tests.
 //!
 //! Validates chunk combination handling, precedence rules, degenerate input
-//! rejection, and decoder parity between LibPng and ImagePng backends.
+//! rejection, and decoder behavior on `ZenPngDecoder` (plus `LibPngRsDecoder`
+//! parity when `c-codecs` is also enabled).
 //!
 //! Uses tiny (4x4) synthetic PNGs built programmatically — no fixtures, no S3,
-//! no checksums. Each test decodes through both backends and compares results.
+//! no checksums.
 
 use imageflow_core::{Context, NamedDecoders};
 use imageflow_types as s;
@@ -23,6 +24,7 @@ enum PngColorChunk {
     },
     Srgb(u8),
     /// cICP chunk: (color_primaries, transfer_function, matrix_coefficients, full_range_flag)
+    #[cfg(feature = "zen-codecs")]
     Cicp(u8, u8, u8, u8),
     /// iCCP chunk: profile name + raw (uncompressed) ICC profile bytes.
     /// The builder will zlib-compress the profile data per PNG spec.
@@ -42,10 +44,6 @@ fn srgb_chrm() -> PngColorChunk {
 /// Build a minimal valid RGBA PNG with optional color-management chunks
 /// inserted between IHDR and IDAT (per PNG spec ordering requirements).
 fn build_test_png(w: u32, h: u32, pixels: &[u8], chunks: &[PngColorChunk]) -> Vec<u8> {
-    use flate2::write::ZlibEncoder;
-    use flate2::Compression;
-    use std::io::Write;
-
     assert_eq!(pixels.len(), (w * h * 4) as usize);
 
     fn png_crc32(data: &[u8]) -> u32 {
@@ -102,6 +100,7 @@ fn build_test_png(w: u32, h: u32, pixels: &[u8], chunks: &[PngColorChunk]) -> Ve
             PngColorChunk::Srgb(intent) => {
                 write_chunk(&mut buf, b"sRGB", &[*intent]);
             }
+            #[cfg(feature = "zen-codecs")]
             PngColorChunk::Cicp(cp, tc, mc, fr) => {
                 write_chunk(&mut buf, b"cICP", &[*cp, *tc, *mc, *fr]);
             }
@@ -112,9 +111,10 @@ fn build_test_png(w: u32, h: u32, pixels: &[u8], chunks: &[PngColorChunk]) -> Ve
                 // Compression method: 0 = deflate
                 data.push(0);
                 // Compressed ICC profile
-                let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-                encoder.write_all(icc_bytes).unwrap();
-                data.extend_from_slice(&encoder.finish().unwrap());
+                let compressed_icc =
+                    zenflate::zlib_compress(icc_bytes, zenflate::CompressionLevel::balanced())
+                        .unwrap();
+                data.extend_from_slice(&compressed_icc);
                 write_chunk(&mut buf, b"iCCP", &data);
             }
         }
@@ -126,9 +126,8 @@ fn build_test_png(w: u32, h: u32, pixels: &[u8], chunks: &[PngColorChunk]) -> Ve
         raw_scanlines.push(0u8); // filter byte: None
         raw_scanlines.extend_from_slice(&pixels[y * w as usize * 4..(y + 1) * w as usize * 4]);
     }
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&raw_scanlines).unwrap();
-    let compressed = encoder.finish().unwrap();
+    let compressed =
+        zenflate::zlib_compress(&raw_scanlines, zenflate::CompressionLevel::balanced()).unwrap();
     write_chunk(&mut buf, b"IDAT", &compressed);
 
     // IEND
@@ -211,41 +210,61 @@ fn test_gradient() -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
-// Helper: decode through both decoders, return (libpng_pixels, image_png_pixels)
+// Helper: decode through enabled PNG decoder(s)
 // ---------------------------------------------------------------------------
 
-fn decode_both(png: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    decode_both_with_commands(png, None)
+fn png3_decoder() -> NamedDecoders {
+    #[cfg(feature = "zen-codecs")]
+    {
+        NamedDecoders::ZenPngDecoder
+    }
+    #[cfg(all(not(feature = "zen-codecs"), feature = "c-codecs"))]
+    {
+        NamedDecoders::LibPngRsDecoder
+    }
 }
 
-fn decode_both_with_commands(
+fn decode_enabled(png: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    decode_enabled_with_commands(png, None)
+}
+
+#[allow(clippy::vec_init_then_push)]
+fn decode_enabled_with_commands(
     png: &[u8],
     commands: Option<Vec<s::DecoderCommand>>,
-) -> (Vec<u8>, Vec<u8>) {
-    let libpng =
-        decode_to_rgba_with_commands(png, NamedDecoders::LibPngRsDecoder, commands.clone());
-    let image_png = decode_to_rgba_with_commands(png, NamedDecoders::ImageRsPngDecoder, commands);
-    (libpng, image_png)
+) -> Vec<(&'static str, Vec<u8>)> {
+    let mut out = Vec::new();
+    #[cfg(feature = "zen-codecs")]
+    out.push((
+        "zenpng",
+        decode_to_rgba_with_commands(png, NamedDecoders::ZenPngDecoder, commands.clone()),
+    ));
+    #[cfg(feature = "c-codecs")]
+    out.push((
+        "libpng",
+        decode_to_rgba_with_commands(png, NamedDecoders::LibPngRsDecoder, commands.clone()),
+    ));
+    let _ = &commands;
+    assert!(!out.is_empty(), "No PNG decoder enabled");
+    out
 }
 
-/// Assert decoder parity and no-op behavior (output ≈ input).
+/// Assert decoder parity (when multiple decoders are enabled) and no-op behavior (output ≈ input).
 fn assert_noop(test_name: &str, input: &[u8], png: &[u8]) {
-    let (libpng, image_png) = decode_both(png);
-    let parity = max_channel_delta(&libpng, &image_png);
-    assert!(parity <= 2, "{test_name}: decoder parity failed — max delta {parity} (expected ≤ 2)");
-    let libpng_delta = max_channel_delta(input, &libpng);
-    assert!(
-        libpng_delta <= 1,
-        "{test_name}: libpng not a no-op — max delta {libpng_delta} (expected ≤ 1)"
-    );
-    let image_png_delta = max_channel_delta(input, &image_png);
-    assert!(
-        image_png_delta <= 1,
-        "{test_name}: image_png not a no-op — max delta {image_png_delta} (expected ≤ 1)"
-    );
-    eprintln!(
-        "{test_name}: OK (parity={parity}, libpng_delta={libpng_delta}, image_png_delta={image_png_delta})"
-    );
+    let results = decode_enabled(png);
+    if results.len() >= 2 {
+        let parity = max_channel_delta(&results[0].1, &results[1].1);
+        assert!(
+            parity <= 2,
+            "{test_name}: decoder parity failed ({} vs {}) — max delta {parity} (expected ≤ 2)",
+            results[0].0,
+            results[1].0
+        );
+    }
+    for (name, pixels) in &results {
+        let delta = max_channel_delta(input, pixels);
+        assert!(delta <= 1, "{test_name}: {name} not a no-op — max delta {delta} (expected ≤ 1)");
+    }
 }
 
 /// Apply the sRGB EOTF (linear → sRGB encoding) to a single channel value.
@@ -310,32 +329,32 @@ fn assert_transform_with_commands(
     commands: Option<Vec<s::DecoderCommand>>,
 ) {
     let expected = expected_gamma_to_srgb(input, encoding_gamma);
-    let (libpng, image_png) = decode_both_with_commands(png, commands);
+    let results = decode_enabled_with_commands(png, commands);
 
-    let parity = max_channel_delta(&libpng, &image_png);
-    assert!(parity <= 2, "{test_name}: decoder parity failed — max delta {parity} (expected ≤ 2)");
+    if results.len() >= 2 {
+        let parity = max_channel_delta(&results[0].1, &results[1].1);
+        assert!(
+            parity <= 2,
+            "{test_name}: decoder parity failed ({} vs {}) — max delta {parity} (expected ≤ 2)",
+            results[0].0,
+            results[1].0
+        );
+    }
 
     // Verify against reference math (tolerance of 2 for CMS rounding)
-    let libpng_vs_ref = max_channel_delta(&expected, &libpng);
-    assert!(
-        libpng_vs_ref <= 2,
-        "{test_name}: libpng output doesn't match reference — max delta {libpng_vs_ref} (expected ≤ 2)"
-    );
-    let image_png_vs_ref = max_channel_delta(&expected, &image_png);
-    assert!(
-        image_png_vs_ref <= 2,
-        "{test_name}: image_png output doesn't match reference — max delta {image_png_vs_ref} (expected ≤ 2)"
-    );
+    for (name, pixels) in &results {
+        let vs_ref = max_channel_delta(&expected, pixels);
+        assert!(
+            vs_ref <= 2,
+            "{test_name}: {name} output doesn't match reference — max delta {vs_ref} (expected ≤ 2)"
+        );
+    }
 
     // Also verify that the transform actually changed something
     let input_vs_ref = max_channel_delta(input, &expected);
     assert!(
         input_vs_ref >= 10,
         "{test_name}: reference transform too weak — max delta {input_vs_ref} (expected ≥ 10)"
-    );
-
-    eprintln!(
-        "{test_name}: OK (parity={parity}, vs_ref: libpng={libpng_vs_ref} image_png={image_png_vs_ref}, transform_strength={input_vs_ref})"
     );
 }
 
@@ -395,17 +414,10 @@ fn test_png_gama_linear_only() {
         Some(vec![s::DecoderCommand::HonorGamaOnly(true)]),
     );
     // Without HonorGamaOnly, gAMA-only is ignored (legacy behavior)
-    let (libpng, image_png) = decode_both(&png);
-    let libpng_delta = max_channel_delta(&input, &libpng);
-    let image_png_delta = max_channel_delta(&input, &image_png);
-    assert!(
-        libpng_delta <= 1,
-        "gama_linear_only: legacy libpng should be no-op (delta={libpng_delta})"
-    );
-    assert!(
-        image_png_delta <= 1,
-        "gama_linear_only: legacy image_png should be no-op (delta={image_png_delta})"
-    );
+    for (name, pixels) in decode_enabled(&png) {
+        let delta = max_channel_delta(&input, &pixels);
+        assert!(delta <= 1, "gama_linear_only: legacy {name} should be no-op (delta={delta})");
+    }
 }
 
 #[test]
@@ -502,6 +514,7 @@ fn test_png_chrm_y_zero_fallback() {
 /// cICP(BT.709 + sRGB transfer) is effectively sRGB — should be no-op.
 /// This verifies cICP parsing works (if it were ignored, gAMA(1.0) would
 /// cause a visible transform, failing the no-op assertion).
+#[cfg(feature = "zen-codecs")]
 #[test]
 fn test_png_cicp_srgb_overrides_linear_gama() {
     let input = test_gradient();
@@ -510,17 +523,18 @@ fn test_png_cicp_srgb_overrides_linear_gama() {
     // If cICP is ignored, gAMA(1.0) would cause a visible transform.
     let png =
         build_test_png(4, 4, &input, &[PngColorChunk::Cicp(1, 13, 0, 1), PngColorChunk::Gama(1.0)]);
-    let image_png = decode_to_rgba(&png, NamedDecoders::ImageRsPngDecoder);
-    let delta = max_channel_delta(&input, &image_png);
+    let decoded = decode_to_rgba(&png, NamedDecoders::ZenPngDecoder);
+    let delta = max_channel_delta(&input, &decoded);
     assert!(
         delta <= 1,
-        "cicp_srgb_overrides_linear_gama: image_png delta {delta} (expected ≤ 1). \
+        "cicp_srgb_overrides_linear_gama: zenpng delta {delta} (expected ≤ 1). \
          cICP(sRGB) should override gAMA(1.0) — if delta is high, cICP is not being parsed."
     );
-    eprintln!("cicp_srgb_overrides_linear_gama: OK (image_png delta={delta})");
+    eprintln!("cicp_srgb_overrides_linear_gama: OK (zenpng delta={delta})");
 }
 
 /// cICP(BT.709 + sRGB transfer) overrides gAMA+cHRM — verify full PNG v3 hierarchy.
+#[cfg(feature = "zen-codecs")]
 #[test]
 fn test_png_cicp_overrides_gama_chrm() {
     let input = test_gradient();
@@ -530,17 +544,18 @@ fn test_png_cicp_overrides_gama_chrm() {
         &input,
         &[PngColorChunk::Cicp(1, 13, 0, 1), PngColorChunk::Gama(1.0), srgb_chrm()],
     );
-    let image_png = decode_to_rgba(&png, NamedDecoders::ImageRsPngDecoder);
-    let delta = max_channel_delta(&input, &image_png);
+    let decoded = decode_to_rgba(&png, NamedDecoders::ZenPngDecoder);
+    let delta = max_channel_delta(&input, &decoded);
     assert!(
         delta <= 1,
-        "cicp_overrides_gama_chrm: image_png delta {delta} (expected ≤ 1). \
+        "cicp_overrides_gama_chrm: zenpng delta {delta} (expected ≤ 1). \
          cICP(sRGB) should override gAMA(1.0)+cHRM."
     );
-    eprintln!("cicp_overrides_gama_chrm: OK (image_png delta={delta})");
+    eprintln!("cicp_overrides_gama_chrm: OK (zenpng delta={delta})");
 }
 
 /// cICP(BT.709 + sRGB transfer) overrides sRGB chunk — cICP > sRGB in PNG v3.
+#[cfg(feature = "zen-codecs")]
 #[test]
 fn test_png_cicp_overrides_srgb_chunk() {
     let input = test_gradient();
@@ -548,16 +563,17 @@ fn test_png_cicp_overrides_srgb_chunk() {
     // verifies the precedence path doesn't error when both are present.
     let png =
         build_test_png(4, 4, &input, &[PngColorChunk::Cicp(1, 13, 0, 1), PngColorChunk::Srgb(0)]);
-    let image_png = decode_to_rgba(&png, NamedDecoders::ImageRsPngDecoder);
-    let delta = max_channel_delta(&input, &image_png);
-    assert!(delta <= 1, "cicp_overrides_srgb_chunk: image_png delta {delta} (expected ≤ 1).");
-    eprintln!("cicp_overrides_srgb_chunk: OK (image_png delta={delta})");
+    let decoded = decode_to_rgba(&png, NamedDecoders::ZenPngDecoder);
+    let delta = max_channel_delta(&input, &decoded);
+    assert!(delta <= 1, "cicp_overrides_srgb_chunk: zenpng delta {delta} (expected ≤ 1).");
+    eprintln!("cicp_overrides_srgb_chunk: OK (zenpng delta={delta})");
 }
 
 /// Non-sRGB cICP (BT.709 primaries, BT.709 transfer tc=1) should cause a
 /// visible transform. This proves CICP is actually being used, not just detected.
 /// BT.709 transfer (tc=1, gamma ~1/0.45 ≈ 2.222) differs from sRGB (tc=13)
 /// in the linear-segment toe, producing measurable differences in dark values.
+#[cfg(feature = "zen-codecs")]
 #[test]
 fn test_png_cicp_bt709_transfer_causes_transform() {
     let input = test_gradient();
@@ -565,17 +581,17 @@ fn test_png_cicp_bt709_transfer_causes_transform() {
     // tc=1 (BT.709 transfer — different from sRGB tc=13)
     // mc=0, full_range=1
     let png = build_test_png(4, 4, &input, &[PngColorChunk::Cicp(1, 1, 0, 1)]);
-    let image_png = decode_to_rgba(&png, NamedDecoders::ImageRsPngDecoder);
-    let delta = max_channel_delta(&input, &image_png);
+    let decoded = decode_to_rgba(&png, NamedDecoders::ZenPngDecoder);
+    let delta = max_channel_delta(&input, &decoded);
     // BT.709 transfer vs sRGB differ primarily in the linear toe region.
     // The transform strength is modest (the curves are similar), but
     // should produce a non-zero delta on our test gradient's dark values.
     assert!(
         delta >= 1,
-        "cicp_bt709_transfer: image_png delta {delta} (expected ≥ 1). \
+        "cicp_bt709_transfer: zenpng delta {delta} (expected ≥ 1). \
          Non-sRGB CICP should cause a visible transform — if delta is 0, CICP may not be used."
     );
-    eprintln!("cicp_bt709_transfer: OK (image_png delta={delta}, transform verified)");
+    eprintln!("cicp_bt709_transfer: OK (zenpng delta={delta}, transform verified)");
 }
 
 // ===========================================================================
@@ -753,20 +769,20 @@ fn test_png_iccp_overrides_srgb_chunk() {
     // PNG with iCCP + sRGB — iCCP should win
     let png =
         build_test_png(4, 4, &input, &[PngColorChunk::Iccp(icc.clone()), PngColorChunk::Srgb(0)]);
-    let image_png = decode_to_rgba(&png, NamedDecoders::ImageRsPngDecoder);
-    let delta = max_channel_delta(&input, &image_png);
+    let decoded = decode_to_rgba(&png, png3_decoder());
+    let delta = max_channel_delta(&input, &decoded);
     // Gamma 1.8 → sRGB should produce a visible transform
     assert!(
         delta >= 5,
-        "iccp_overrides_srgb: image_png delta {delta} (expected ≥ 5). \
+        "iccp_overrides_srgb: delta {delta} (expected ≥ 5). \
          If delta is low, iCCP may not be taking precedence over sRGB chunk."
     );
     eprintln!("iccp_overrides_srgb: OK (delta={delta}, iCCP took precedence)");
 
     // Verify the iCCP profile alone (without sRGB chunk) produces the same result
     let png_iccp_only = build_test_png(4, 4, &input, &[PngColorChunk::Iccp(icc)]);
-    let image_png_iccp_only = decode_to_rgba(&png_iccp_only, NamedDecoders::ImageRsPngDecoder);
-    let parity = max_channel_delta(&image_png, &image_png_iccp_only);
+    let decoded_iccp_only = decode_to_rgba(&png_iccp_only, png3_decoder());
+    let parity = max_channel_delta(&decoded, &decoded_iccp_only);
     assert!(
         parity == 0,
         "iccp_overrides_srgb: output differs with/without sRGB chunk (delta={parity}). \
@@ -801,16 +817,14 @@ fn test_png_srgb_overrides_nonsrgb_gama_chrm() {
 
     // First verify gAMA(1.0) + P3 cHRM WITHOUT sRGB causes a visible transform
     let png_no_srgb = build_test_png(4, 4, &input, &[PngColorChunk::Gama(1.0), p3_chrm()]);
-    let (libpng_no_srgb, image_png_no_srgb) = decode_both(&png_no_srgb);
-    let transform_delta = max_channel_delta(&input, &image_png_no_srgb);
-    assert!(
-        transform_delta >= 10,
-        "srgb_overrides_nonsrgb_gama_chrm: gAMA+P3 cHRM without sRGB should transform (delta={transform_delta})"
-    );
-    let parity_no_srgb = max_channel_delta(&libpng_no_srgb, &image_png_no_srgb);
-    eprintln!(
-        "srgb_overrides_nonsrgb_gama_chrm: without sRGB, transform_delta={transform_delta}, parity={parity_no_srgb}"
-    );
+    let no_srgb_results = decode_enabled(&png_no_srgb);
+    for (name, pixels) in &no_srgb_results {
+        let transform_delta = max_channel_delta(&input, pixels);
+        assert!(
+            transform_delta >= 10,
+            "srgb_overrides_nonsrgb_gama_chrm: {name} gAMA+P3 cHRM without sRGB should transform (delta={transform_delta})"
+        );
+    }
 
     // Now add sRGB chunk — should override gAMA+cHRM → no-op
     let png_with_srgb = build_test_png(
@@ -855,26 +869,28 @@ fn test_png_outside_neutral_gamma_transforms() {
 
     // With HonorGamaOnly: should trigger a transform
     let honor_cmd = Some(vec![s::DecoderCommand::HonorGamaOnly(true)]);
-    let (libpng, image_png) = decode_both_with_commands(&png, honor_cmd);
-    let parity = max_channel_delta(&libpng, &image_png);
-    assert!(parity <= 2, "outside_neutral_gamma: parity {parity} (expected ≤ 2)");
-    let delta = max_channel_delta(&input, &image_png);
-    assert!(
-        delta >= 5,
-        "outside_neutral_gamma: delta {delta} (expected ≥ 5). \
-         Gamma 0.42 is outside neutral range and should trigger a transform."
-    );
+    let honor_results = decode_enabled_with_commands(&png, honor_cmd);
+    if honor_results.len() >= 2 {
+        let parity = max_channel_delta(&honor_results[0].1, &honor_results[1].1);
+        assert!(parity <= 2, "outside_neutral_gamma: parity {parity} (expected ≤ 2)");
+    }
+    for (name, pixels) in &honor_results {
+        let delta = max_channel_delta(&input, pixels);
+        assert!(
+            delta >= 5,
+            "outside_neutral_gamma: {name} delta {delta} (expected ≥ 5). \
+             Gamma 0.42 is outside neutral range and should trigger a transform."
+        );
+    }
 
     // Without HonorGamaOnly: should be a no-op (legacy behavior)
-    let (_, image_png_default) = decode_both(&png);
-    let default_delta = max_channel_delta(&input, &image_png_default);
-    assert!(
-        default_delta <= 1,
-        "outside_neutral_gamma: legacy should be no-op (delta={default_delta})"
-    );
-    eprintln!(
-        "outside_neutral_gamma: OK (parity={parity}, delta={delta}, legacy_delta={default_delta})"
-    );
+    for (name, pixels) in decode_enabled(&png) {
+        let default_delta = max_channel_delta(&input, &pixels);
+        assert!(
+            default_delta <= 1,
+            "outside_neutral_gamma: legacy {name} should be no-op (delta={default_delta})"
+        );
+    }
 }
 
 // ===========================================================================
@@ -927,27 +943,20 @@ fn test_png_honor_gama_chrm_false_ignores_linear_gama() {
 
     // With HonorGamaOnly: gAMA(1.0) causes a visible transform
     let honor_cmd = Some(vec![s::DecoderCommand::HonorGamaOnly(true)]);
-    let normal = decode_to_rgba_with_commands(&png, NamedDecoders::ImageRsPngDecoder, honor_cmd);
+    let normal = decode_to_rgba_with_commands(&png, png3_decoder(), honor_cmd);
     let normal_delta = max_channel_delta(&input, &normal);
     assert!(
         normal_delta >= 10,
         "baseline: gAMA(1.0) with HonorGamaOnly should transform (delta={normal_delta})"
     );
 
-    // With HonorGamaOnly + HonorGamaChrm(false): gAMA is ignored → no-op (test both decoders)
+    // With HonorGamaOnly + HonorGamaChrm(false): gAMA is ignored → no-op
     let both_cmds =
         Some(vec![s::DecoderCommand::HonorGamaOnly(true), s::DecoderCommand::HonorGamaChrm(false)]);
-    let discarded_ipng =
-        decode_to_rgba_with_commands(&png, NamedDecoders::ImageRsPngDecoder, both_cmds.clone());
-    let delta_ipng = max_channel_delta(&input, &discarded_ipng);
-    assert!(
-        delta_ipng <= 1,
-        "honor_gama_chrm_false (image_png): delta {delta_ipng} (expected ≤ 1)"
-    );
-    let discarded_lpng =
-        decode_to_rgba_with_commands(&png, NamedDecoders::LibPngRsDecoder, both_cmds);
-    let delta_lpng = max_channel_delta(&input, &discarded_lpng);
-    assert!(delta_lpng <= 1, "honor_gama_chrm_false (libpng): delta {delta_lpng} (expected ≤ 1)");
+    for (name, discarded) in decode_enabled_with_commands(&png, both_cmds) {
+        let delta = max_channel_delta(&input, &discarded);
+        assert!(delta <= 1, "honor_gama_chrm_false ({name}): delta {delta} (expected ≤ 1)");
+    }
     eprintln!("honor_gama_chrm_false_ignores_linear_gama: OK");
 }
 
@@ -959,7 +968,7 @@ fn test_png_honor_gama_chrm_false_preserves_iccp() {
     let png = build_test_png(4, 4, &input, &[PngColorChunk::Iccp(icc)]);
 
     // With HonorGamaChrm(false): iCCP should still be applied
-    let discarded = decode_with_honor_gama_chrm_false(&png, NamedDecoders::ImageRsPngDecoder);
+    let discarded = decode_with_honor_gama_chrm_false(&png, png3_decoder());
     let delta = max_channel_delta(&input, &discarded);
     assert!(
         delta >= 5,
@@ -1002,5 +1011,5 @@ fn test_png_cmyk_iccp_is_ignored() {
         &input,
         &[PngColorChunk::Iccp(include_bytes!("../../src/codecs/cmyk.icc").to_vec())],
     );
-    assert_eq!(decode_both(&tagged), decode_both(&plain));
+    assert_eq!(decode_enabled(&tagged), decode_enabled(&plain));
 }

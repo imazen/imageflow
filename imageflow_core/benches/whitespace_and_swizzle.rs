@@ -156,7 +156,6 @@ fn bench_whitespace_and_swizzle(suite: &mut Suite) {
                     ctx.enabled_codecs.prefer_decoder(NamedDecoders::ZenPngDecoder);
                     #[cfg(feature = "c-codecs")]
                     ctx.enabled_codecs.disable_decoder(NamedDecoders::LibPngRsDecoder);
-                    ctx.enabled_codecs.disable_decoder(NamedDecoders::ImageRsPngDecoder);
                     ctx.add_input_vector(0, png_rgb24.to_vec()).unwrap();
                     let exec = Execute001 {
                         graph_recording: Some(Build001GraphRecording::off()),

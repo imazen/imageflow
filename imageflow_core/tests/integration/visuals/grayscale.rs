@@ -11,15 +11,29 @@ fn build_gray_png(w: u32, h: u32) -> Vec<u8> {
             pixels[(y * w + x) as usize] = ((x * 255) / (w - 1).max(1)) as u8;
         }
     }
-    let mut buf = Vec::new();
+    #[cfg(feature = "zen-codecs")]
     {
-        let mut encoder = png::Encoder::new(&mut buf, w, h);
-        encoder.set_color(png::ColorType::Grayscale);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&pixels).unwrap();
+        let gray: Vec<rgb::Gray<u8>> = pixels.into_iter().map(rgb::Gray::new).collect();
+        let img = imgref::Img::new(gray.as_slice(), w as usize, h as usize);
+        zenpng::encode_gray8(
+            img,
+            None,
+            &zenpng::EncodeConfig::default(),
+            &enough::Unstoppable,
+            &enough::Unstoppable,
+        )
+        .unwrap()
     }
-    buf
+    #[cfg(not(feature = "zen-codecs"))]
+    {
+        let mut enc = lodepng::Encoder::new();
+        enc.info_raw_mut().colortype = lodepng::ColorType::GREY;
+        enc.info_raw_mut().set_bitdepth(8);
+        enc.info_png_mut().color.colortype = lodepng::ColorType::GREY;
+        enc.info_png_mut().color.set_bitdepth(8);
+        enc.set_auto_convert(false);
+        enc.encode(&pixels, w as usize, h as usize).unwrap()
+    }
 }
 
 /// Build a grayscale JPEG from a gray PNG (decode + re-encode).

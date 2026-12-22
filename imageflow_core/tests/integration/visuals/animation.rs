@@ -6,16 +6,11 @@ use imageflow_types::{
 
 use super::smoke::build_animated_gif;
 
-/// Count frames in a GIF byte buffer using the gif crate decoder.
+/// Count frames in a GIF byte buffer using zengif.
 fn count_gif_frames(bytes: &[u8]) -> usize {
-    let mut decoder = gif::DecodeOptions::new();
-    decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(bytes).unwrap();
-    let mut count = 0;
-    while reader.read_next_frame().unwrap().is_some() {
-        count += 1;
-    }
-    count
+    let (_meta, frames, _stats) =
+        zengif::decode_gif(bytes, zengif::Limits::none(), &zengif::Unstoppable).unwrap();
+    frames.len()
 }
 
 /// Walk the RIFF chunks of a WebP file, returning (fourcc, payload) pairs.
@@ -342,11 +337,10 @@ fn test_animated_gif_resize_roundtrip() {
     assert_eq!(count_gif_frames(&output), 3, "Expected 3 frames after resize roundtrip");
 
     // Verify output dimensions by decoding first frame
-    let mut decoder = gif::DecodeOptions::new();
-    decoder.set_color_output(gif::ColorOutput::RGBA);
-    let reader = decoder.read_info(&output[..]).unwrap();
-    assert_eq!(reader.width(), 8);
-    assert_eq!(reader.height(), 8);
+    let (meta, _frames, _stats) =
+        zengif::decode_gif(&output, zengif::Limits::none(), &zengif::Unstoppable).unwrap();
+    assert_eq!(meta.width, 8);
+    assert_eq!(meta.height, 8);
 }
 
 // ============================================================================
@@ -406,16 +400,16 @@ fn test_animated_gif_pixel_colors_preserved() {
     let output = roundtrip_animated_gif(input, EncoderPreset::Gif);
 
     // Decode output and verify each frame's pixel color
-    let mut decoder = gif::DecodeOptions::new();
-    decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(&output[..]).unwrap();
+    let (_meta, frames, _stats) =
+        zengif::decode_gif(&output, zengif::Limits::none(), &zengif::Unstoppable).unwrap();
 
     let expected_dominant = [(255u8, 0u8, 0u8), (0, 255, 0), (0, 0, 255)];
-    for (i, (er, eg, eb)) in expected_dominant.iter().enumerate() {
-        let frame = reader.read_next_frame().unwrap().unwrap();
+    assert_eq!(frames.len(), expected_dominant.len());
+    for (i, ((er, eg, eb), frame)) in expected_dominant.iter().zip(&frames).enumerate() {
         // GIF quantization may shift colors slightly, but dominant channel should be > 128
         // and other channels should be < 128
-        let (r, g, b) = (frame.buffer[0], frame.buffer[1], frame.buffer[2]);
+        let px = frame.pixels[0];
+        let (r, g, b) = (px.r, px.g, px.b);
         if *er > 128 {
             assert!(r > 128, "Frame {i}: expected r > 128, got r={r} g={g} b={b}");
         }
@@ -532,70 +526,42 @@ fn test_gif_double_encode_no_eof_crash() {
 /// the other half transparent, with `Background` disposal so the transparent
 /// half really is transparent when a browser composites the animation.
 fn build_half_transparent_gif(size: u16, colors: &[(u8, u8, u8)], delay: u16) -> Vec<u8> {
-    let mut buf = Vec::new();
-    {
-        let mut encoder = gif::Encoder::new(&mut buf, size, size, &[]).unwrap();
-        encoder.set_repeat(gif::Repeat::Infinite).unwrap();
-        for (i, &(r, g, b)) in colors.iter().enumerate() {
-            let mut pixels = Vec::with_capacity(size as usize * size as usize * 4);
+    let frames: Vec<zengif::FrameInput> = colors
+        .iter()
+        .enumerate()
+        .map(|(i, &(r, g, b))| {
+            let mut pixels = Vec::with_capacity(size as usize * size as usize);
             for _y in 0..size {
                 for x in 0..size {
                     let left = x < size / 2;
                     let painted = if i % 2 == 0 { left } else { !left };
                     if painted {
-                        pixels.extend_from_slice(&[r, g, b, 255]);
+                        pixels.push(zengif::Rgba::new(r, g, b, 255));
                     } else {
-                        pixels.extend_from_slice(&[0, 0, 0, 0]);
+                        pixels.push(zengif::Rgba::new(0, 0, 0, 0));
                     }
                 }
             }
-            let mut frame = gif::Frame::from_rgba(size, size, &mut pixels);
-            frame.delay = delay;
-            frame.dispose = gif::DisposalMethod::Background;
-            encoder.write_frame(&frame).unwrap();
-        }
-    }
-    buf
+            zengif::FrameInput::new(size, size, delay, pixels)
+        })
+        .collect();
+    let config = zengif::EncoderConfig::new().repeat(zengif::Repeat::Infinite);
+    zengif::encode_gif(frames, size, size, config, zengif::Limits::none(), &zengif::Unstoppable)
+        .unwrap()
 }
 
-/// Composite an animated GIF the way a browser does (transparent index = do not
-/// paint; `Background` disposal clears the frame rect before the next frame) and
-/// return the full canvas after each frame as RGBA.
+/// Composite an animated GIF the way a browser does (handling transparency and
+/// disposal methods) and return the full canvas after each frame as RGBA.
 fn composite_gif_frames(bytes: &[u8]) -> Vec<(u16, u16, Vec<[u8; 4]>)> {
-    let mut opts = gif::DecodeOptions::new();
-    opts.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = opts.read_info(bytes).unwrap();
-    let (w, h) = (reader.width(), reader.height());
-    let mut canvas = vec![[0u8; 4]; w as usize * h as usize];
-    let mut out = Vec::new();
-    let mut prev: Option<(gif::DisposalMethod, u16, u16, u16, u16)> = None;
-    while let Some(frame) = reader.read_next_frame().unwrap() {
-        if let Some((gif::DisposalMethod::Background, l, t, fw, fh)) = prev {
-            for y in t..t + fh {
-                for x in l..l + fw {
-                    canvas[y as usize * w as usize + x as usize] = [0, 0, 0, 0];
-                }
-            }
-        }
-        for fy in 0..frame.height {
-            for fx in 0..frame.width {
-                let i = (fy as usize * frame.width as usize + fx as usize) * 4;
-                let px = [
-                    frame.buffer[i],
-                    frame.buffer[i + 1],
-                    frame.buffer[i + 2],
-                    frame.buffer[i + 3],
-                ];
-                if px[3] != 0 {
-                    let (x, y) = (frame.left + fx, frame.top + fy);
-                    canvas[y as usize * w as usize + x as usize] = px;
-                }
-            }
-        }
-        out.push((w, h, canvas.clone()));
-        prev = Some((frame.dispose, frame.left, frame.top, frame.width, frame.height));
-    }
-    out
+    let (_meta, frames, _stats) =
+        zengif::decode_gif(bytes, zengif::Limits::none(), &zengif::Unstoppable).unwrap();
+    frames
+        .into_iter()
+        .map(|f| {
+            let pixels = f.pixels.into_iter().map(|px| [px.r, px.g, px.b, px.a]).collect();
+            (f.width, f.height, pixels)
+        })
+        .collect()
 }
 
 /// Issue #653: a transparent animated GIF must stay transparent after a

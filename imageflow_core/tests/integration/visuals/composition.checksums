@@ -10,7 +10,8 @@ tolerance off-by-one
 ## test_watermark_alpha_on_alpha dice_on_shirt_70pct
 tolerance off-by-one
 x cheap-bird-3d51cccc2c:sea  x86_64-avx512  @59b0ceb7  superseded
-= grown-elm-567ab97dc0:sea  x86_64-avx512  @b2fa14d8  human-verified vs cheap-bird-3d51cccc2c:sea (zensim:97.7, max-delta:[3,1,3])
+= dark-foam-f86daa47da:sea  x86_64-avx512  @813f25f2  human-verified zen-codecs vs grown-elm-567ab97dc0:sea (zensim:97.7, max-delta:[3,1,3])
+~ grown-elm-567ab97dc0:sea  x86_64-avx512  @b2fa14d8  c-codecs human-verified vs cheap-bird-3d51cccc2c:sea (zensim:97.7, max-delta:[3,1,3])
 
 ## test_watermark_alpha_on_jpeg dice_center_50pct_opacity
 tolerance zensim:98 (dissim 0.02)

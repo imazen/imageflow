@@ -142,7 +142,7 @@ fn backfill_diff_stats() {
                         }
                     };
 
-                    // Decode images (guess format from content, not extension)
+                    // Decode images via imageflow (detects format from magic bytes)
                     let actual_img = match load_image_guessing_format(&actual_path) {
                         Ok(img) => img,
                         Err(e) => {
@@ -160,8 +160,8 @@ fn backfill_diff_stats() {
                         }
                     };
 
-                    let (aw, ah) = actual_img.dimensions();
-                    let (bw, bh) = baseline_img.dimensions();
+                    let (aw, ah) = (actual_img.width, actual_img.height);
+                    let (bw, bh) = (baseline_img.width, baseline_img.height);
 
                     if aw != bw || ah != bh {
                         eprintln!(
@@ -171,26 +171,10 @@ fn backfill_diff_stats() {
                         continue;
                     }
 
-                    // Convert to zensim pixel format
-                    let actual_pixels: Vec<[u8; 4]> = actual_img
-                        .as_raw()
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|c| [c[0], c[1], c[2], c[3]])
-                        .collect();
-                    let baseline_pixels: Vec<[u8; 4]> = baseline_img
-                        .as_raw()
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|c| [c[0], c[1], c[2], c[3]])
-                        .collect();
-
                     let actual_src =
-                        zensim::RgbaSlice::new(&actual_pixels, aw as usize, ah as usize);
+                        zensim::RgbaSlice::new(&actual_img.pixels, aw as usize, ah as usize);
                     let baseline_src =
-                        zensim::RgbaSlice::new(&baseline_pixels, bw as usize, bh as usize);
+                        zensim::RgbaSlice::new(&baseline_img.pixels, bw as usize, bh as usize);
 
                     // Run comparison with permissive tolerance (we just want the report)
                     let tol = RegressionTolerance::off_by_one()
@@ -237,12 +221,30 @@ fn backfill_diff_stats() {
     }
 }
 
-/// Load an image, guessing format from file content rather than extension.
-fn load_image_guessing_format(path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+struct DecodedRgba {
+    pixels: Vec<[u8; 4]>,
+    width: u32,
+    height: u32,
+}
+
+/// Load an image via imageflow, detecting format from file magic bytes.
+fn load_image_guessing_format(path: &Path) -> Result<DecodedRgba, Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
-    let format = image::guess_format(&data)?;
-    let img = image::load_from_memory_with_format(&data, format)?;
-    Ok(img.to_rgba8())
+    let mut ctx = imageflow_core::Context::create()?;
+    ctx.add_input_vector(0, data)?;
+    let key = crate::common::decode_image(&mut ctx, 0);
+    let bitmaps = ctx.borrow_bitmaps()?;
+    let mut bm = bitmaps.try_borrow_mut(key)?;
+    let mut window = bm.get_window_u8().ok_or("decoded bitmap is not u8")?;
+    window.normalize_unused_alpha()?;
+    let (width, height) = (window.w(), window.h());
+    let mut pixels = Vec::with_capacity((width * height) as usize);
+    for line in window.scanlines() {
+        for px in line.row().as_chunks::<4>().0 {
+            pixels.push([px[2], px[1], px[0], px[3]]);
+        }
+    }
+    Ok(DecodedRgba { pixels, width, height })
 }
 
 /// Download a petname image from S3 to the local cache, returning the cached path.

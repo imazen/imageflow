@@ -3,7 +3,7 @@ name = "imageflow_http_helpers"
 version = "0.1.0"
 authors = ["Lilith River <lilith@imazen.io>"]
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.100"
 exclude = [
     "CLAUDE.md",
     "CONTEXT-HANDOFF.md",

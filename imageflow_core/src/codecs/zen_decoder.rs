@@ -10,13 +10,57 @@ use imageflow_types::PixelLayout;
 use std::any::Any;
 use std::borrow::Cow;
 
-use zc::decode::{DecodeRowSink, DynAnimationFrameDecoder, DynDecoderConfig, SinkError};
+use zc::decode::{
+    DecodeRowSink, DynAnimationFrameDecoder, DynDecoderConfig, OwnedAnimationFrame, RowStrip,
+    SinkError,
+};
+use zc::how_far::StopOnly;
 use zc::ImageFormat as ZenFormat;
 use zc::ImageInfo as ZenImageInfo;
-use zc::OwnedAnimationFrame;
-use zc::StopToken;
-// Bare `Stop` / `StopToken` to thread per-call cancellation without qualification noise.
-use enough::Stop;
+use zc::SharedPulse;
+
+/// Map a zencodec `BoxedError` to a `FlowError`, preserving `OperationCancelled`
+/// whenever the codec reported `ErrorCategory::Stopped` (cancellation or timeout).
+#[track_caller]
+pub(crate) fn map_codec_error(
+    default_kind: ErrorKind,
+    context: &str,
+    e: &(dyn std::error::Error + 'static),
+) -> FlowError {
+    let kind = if codec_error_is_stopped(e) { ErrorKind::OperationCancelled } else { default_kind };
+    FlowError::from_dyn_codec_error(kind, context, e)
+}
+
+/// True when `e` (or a cause in its chain) represents a cancellation or timeout.
+pub(crate) fn codec_error_is_stopped(e: &(dyn std::error::Error + 'static)) -> bool {
+    use zc::CodecErrorExt;
+    #[cfg(feature = "zen-codecs")]
+    if matches!(
+        e.downcast_ref::<mozjpeg_rs::Error>(),
+        Some(mozjpeg_rs::Error::Cancelled | mozjpeg_rs::Error::TimedOut)
+    ) {
+        return true;
+    }
+    matches!(e.error_category(), Some(zc::ErrorCategory::Stopped(_)))
+}
+
+/// True if `info`'s embedded ICC profile declares a color space incompatible
+/// with the JPEG's decoded channel count (e.g. a CMYK ICC profile embedded in
+/// a 3-channel YCbCr or 1-channel Grayscale JPEG, imageflow#737).
+fn icc_mismatches_jpeg_channels(info: &ZenImageInfo) -> bool {
+    let Some(icc) = info.source_color.icc_profile.as_deref() else {
+        return false;
+    };
+    let Some(icc_cs) = zenpixels::IccColorSpace::from_icc(icc) else {
+        return false;
+    };
+    match (info.source_color.channel_count, info.has_alpha) {
+        (Some(4), false) => icc_cs != zenpixels::IccColorSpace::Cmyk,
+        (Some(3), _) => icc_cs != zenpixels::IccColorSpace::Rgb,
+        (Some(1), _) => icc_cs != zenpixels::IccColorSpace::Gray,
+        _ => false,
+    }
+}
 
 /// Fallback CMYK ICC profile used when a CMYK JPEG has no embedded profile.
 /// Same profile used by the mozjpeg (C) decoder path for consistent output.
@@ -83,10 +127,12 @@ pub struct ZenDecoder {
     // Decoder options
     ignore_color_profile: bool,
     ignore_color_profile_errors: bool,
+    honor_gama_chrm: bool,
+    honor_gama_only: bool,
     // Resource limits for decode jobs
     resource_limits: Option<zc::ResourceLimits>,
     // Cooperative cancellation token threaded into every decode job
-    stop_token: Option<StopToken>,
+    pulse: Option<SharedPulse>,
     // Cached max_threads-sized rayon pool, reused across animation frames so the
     // codec's internal par_iter is bounded without re-spawning a pool per frame.
     thread_pool: Option<rayon::ThreadPool>,
@@ -237,8 +283,10 @@ impl ZenDecoder {
             loop_count: None,
             ignore_color_profile: false,
             ignore_color_profile_errors: false,
+            honor_gama_chrm: true,
+            honor_gama_only: false,
             resource_limits: decode_limits_from_security(&c.security),
-            stop_token: Some(StopToken::new(c.cancellation_token())),
+            pulse: Some(SharedPulse::new(StopOnly::new(c.cancellation_token()))),
             thread_pool: build_pool(c.security.max_threads),
             format,
             has_more: None,
@@ -256,20 +304,19 @@ impl ZenDecoder {
         h: u32,
     ) -> zc::estimate::ResourceEstimate {
         let chars =
-            zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelDescriptor::BGRA8_SRGB);
+            zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelFormat::BGRA8_SRGB);
         self.config.estimate_decode_resources(&chars, env)
     }
 
     #[cfg(feature = "zen-codecs")]
     pub fn create_jpeg(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
-        // CmykHandling::Passthrough — emit raw CMYK bytes (PixelDescriptor::CMYK8)
-        // for 4-component JPEGs instead of applying zenjpeg's internal CMYK→RGB
-        // matrix. The CMS stage then applies the source ICC profile (or the
-        // bundled fallback CMYK profile) for an accurate conversion. No effect
-        // on 3-component JPEGs. (Passthrough is the default in zenjpeg post-
-        // ebb0e24f, but set explicitly so the intent survives any default flip.)
-        let config =
-            zenjpeg::JpegDecoderConfig::new().cmyk_handling(zenjpeg::CmykHandling::Passthrough);
+        // CmykHandling::Passthrough — emit raw inverted CMYK bytes
+        // (`ChannelOrder::CmykInverted`) for 4-component JPEGs instead of
+        // applying zenjpeg's internal CMYK→RGB matrix. The CMS stage (`lcms`)
+        // then applies the source ICC profile (or bundled fallback CMYK profile)
+        // for an accurate conversion. No effect on 3-component JPEGs.
+        let config = zenjpeg::JpegDecoderConfig::new()
+            .with_cmyk_handling(zenjpeg::CmykHandling::Passthrough);
         Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Jpeg))
     }
 
@@ -285,7 +332,7 @@ impl ZenDecoder {
         Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Png))
     }
 
-    #[cfg(feature = "zen-codecs")]
+    #[cfg(feature = "gif")]
     pub fn create_gif(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
         let config = zengif::GifDecoderConfig::new();
         Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Gif))
@@ -303,9 +350,17 @@ impl ZenDecoder {
         Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Jxl))
     }
 
+    #[cfg(feature = "bmp")]
     pub fn create_bmp(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
         let config = zenbitmaps::BmpDecoderConfig::new();
         Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Bmp))
+    }
+
+    fn decode_error_kind(&self) -> ErrorKind {
+        match self.format {
+            ZenFormat::Gif => ErrorKind::GifDecodingError,
+            _ => ErrorKind::ImageDecodingError,
+        }
     }
 
     /// Ensure input bytes are available, either from a memory-backed IoProxy
@@ -354,15 +409,12 @@ impl ZenDecoder {
             if let Some(ref limits) = self.resource_limits {
                 job.set_limits(*limits);
             }
-            if let Some(ref stop) = self.stop_token {
-                job.set_stop(stop.clone());
+            if let Some(ref pulse) = self.pulse {
+                job.set_pulse(pulse.clone());
             }
+            let err_kind = self.decode_error_kind();
             let info = job.probe(data).map_err(|e| {
-                FlowError::from_codec_error(
-                    ErrorKind::ImageDecodingError,
-                    &format!("{} probe", self.format.extension()),
-                    &*e,
-                )
+                map_codec_error(err_kind, &format!("{} probe", self.format.extension()), &*e)
             })?;
             self.cached_info = Some(info);
         }
@@ -393,25 +445,83 @@ impl ZenDecoder {
             return SourceProfile::Srgb;
         }
 
-        // Priority: ICC profile > CICP > sRGB
-        if let Some(ref icc) = info.source_color.icc_profile {
-            // Determine if grayscale from channel count
-            if info.source_color.channel_count == Some(1) {
-                return SourceProfile::IccProfileGray(icc.to_vec());
+        // PNG 3rd Edition color management: zencodec's generic ImageInfo does
+        // not carry raw sRGB/gAMA/cHRM chunks or distinguish indexed (type 3)
+        // from grayscale (type 0). Probe PNG header chunks directly so ZenPng
+        // matches ImageRsPng / LibPng precedence and honor_gama_* commands.
+        #[cfg(feature = "zen-codecs")]
+        if self.format == ZenFormat::Png
+            && let Ok(png_info) = zenpng::probe(self.data_slice())
+        {
+            let mut profile = SourceProfile::from_zenpng_info(&png_info, self.honor_gama_only);
+            if !self.honor_gama_chrm {
+                profile = profile.without_gama_chrm();
             }
-            return SourceProfile::IccProfile(icc.to_vec());
+            return profile;
         }
 
-        if let Some(cicp) = info.source_color.cicp {
-            return SourceProfile::Cicp {
-                color_primaries: cicp.color_primaries,
-                transfer_characteristics: cicp.transfer_characteristics,
-                matrix_coefficients: cicp.matrix_coefficients,
-                full_range: cicp.full_range,
+        let cicp_profile = info.source_color.cicp.map(|cicp| {
+            if cicp.color_primaries == 1 && cicp.transfer_characteristics == 13 {
+                SourceProfile::Srgb
+            } else {
+                SourceProfile::Cicp {
+                    color_primaries: cicp.color_primaries,
+                    transfer_characteristics: cicp.transfer_characteristics,
+                    matrix_coefficients: cicp.matrix_coefficients,
+                    full_range: cicp.full_range,
+                }
+            }
+        });
+        let icc_profile = info.source_color.icc_profile.as_ref().map(|icc| {
+            let is_gray = match zenpixels::IccColorSpace::from_icc(icc) {
+                Some(zenpixels::IccColorSpace::Gray) => true,
+                Some(_) => false,
+                None => info.source_color.channel_count == Some(1),
             };
+            if is_gray {
+                SourceProfile::IccProfileGray(icc.to_vec())
+            } else {
+                SourceProfile::IccProfile(icc.to_vec())
+            }
+        });
+
+        match info.source_color.color_authority {
+            zc::color::ColorAuthority::Cicp => {
+                if let Some(p) = cicp_profile {
+                    return p;
+                }
+                if let Some(p) = icc_profile {
+                    return p;
+                }
+            }
+            _ => {
+                if let Some(p) = icc_profile {
+                    return p;
+                }
+                if let Some(p) = cicp_profile {
+                    return p;
+                }
+            }
         }
 
         SourceProfile::Srgb
+    }
+
+    /// Return a `DecodePolicy` that skips ICC extraction inside `zenjpeg` when
+    /// imageflow has already probed the ICC profile and either the caller asked
+    /// to ignore ICC errors/profiles or the profile's color space contradicts
+    /// the JPEG's channels (e.g., CMYK ICC on RGB/Grayscale JPEG, imageflow#737).
+    /// Leaving ICC enabled on valid/XYB JPEGs preserves XYB inversion.
+    fn decode_policy_for(&self, info: &ZenImageInfo) -> Option<zc::decode::DecodePolicy> {
+        if self.format == ZenFormat::Jpeg
+            && (self.ignore_color_profile
+                || self.ignore_color_profile_errors
+                || icc_mismatches_jpeg_channels(info))
+        {
+            Some(zc::decode::DecodePolicy::none().with_allow_icc(false))
+        } else {
+            None
+        }
     }
 
     /// Create a DynDecodeJob with resource limits applied.
@@ -420,8 +530,8 @@ impl ZenDecoder {
         if let Some(ref limits) = self.resource_limits {
             job.set_limits(*limits);
         }
-        if let Some(ref stop) = self.stop_token {
-            job.set_stop(stop.clone());
+        if let Some(ref pulse) = self.pulse {
+            job.set_pulse(pulse.clone());
         }
         job
     }
@@ -461,30 +571,39 @@ fn row_to_bgra(dst: &mut [u8], src: &[u8], width: usize, channels: usize) {
     }
 }
 
-/// Copy decoded pixels from a PixelSlice into a bitmap, handling stride and BGRA swizzle.
-fn copy_pixel_slice_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels::PixelSlice<'_>) {
+/// Copy decoded pixels from a PixelView into a bitmap, handling stride and BGRA swizzle.
+fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels::PixelView<'_>) {
     let w = ps.width();
-    let h = ps.rows();
-    let descriptor = ps.descriptor();
+    let h = ps.height();
+    let layout = ps.format().layout();
 
-    let is_bgra = descriptor.layout() == zenpixels::ChannelLayout::Bgra
-        && descriptor.channel_type() == zenpixels::ChannelType::U8;
-    let is_rgba = descriptor.layout() == zenpixels::ChannelLayout::Rgba
-        && descriptor.channel_type() == zenpixels::ChannelType::U8;
-    // CMYK: pass through bytes verbatim into the BGRA bitmap slot — the
-    // downstream CMS stage (SourceProfile::CmykIcc) interprets the CMYK bytes
-    // and applies the ICC transform to BGRA. Swizzling here would corrupt
-    // the C/M/Y/K channel order that CMS expects.
-    let is_cmyk = descriptor.layout() == zenpixels::ChannelLayout::Cmyk
-        && descriptor.channel_type() == zenpixels::ChannelType::U8;
+    let is_u8 = layout.sample() == zenpixels::SampleType::U8;
+    let is_bgra = is_u8 && layout.order() == zenpixels::ChannelOrder::Bgra;
+    let is_rgba = is_u8 && layout.order() == zenpixels::ChannelOrder::Rgba;
+    // Inverted CMYK (Adobe/libjpeg convention): pass through bytes verbatim into
+    // the BGRA bitmap slot — the downstream CMS stage (SourceProfile::CmykIcc,
+    // using lcms TYPE_CMYK_8_REV) interprets the inverted CMYK bytes directly.
+    let is_cmyk_inverted = is_u8 && layout.order() == zenpixels::ChannelOrder::CmykInverted;
+    let is_cmyk = is_u8 && layout.order() == zenpixels::ChannelOrder::Cmyk;
 
     let row_bytes = w as usize * 4;
 
-    if is_bgra || is_cmyk {
+    if is_bgra || is_cmyk_inverted {
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
             dst[dst_start..dst_start + row_bytes].copy_from_slice(&src_row[..row_bytes]);
+        }
+    } else if is_cmyk {
+        // Non-inverted CMYK -> invert to match Adobe/libjpeg convention expected by CmykIcc.
+        for y in 0..h {
+            let src_row = ps.row(y);
+            let dst_start = y as usize * dst_stride;
+            for (d, &s) in
+                dst[dst_start..dst_start + row_bytes].iter_mut().zip(&src_row[..row_bytes])
+            {
+                *d = 255 - s;
+            }
         }
     } else if is_rgba {
         for y in 0..h {
@@ -494,7 +613,7 @@ fn copy_pixel_slice_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels:
         }
         let _ = garb::bytes::rgba_to_bgra_inplace_strided(dst, w as usize, h as usize, dst_stride);
     } else {
-        let channels = descriptor.channels();
+        let channels = layout.channels();
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
@@ -540,7 +659,7 @@ struct StripMeta {
     y: u32,
     height: u32,
     width: u32,
-    descriptor: zenpixels::PixelDescriptor,
+    layout: zenpixels::SampleLayout,
 }
 
 impl BitmapRowSink<'_> {
@@ -559,9 +678,9 @@ impl BitmapRowSink<'_> {
 
     /// Convert a non-4bpp U8 strip from `self.temp` into the bitmap.
     fn convert_strip(&mut self, meta: StripMeta) {
-        let bpp = meta.descriptor.bytes_per_pixel();
+        let bpp = meta.layout.bytes_per_pixel();
         let src_stride = meta.width as usize * bpp;
-        let channels = meta.descriptor.channels();
+        let channels = meta.layout.channels();
 
         for row in 0..meta.height as usize {
             let src_start = row * src_stride;
@@ -582,25 +701,25 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: zenpixels::PixelDescriptor,
+        format: zenpixels::PixelFormat,
     ) -> std::result::Result<(), SinkError> {
-        if descriptor.channel_type() != zenpixels::ChannelType::U8 {
-            return Err(format!("BitmapRowSink requires U8 channels, got {:?}", descriptor).into());
+        let layout = format.layout();
+        if layout.sample() != zenpixels::SampleType::U8 {
+            return Err(format!("BitmapRowSink requires U8 channels, got {:?}", format).into());
         }
         self.width = width;
         self.height = height;
-        self.is_4bpp = descriptor.bytes_per_pixel() == 4;
-        self.needs_swizzle = descriptor.layout() == zenpixels::ChannelLayout::Rgba;
+        self.is_4bpp = layout.bytes_per_pixel() == 4;
+        self.needs_swizzle = layout.order() == zenpixels::ChannelOrder::Rgba;
         Ok(())
     }
 
     fn provide_next_buffer(
         &mut self,
-        y: u32,
-        height: u32,
-        width: u32,
-        descriptor: zenpixels::PixelDescriptor,
-    ) -> std::result::Result<zenpixels::PixelSliceMut<'_>, SinkError> {
+        strip: RowStrip,
+        format: &zenpixels::PixelFormat,
+    ) -> std::result::Result<zenpixels::PixelViewMut<'_>, SinkError> {
+        let RowStrip { y, width, height } = strip;
         // Bounds check: ensure strip fits within allocated bitmap
         let end_row = y as usize + height as usize;
         if end_row > self.height as usize || width as usize > self.width as usize {
@@ -626,23 +745,38 @@ impl DecodeRowSink for BitmapRowSink<'_> {
                 .into());
             }
             let slice = &mut self.data[row_start..row_start + needed];
-            PixelSliceMut::new(slice, width, height, self.stride, descriptor)
-                .map_err(|e| -> SinkError { format!("{e}").into() })
+            PixelViewMut::new(slice, width, height, self.stride, format.clone()).map_err(
+                |e| -> SinkError {
+                    format!(
+                        "BitmapRowSink 4bpp strip y={y} w={width} h={height}: {}",
+                        e.full_trace()
+                    )
+                    .into()
+                },
+            )
         } else {
             // Non-4bpp U8: convert the previous strip before reusing temp buffer
             if let Some(meta) = self.prev_strip.take() {
                 self.convert_strip(meta);
             }
 
-            let bpp = descriptor.bytes_per_pixel();
+            let layout = format.layout();
+            let bpp = layout.bytes_per_pixel();
             let src_stride = width as usize * bpp;
             let needed = height as usize * src_stride;
             self.temp.resize(needed, 0);
 
-            self.prev_strip = Some(StripMeta { y, height, width, descriptor });
+            self.prev_strip = Some(StripMeta { y, height, width, layout });
 
-            PixelSliceMut::new(&mut self.temp, width, height, src_stride, descriptor)
-                .map_err(|e| -> SinkError { format!("{e}").into() })
+            PixelViewMut::new(&mut self.temp, width, height, src_stride, format.clone()).map_err(
+                |e| -> SinkError {
+                    format!(
+                        "BitmapRowSink temp strip y={y} w={width} h={height}: {}",
+                        e.full_trace()
+                    )
+                    .into()
+                },
+            )
         }
     }
 
@@ -666,7 +800,7 @@ impl DecodeRowSink for BitmapRowSink<'_> {
 
 // ─── Decoder trait impl ──────────────────────────────────────────────────────
 
-use zenpixels::PixelSliceMut;
+use zenpixels::PixelViewMut;
 
 impl ZenDecoder {
     /// Get frame delay in centiseconds (GIF convention) from milliseconds.
@@ -702,7 +836,10 @@ impl Decoder for ZenDecoder {
             preferred_mime_type: self.format.mime_type().to_owned(),
             preferred_extension: self.format.extension().to_owned(),
             lossless: false,
-            multiple_frames: self.format.supports_animation(),
+            multiple_frames: matches!(
+                info.sequence,
+                zc::ImageSequence::Animation { frame_count, .. } if frame_count != Some(1)
+            ),
         })
     }
 
@@ -716,12 +853,18 @@ impl Decoder for ZenDecoder {
         }
         self.ensure_info_probed()?;
         let info = self.cached_info.as_ref().unwrap();
-        let orient = info.orientation as u8;
-        if orient <= 1 {
-            Ok(None)
-        } else {
-            Ok(Some(orient as i32))
+        if !info.orientation.is_identity() {
+            return Ok(Some(info.orientation.to_exif() as i32));
         }
+        // `Orientation::Identity` is also the default when no EXIF orientation
+        // tag is present. Inspect the probed EXIF blob so an explicit
+        // `Orientation = 1` tag reports `Some(1)` while absent tags report `None`.
+        if let Some(exif) = info.embedded_metadata.exif.as_deref()
+            && let Some(orient) = zc::helpers::parse_exif_orientation(exif)
+        {
+            return Ok(Some(orient.to_exif() as i32));
+        }
+        Ok(None)
     }
 
     fn tell_decoder(&mut self, _c: &Context, tell: s::DecoderCommand) -> Result<()> {
@@ -731,6 +874,12 @@ impl Decoder for ZenDecoder {
             }
             s::DecoderCommand::IgnoreColorProfileErrors => {
                 self.ignore_color_profile_errors = true;
+            }
+            s::DecoderCommand::HonorGamaChrm(honor) => {
+                self.honor_gama_chrm = honor;
+            }
+            s::DecoderCommand::HonorGamaOnly(honor) => {
+                self.honor_gama_only = honor;
             }
             s::DecoderCommand::SelectFrame(frame) => {
                 self.target_frame = Some(frame.max(0) as u32);
@@ -750,14 +899,15 @@ impl Decoder for ZenDecoder {
         let source_profile = self.source_profile_from_info(&info);
         let has_alpha = info.has_alpha;
 
+        let err_kind = self.decode_error_kind();
         // Pre-flight decode memory gate: codec working-set estimate + decoded buffer.
         if let Some(policy) = c.security.mem_budget_policy.as_ref() {
             let chars = zc::estimate::ImageCharacteristics::new(
                 info.width,
                 info.height,
-                zenpixels::PixelDescriptor::BGRA8_SRGB,
+                zenpixels::PixelFormat::BGRA8_SRGB,
             );
-            let mut env = zc::estimate::ComputeEnvironment::new();
+            let mut env = zc::estimate::ComputeEnvironment::host();
             if let Some(n) = c.security.max_threads {
                 env = env.with_cores(n as usize);
             }
@@ -766,7 +916,7 @@ impl Decoder for ZenDecoder {
                 check_stage_memory(policy, &est, info.width, info.height)
             {
                 return Err(nerror!(
-                    ErrorKind::ImageDecodingError,
+                    err_kind.clone(),
                     "decode memory budget {} exceeded: estimated {} bytes >= limit {} bytes",
                     name,
                     actual,
@@ -789,9 +939,9 @@ impl Decoder for ZenDecoder {
         // writes straight into the imageflow BGRA bitmap. No RGBA/RGB/Gray
         // fallback path: if a codec ever drops BGRA support that's a bug
         // upstream, not something to silently paper over here.
-        // (CMYK JPEGs with CmykHandling::Passthrough still emit CMYK8 and
+        // (CMYK JPEGs with CmykHandling::Passthrough still emit CmykInverted and
         // bypass this negotiation — handled as a special case downstream.)
-        let preferred = [zenpixels::PixelDescriptor::BGRA8_SRGB];
+        let preferred = [zenpixels::PixelFormat::BGRA8_SRGB];
 
         // Animation path: use persistent full-frame decoder
         let is_animated = matches!(info.sequence, zc::ImageSequence::Animation { .. });
@@ -812,8 +962,8 @@ impl Decoder for ZenDecoder {
                 let frame_dec = job
                     .into_animation_frame_decoder(Cow::Owned(data), &preferred)
                     .map_err(|e| {
-                        FlowError::from_codec_error(
-                            ErrorKind::ImageDecodingError,
+                        map_codec_error(
+                            err_kind.clone(),
                             &format!("{} frame decoder", self.format.extension()),
                             &*e,
                         )
@@ -828,27 +978,25 @@ impl Decoder for ZenDecoder {
             let frame = if let Some(f) = self.peeked_frame.take() {
                 Some(f)
             } else {
-                // Thread the per-call stop: the animation frame decoders for
-                // GIF/WebP/AVIF drop the job stop and honor ONLY this argument,
-                // so passing None here leaves animated decode uncancellable.
+                // Thread the per-call pulse: the animation frame decoders for
+                // GIF/WebP/AVIF honor this argument for per-frame cancellation.
                 let stop = c.cancellation_token();
                 install_pooled(&self.thread_pool, move || {
-                    frame_dec.render_next_frame_owned(Some(&stop as &dyn Stop))
+                    let pulse = StopOnly::borrowed(&stop);
+                    frame_dec.render_next_frame_owned(Some(&pulse))
                 })
-                .map_err(|e| {
-                    FlowError::from_codec_error(ErrorKind::ImageDecodingError, "frame decode", &*e)
-                })?
+                .map_err(|e| map_codec_error(err_kind.clone(), "frame decode", &*e))?
             };
 
             let frame = frame
                 .ok_or_else(|| nerror!(ErrorKind::InvalidOperation, "No more frames available"))?;
 
-            self.last_delay_ms = frame.duration_ms();
+            self.last_delay_ms = frame.duration().ticks_at(1000).unwrap_or(0) as u32;
             self.frame_index += 1;
 
             let ps = frame.pixels();
             let w = ps.width();
-            let h = ps.rows();
+            let h = ps.height();
 
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
             let bitmap_key = bitmaps
@@ -869,7 +1017,7 @@ impl Decoder for ZenDecoder {
                 let dst_stride = window.info().t_stride() as usize;
                 let dst = window.slice_mut();
 
-                copy_pixel_slice_to_bitmap(dst, dst_stride, &ps);
+                copy_pixel_view_to_bitmap(dst, dst_stride, &ps);
             }
 
             // Apply CMS transform if needed — mirror the single-frame path below.
@@ -895,7 +1043,8 @@ impl Decoder for ZenDecoder {
                 let frame_dec = self.frame_dec.as_mut().unwrap();
                 let stop = c.cancellation_token();
                 match install_pooled(&self.thread_pool, move || {
-                    frame_dec.render_next_frame_owned(Some(&stop as &dyn Stop))
+                    let pulse = StopOnly::borrowed(&stop);
+                    frame_dec.render_next_frame_owned(Some(&pulse))
                 }) {
                     Ok(Some(next)) => {
                         self.peeked_frame = Some(next);
@@ -904,8 +1053,16 @@ impl Decoder for ZenDecoder {
                     Ok(None) => {
                         self.has_more = Some(false);
                     }
-                    Err(_) => {
-                        self.has_more = Some(false);
+                    Err(e) => {
+                        return Err(map_codec_error(
+                            err_kind,
+                            &format!(
+                                "{} frame {} lookahead",
+                                self.format.extension(),
+                                self.frame_index
+                            ),
+                            &*e,
+                        ));
                     }
                 }
             }
@@ -933,29 +1090,55 @@ impl Decoder for ZenDecoder {
             )
             .map_err(|e| e.at(here!()))?;
 
+        enum PushOutcome {
+            Done,
+            Skipped,
+            Failed(FlowError),
+        }
+
         // For formats that have a faster buffered decode (currently JPEG, with
         // rayon-parallel output above ~2 MPx), skip push_decode and use
         // into_decoder().decode() directly. push_decode still runs row-by-row
         // sequentially regardless of image size; for JPEG that costs ~2.5× at
         // 4096² and is only marginally cheaper at smaller sizes.
-        let push_result: std::result::Result<_, zc::decode::SinkError> =
-            if prefers_buffered_decode(self.format) {
-                Err("skip push_decode; format prefers buffered decode".into())
-            } else {
-                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-                let mut window = bitmap.get_window_u8().unwrap();
-                let dst_stride = window.info().t_stride() as usize;
-                let dst = window.slice_mut();
+        let decode_policy = self.decode_policy_for(&info);
+        let push_outcome = if prefers_buffered_decode(self.format) {
+            PushOutcome::Skipped
+        } else {
+            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let mut window = bitmap.get_window_u8().unwrap();
+            let dst_stride = window.info().t_stride() as usize;
+            let dst = window.slice_mut();
 
-                let mut sink = BitmapRowSink::new(dst, dst_stride);
-                let job = self.make_job();
-                job.push_decode(Cow::Borrowed(data), &mut sink, &preferred)
-                    .map_err(|e| -> zc::decode::SinkError { format!("{e}").into() })
-            };
+            let mut sink = BitmapRowSink::new(dst, dst_stride);
+            let mut job = self.make_job();
+            if let Some(p) = decode_policy {
+                let _ = job.try_set_policy(p);
+            }
+            match job.push_decode(Cow::Borrowed(data), &mut sink, &preferred) {
+                Ok(_) => PushOutcome::Done,
+                Err(e) if codec_error_is_stopped(&*e) => {
+                    return Err(map_codec_error(
+                        ErrorKind::ImageDecodingError,
+                        &format!("{} push decode", self.format.extension()),
+                        &*e,
+                    ));
+                }
+                Err(e) => PushOutcome::Failed(map_codec_error(
+                    ErrorKind::ImageDecodingError,
+                    &format!("{} push decode", self.format.extension()),
+                    &*e,
+                )),
+            }
+        };
 
-        match push_result {
-            Ok(_) => { /* sink.finish() was called by codec — swizzle done */ }
-            Err(_) => {
+        match push_outcome {
+            PushOutcome::Done => { /* sink.finish() was called by codec — swizzle done */ }
+            PushOutcome::Skipped | PushOutcome::Failed(_) => {
+                let push_err = match push_outcome {
+                    PushOutcome::Failed(e) => Some(e),
+                    _ => None,
+                };
                 // Format rejected, codec error, or buffered-decode-preferred — use into_decoder.
                 // Build the job + decoder + run decode entirely INSIDE the pool:
                 // the `!Send` DynDecodeJob/DynDecoder never cross the thread
@@ -966,34 +1149,42 @@ impl Decoder for ZenDecoder {
                 let ext = self.format.extension();
                 let config = &self.config;
                 let limits = self.resource_limits;
-                let stop = self.stop_token.clone();
+                let pulse = self.pulse.clone();
                 let output = run_pooled(c.security.max_threads, move || {
                     let mut job = config.dyn_job();
                     if let Some(l) = limits {
                         job.set_limits(l);
                     }
-                    if let Some(s) = stop {
-                        job.set_stop(s);
+                    if let Some(p) = pulse {
+                        job.set_pulse(p);
+                    }
+                    if let Some(p) = decode_policy {
+                        let _ = job.try_set_policy(p);
                     }
                     job.into_decoder(Cow::Borrowed(data), &preferred)?.decode()
                 })
                 .map_err(|e| {
-                    FlowError::from_codec_error(
+                    let mut err = map_codec_error(
                         ErrorKind::ImageDecodingError,
                         &format!("{ext} decode"),
                         &*e,
-                    )
+                    );
+                    if let Some(pe) = push_err {
+                        err.message.push_str("\n  prior push_decode error: ");
+                        err.message.push_str(&pe.message);
+                    }
+                    err
                 })?;
                 let ps = output.pixels();
 
                 // Verify decoded dimensions match what we allocated
-                if ps.width() != w || ps.rows() != h {
+                if ps.width() != w || ps.height() != h {
                     return Err(nerror!(
                         ErrorKind::ImageDecodingError,
                         "{} decoded {}x{} but info reported {}x{}",
                         self.format.extension(),
                         ps.width(),
-                        ps.rows(),
+                        ps.height(),
                         w,
                         h
                     ));
@@ -1003,7 +1194,7 @@ impl Decoder for ZenDecoder {
                 let mut window = bitmap.get_window_u8().unwrap();
                 let dst_stride = window.info().t_stride() as usize;
                 let dst = window.slice_mut();
-                copy_pixel_slice_to_bitmap(dst, dst_stride, &ps);
+                copy_pixel_view_to_bitmap(dst, dst_stride, &ps);
             }
         }
 

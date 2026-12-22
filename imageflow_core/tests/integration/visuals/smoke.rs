@@ -593,11 +593,9 @@ fn test_detect_whitespace_all_small_images() {
 /// Build a minimal animated GIF with the given frame colors (RGBA hex strings).
 /// Each frame is `w`x`h` pixels, solid color, with the given delay in centiseconds.
 pub(super) fn build_animated_gif(w: u16, h: u16, colors: &[&str], delay: u16) -> Vec<u8> {
-    let mut buf = Vec::new();
-    {
-        let mut encoder = gif::Encoder::new(&mut buf, w, h, &[]).unwrap();
-        encoder.set_repeat(gif::Repeat::Infinite).unwrap();
-        for color_hex in colors {
+    let frames: Vec<zengif::FrameInput> = colors
+        .iter()
+        .map(|color_hex| {
             let r = u8::from_str_radix(&color_hex[0..2], 16).unwrap();
             let g = u8::from_str_radix(&color_hex[2..4], 16).unwrap();
             let b = u8::from_str_radix(&color_hex[4..6], 16).unwrap();
@@ -606,16 +604,12 @@ pub(super) fn build_animated_gif(w: u16, h: u16, colors: &[&str], delay: u16) ->
             } else {
                 255
             };
-            let mut pixels = vec![[r, g, b, a]; (w as usize) * (h as usize)]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<u8>>();
-            let mut frame = gif::Frame::from_rgba(w, h, &mut pixels);
-            frame.delay = delay;
-            encoder.write_frame(&frame).unwrap();
-        }
-    }
-    buf
+            let pixels = vec![zengif::Rgba::new(r, g, b, a); (w as usize) * (h as usize)];
+            zengif::FrameInput::new(w, h, delay, pixels)
+        })
+        .collect();
+    let config = zengif::EncoderConfig::new().repeat(zengif::Repeat::Infinite);
+    zengif::encode_gif(frames, w, h, config, zengif::Limits::none(), &zengif::Unstoppable).unwrap()
 }
 
 #[test]
@@ -645,14 +639,9 @@ fn test_animated_gif_roundtrip() {
         &output_bytes[output_bytes.len().saturating_sub(4)..]
     );
 
-    let mut decoder = gif::DecodeOptions::new();
-    decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(&output_bytes[..]).unwrap();
-    let mut frame_count = 0;
-    while reader.read_next_frame().unwrap().is_some() {
-        frame_count += 1;
-    }
-    assert_eq!(frame_count, 3, "Expected 3 frames in the re-encoded animated GIF");
+    let (_meta, frames, _stats) =
+        zengif::decode_gif(&output_bytes, zengif::Limits::none(), &zengif::Unstoppable).unwrap();
+    assert_eq!(frames.len(), 3, "Expected 3 frames in the re-encoded animated GIF");
 }
 
 #[test]
@@ -682,14 +671,9 @@ fn test_animated_gif_two_frames() {
         &output_bytes[output_bytes.len().saturating_sub(4)..]
     );
 
-    let mut decoder = gif::DecodeOptions::new();
-    decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(&output_bytes[..]).unwrap();
-    let mut frame_count = 0;
-    while reader.read_next_frame().unwrap().is_some() {
-        frame_count += 1;
-    }
-    assert_eq!(frame_count, 2, "Expected 2 frames in the re-encoded animated GIF");
+    let (_meta, frames, _stats) =
+        zengif::decode_gif(&output_bytes, zengif::Limits::none(), &zengif::Unstoppable).unwrap();
+    assert_eq!(frames.len(), 2, "Expected 2 frames in the re-encoded animated GIF");
 }
 
 #[test]

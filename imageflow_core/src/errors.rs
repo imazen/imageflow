@@ -50,28 +50,21 @@ macro_rules! loc {
 #[macro_export]
 macro_rules! nerror {
     ($kind:expr) => (
-        $crate::FlowError{
-            kind: $kind,
-            message: String::new(), // If .message() is needed after all, then crate_enum_derive on ErrorKind and switch message to Cow<>
-            at: ::smallvec::SmallVec::new(),
-            node: None
-        }.at(here!())
+        $crate::FlowError::without_location($kind, String::new()).at(here!())
     );
     ($kind:expr, $fmt:expr) => (
-        $crate::FlowError{
-            kind: $kind,
-            message:  format!(concat!("{:?}: ",$fmt ), $kind,),
-            at: ::smallvec::SmallVec::new(),
-            node: None
-        }.at(here!())
+        $crate::FlowError::without_location(
+            $kind,
+            format!(concat!("{:?}: ", $fmt), $kind),
+        )
+        .at(here!())
     );
     ($kind:expr, $fmt:expr, $($arg:tt)*) => (
-        $crate::FlowError{
-            kind: $kind,
-            message:  format!(concat!("{:?}: ", $fmt), $kind, $($arg)*),
-            at: ::smallvec::SmallVec::new(),
-            node: None
-        }.at(here!())
+        $crate::FlowError::without_location(
+            $kind,
+            format!(concat!("{:?}: ", $fmt), $kind, $($arg)*),
+        )
+        .at(here!())
     );
 }
 
@@ -79,21 +72,14 @@ macro_rules! nerror {
 #[macro_export]
 macro_rules! unimpl {
     () => {
-        $crate::FlowError {
-            kind: $crate::ErrorKind::MethodNotImplemented,
-            message: String::new(),
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-        }
-        .at(here!())
+        $crate::FlowError::without_location($crate::ErrorKind::MethodNotImplemented, String::new())
+            .at(here!())
     };
     ($fmt:expr) => {
-        $crate::FlowError {
-            kind: $crate::ErrorKind::MethodNotImplemented,
-            message: format!(concat!("{:?}: ", $fmt), $crate::ErrorKind::MethodNotImplemented),
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-        }
+        $crate::FlowError::without_location(
+            $crate::ErrorKind::MethodNotImplemented,
+            format!(concat!("{:?}: ", $fmt), $crate::ErrorKind::MethodNotImplemented),
+        )
         .at(here!())
     };
 }
@@ -102,21 +88,14 @@ macro_rules! unimpl {
 #[macro_export]
 macro_rules! cancelled {
     () => {
-        $crate::FlowError {
-            kind: $crate::ErrorKind::OperationCancelled,
-            message: String::new(),
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-        }
-        .at(here!())
+        $crate::FlowError::without_location($crate::ErrorKind::OperationCancelled, String::new())
+            .at(here!())
     };
     ($fmt:expr) => {
-        $crate::FlowError {
-            kind: $crate::ErrorKind::OperationCancelled,
-            message: format!(concat!("{:?}: ", $fmt), $crate::ErrorKind::OperationCancelled),
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-        }
+        $crate::FlowError::without_location(
+            $crate::ErrorKind::OperationCancelled,
+            format!(concat!("{:?}: ", $fmt), $crate::ErrorKind::OperationCancelled),
+        )
         .at(here!())
     };
 }
@@ -135,13 +114,8 @@ macro_rules! return_if_cancelled {
 #[macro_export]
 macro_rules! err_oom {
     () => {
-        $crate::FlowError {
-            kind: $crate::ErrorKind::AllocationFailed,
-            message: String::new(),
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-        }
-        .at(here!())
+        $crate::FlowError::without_location($crate::ErrorKind::AllocationFailed, String::new())
+            .at(here!())
     };
 }
 
@@ -260,7 +234,7 @@ impl ErrorKind {
 /// We need the ability to debug production, and there are
 /// few other options. &'static str *is* expensive at 24 bytes,
 /// but interning adds complexity. We would need lockless interning.
-#[derive(Debug, Copy, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, Default, PartialEq)]
 pub struct CodeLocation {
     file: &'static str,
     line: u32,
@@ -289,70 +263,8 @@ impl CodeLocation {
 pub struct FlowError {
     pub kind: ErrorKind,
     pub message: String,
-    pub at: ::smallvec::SmallVec<[CodeLocation; 1]>,
+    pub at: ::tinyvec::TinyVec<[CodeLocation; 1]>,
     pub node: Option<Box<crate::flow::definitions::NodeDebugInfo>>,
-}
-
-impl From<::gif::DecodingError> for FlowError {
-    fn from(f: ::gif::DecodingError) -> Self {
-        match f {
-            ::gif::DecodingError::Io(e) => {
-                FlowError::without_location(ErrorKind::DecodingIoError, format!("{:?}", e))
-            }
-            //::gif::DecodingError::Internal(msg) => FlowError::without_location(ErrorKind::InternalError,format!("Internal error in gif decoder: {:?}",msg)),
-            ::gif::DecodingError::Format(msg) => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                format!("Gif decoder: {:?}", msg),
-            ),
-            ::gif::DecodingError::OutOfMemory => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                "Gif decoder: Out of memory".to_string(),
-            ),
-            ::gif::DecodingError::MemoryLimit => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                "Gif decoder: Memory limit exceeded".to_string(),
-            ),
-            ::gif::DecodingError::DecoderNotFound => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                "Gif decoder: Decoder not found".to_string(),
-            ),
-            ::gif::DecodingError::EndCodeNotFound => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                "Gif decoder: End code not found".to_string(),
-            ),
-            ::gif::DecodingError::UnexpectedEof => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                "Gif decoder: Unexpected end of file".to_string(),
-            ),
-            ::gif::DecodingError::LzwError(e) => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                format!("Gif decoder: LZW error: {}", e),
-            ),
-            other => FlowError::without_location(
-                ErrorKind::GifDecodingError,
-                format!("Gif decoder: {:?}", other),
-            ),
-            //_ => FlowError::without_location(ErrorKind::GifDecodingError, "Unknown gif decoding error".to_string())
-        }
-    }
-}
-
-impl From<::gif::EncodingError> for FlowError {
-    fn from(f: ::gif::EncodingError) -> Self {
-        match f {
-            ::gif::EncodingError::Io(e) => {
-                FlowError::without_location(ErrorKind::EncodingIoError, format!("{:?}", e))
-            }
-            ::gif::EncodingError::Format(msg) => {
-                FlowError::without_location(ErrorKind::GifEncodingError, format!("{:?}", msg))
-            }
-            other => FlowError::without_location(
-                ErrorKind::GifEncodingError,
-                format!("Gif encoding error: {:?}", other),
-            ),
-            //_ => FlowError::without_location(ErrorKind::GifEncodingError, "Unknown gif encoding error".to_string())
-        }
-    }
 }
 
 impl From<::imageflow_helpers::colors::ParseColorError> for FlowError {
@@ -381,27 +293,6 @@ impl From<::imageflow_helpers::colors::ParseColorError> for FlowError {
 }
 
 #[cfg(feature = "c-codecs")]
-impl From<jpeg_decoder::Error> for FlowError {
-    fn from(f: jpeg_decoder::Error) -> Self {
-        match f {
-            jpeg_decoder::Error::Io(e) => {
-                FlowError::without_location(ErrorKind::DecodingIoError, format!("{:?}", e))
-            }
-            jpeg_decoder::Error::Internal(msg) => FlowError::without_location(
-                ErrorKind::InternalError,
-                format!("Internal error in rust jpeg_decoder: {:?}", msg),
-            ),
-            jpeg_decoder::Error::Format(msg) => {
-                FlowError::without_location(ErrorKind::JpegDecodingError, format!("{:?}", msg))
-            }
-            jpeg_decoder::Error::Unsupported(feature) => FlowError::without_location(
-                ErrorKind::JpegDecodingError,
-                format!("rust jpeg_decoder: Unsupported jpeg feature{:?}", feature),
-            ),
-        }
-    }
-}
-
 impl From<::imagequant::liq_error> for FlowError {
     fn from(e: ::imagequant::liq_error) -> Self {
         FlowError::without_location(ErrorKind::QuantizationError, format!("pngquant: {}", e))
@@ -410,32 +301,31 @@ impl From<::imagequant::liq_error> for FlowError {
 
 impl From<::lodepng::Error> for FlowError {
     fn from(e: ::lodepng::Error) -> Self {
-        FlowError::without_location(ErrorKind::LodePngEncodingError, format!("lodepng: {}", e))
+        let code = ::lodepng::ErrorCode::from(e).0;
+        let detail = match code {
+            1008 => format!("lodepng: zenflate zlib compression failed (code {code})"),
+            1009 => format!("lodepng: IDAT output write failed (code {code})"),
+            _ => format!("lodepng: {e} (code {code})"),
+        };
+        FlowError::without_location(ErrorKind::LodePngEncodingError, detail)
     }
 }
 
 impl From<enough::StopReason> for FlowError {
     fn from(reason: enough::StopReason) -> Self {
         match reason {
-            enough::StopReason::Cancelled => FlowError {
-                kind: ErrorKind::OperationCancelled,
-                message: String::new(),
-                at: smallvec::SmallVec::new(),
-                node: None,
-            },
-            enough::StopReason::TimedOut => FlowError {
-                kind: ErrorKind::OperationCancelled,
-                message: "Operation timed out".to_string(),
-                at: smallvec::SmallVec::new(),
-                node: None,
-            },
-            _ => FlowError {
+            enough::StopReason::Cancelled => {
+                FlowError::without_location(ErrorKind::OperationCancelled, String::new())
+            }
+            enough::StopReason::TimedOut => FlowError::without_location(
+                ErrorKind::OperationCancelled,
+                "Operation timed out".to_string(),
+            ),
+            _ => FlowError::without_location(
                 // StopReason is #[non_exhaustive]
-                kind: ErrorKind::OperationCancelled,
-                message: format!("Operation stopped: {}", reason),
-                at: smallvec::SmallVec::new(),
-                node: None,
-            },
+                ErrorKind::OperationCancelled,
+                format!("Operation stopped: {}", reason),
+            ),
         }
     }
 }
@@ -469,36 +359,9 @@ impl FlowError {
         FlowError::without_location(ErrorKind::ColorProfileError, format!("moxcms: {}", e))
     }
 
-    pub fn from_png_decoder(e: png::DecodingError) -> Self {
-        match e {
-            png::DecodingError::IoError(e) => {
-                FlowError::without_location(ErrorKind::DecodingIoError, format!("{:?}", e))
-            }
-            png::DecodingError::Format(e) => {
-                FlowError::without_location(ErrorKind::ImageDecodingError, format!("{:?}", e))
-            }
-            _ => FlowError::without_location(ErrorKind::ImageDecodingError, format!("{:?}", e)),
-        }
-    }
-
-    /// Bridge a zencodec codec error into a `FlowError` **without losing diagnostic
-    /// information** — the whereat trace, the crate identity, and the nested source chain.
-    ///
-    /// zencodec's dyn boundary hands us a `BoxedError` (`Box<dyn Error + Send + Sync>`)
-    /// that boxes a `whereat::At<_>`. We capture, in order:
-    /// 1. the inner error's `Display` as a readable headline — `At`'s `Display` is the
-    ///    codec's human-readable message, which is what the old `nerror!("{}", e)` bridge
-    ///    kept;
-    /// 2. every nested cause, by walking [`Error::source`](::std::error::Error::source);
-    /// 3. the inner error's `Debug`, which for a `whereat::At<_>` renders the full
-    ///    captured location trace — `file:line:col` frames, frame contexts, and the crate
-    ///    info that produces the GitHub source links. That trace is precisely the part
-    ///    `At`'s `Display` (and so the old `{}` bridge) silently dropped, and it is the
-    ///    only place it survives zencodec's `Box<dyn Error>` type-erasure. For a plain
-    ///    (non-`At`) codec error this is just its own `Debug`, which is cheap.
-    ///
-    /// `#[track_caller]` additionally records the imageflow call site as the FlowError's
-    /// own stack location.
+    /// Bridge a codec error into a `FlowError`, preserving the Display headline,
+    /// depth-bounded `source()` chain, and `Debug` representation plus the
+    /// `#[track_caller]` imageflow call site.
     #[track_caller]
     pub(crate) fn from_codec_error<E: ::std::error::Error + ?Sized>(
         kind: ErrorKind,
@@ -506,15 +369,17 @@ impl FlowError {
         e: &E,
     ) -> FlowError {
         use ::std::fmt::Write;
-        // (1) readable headline: the inner error's Display (the codec's human message).
+        const MAX_SOURCE_DEPTH: usize = 32;
         let mut message = format!("{kind:?}: {context}: {e}");
-        // (2) every nested cause — At's Debug shows only the immediate error.
         let mut source = e.source();
-        while let Some(s) = source {
+        let mut depth = 0;
+        while let Some(s) = source
+            && depth < MAX_SOURCE_DEPTH
+        {
             let _ = write!(message, "\n  caused by: {s}");
             source = s.source();
+            depth += 1;
         }
-        // (3) the full Debug — carries the whereat trace + crate info that Display drops.
         let _ = write!(message, "\n{e:?}");
         let loc = ::std::panic::Location::caller();
         FlowError::without_location(kind, message).at(CodeLocation::new(
@@ -522,6 +387,63 @@ impl FlowError {
             loc.line(),
             loc.column(),
         ))
+    }
+
+    /// Bridge a typed `whereat::At<E>` error into a `FlowError`, preserving
+    /// initial crate metadata, full `file:line:col` frames, crate boundaries,
+    /// skipped-frame contexts, attached aside errors, and the `source()` chain.
+    #[track_caller]
+    pub(crate) fn from_at_error<E: ::std::error::Error>(
+        kind: ErrorKind,
+        context: &str,
+        at: &::whereat::At<E>,
+    ) -> FlowError {
+        use ::std::fmt::Write;
+        const MAX_SOURCE_DEPTH: usize = 32;
+        let headline = format!("{at}");
+        let mut message = format!("{kind:?}: {context}: {headline}");
+        let mut source = ::std::error::Error::source(at);
+        let mut depth = 0;
+        while let Some(s) = source
+            && depth < MAX_SOURCE_DEPTH
+        {
+            let s_text = format!("{s}");
+            if depth > 0 || !headline.contains(&s_text) {
+                let _ = write!(message, "\n  caused by: {s_text}");
+            }
+            source = s.source();
+            depth += 1;
+        }
+        if let Some(info) = at.crate_info() {
+            let _ = write!(message, "\n  crate: {}", info.name());
+        }
+        let _ = write!(message, "\n{}", at.full_trace());
+        let loc = ::std::panic::Location::caller();
+        FlowError::without_location(kind, message).at(CodeLocation::new(
+            loc.file(),
+            loc.line(),
+            loc.column(),
+        ))
+    }
+
+    /// Bridge an erased dynamic codec error (`zencodec::BoxedError`) into a
+    /// `FlowError`. When the chain contains a `whereat::At<zencodec::CodecError>`,
+    /// renders its crate metadata and `full_trace()` (retaining columns, crate
+    /// boundaries, and skipped-frame contexts that `Debug` omits).
+    #[cfg(any(feature = "bmp", feature = "gif", feature = "zen-codecs"))]
+    #[track_caller]
+    pub(crate) fn from_dyn_codec_error(
+        kind: ErrorKind,
+        context: &str,
+        e: &(dyn ::std::error::Error + 'static),
+    ) -> FlowError {
+        if let Some(at) = e.downcast_ref::<::whereat::At<::zc::CodecError>>() {
+            return Self::from_at_error(kind, context, at);
+        }
+        if let Some(at) = ::zc::find_cause::<::whereat::At<::zc::CodecError>>(e) {
+            return Self::from_at_error(kind, context, at);
+        }
+        Self::from_codec_error(kind, context, e)
     }
 }
 
@@ -626,6 +548,93 @@ mod codec_error_bridge_tests {
             "At Display unexpectedly carried the trace; test no longer proves the fix"
         );
     }
+
+    #[test]
+    fn from_at_error_preserves_columns_skip_context_and_caller() {
+        let line_a = line!() + 1;
+        let at = ::whereat::At::wrap(TopError { cause: InnerCause }).at();
+        let at = at.at_skipped_frames().at_str("macroblock row 42");
+        let line_b = line!() + 1;
+        let at = at.at();
+
+        let caller_line = line!() + 1;
+        let fe = FlowError::from_at_error(ErrorKind::ImageDecodingError, "at probe", &at);
+
+        assert!(fe.message.contains("top-error-text"), "missing headline: {}", fe.message);
+        assert!(
+            fe.message.contains("caused by: inner-cause-text"),
+            "missing source chain: {}",
+            fe.message
+        );
+        // Full trace retains columns and skipped-frame context (which Debug omits).
+        assert!(
+            fe.message.contains(&format!("errors.rs:{line_a}:")),
+            "missing first frame with column: {}",
+            fe.message
+        );
+        assert!(
+            fe.message.contains(&format!("errors.rs:{line_b}:")),
+            "missing second frame with column: {}",
+            fe.message
+        );
+        assert!(
+            fe.message.contains("macroblock row 42"),
+            "skipped-frame context lost: {}",
+            fe.message
+        );
+        assert_eq!(fe.at[0].line(), caller_line, "caller line mismatch: {:?}", fe.at);
+    }
+
+    #[test]
+    fn lodepng_custom_zenflate_codes_are_descriptive() {
+        let fe_compress = FlowError::from(::lodepng::Error::new(1008));
+        assert!(
+            fe_compress.message.contains("zenflate") && fe_compress.message.contains("1008"),
+            "expected descriptive zenflate message, got: {}",
+            fe_compress.message
+        );
+        let fe_write = FlowError::from(::lodepng::Error::new(1009));
+        assert!(
+            fe_write.message.contains("IDAT") && fe_write.message.contains("1009"),
+            "expected descriptive IDAT write message, got: {}",
+            fe_write.message
+        );
+    }
+
+    #[test]
+    fn cstring_truncation_keeps_prefix_plus_marker_before_nul() {
+        use super::writing_to_slices::{NonAllocatingFormatter, WriteResult};
+        let long_msg = "A".repeat(200);
+        let marker = "...[TRUNC]";
+        let mut buf = [0xFFu8; 64];
+        let res = NonAllocatingFormatter(&long_msg)
+            .write_and_write_errors_to_cstring_slice(&mut buf, Some(marker));
+        assert!(matches!(res, WriteResult::TruncatedAt(_)), "expected truncation, got: {res:?}");
+        let n = res.bytes_written();
+        assert_eq!(n, 63, "expected prefix + marker = 63 bytes, got {n}");
+        assert_eq!(buf[63], 0, "expected NUL terminator at byte 63");
+        let s = std::str::from_utf8(&buf[..n]).expect("valid utf8");
+        assert!(s.starts_with("AAAA"), "prefix overwritten or truncated early: {s:?}");
+        assert!(s.ends_with(marker), "missing truncation marker at end: {s:?}");
+    }
+
+    #[cfg(feature = "zen-codecs")]
+    #[test]
+    fn map_codec_error_tracks_caller_and_mozjpeg_stop() {
+        use crate::codecs::zen_decoder::map_codec_error;
+        let err_c = mozjpeg_rs::Error::Cancelled;
+        let line_1 = line!() + 1;
+        let fe_1 = map_codec_error(ErrorKind::ImageEncodingError, "mozjpeg cancel", &err_c);
+        assert_eq!(fe_1.kind, ErrorKind::OperationCancelled);
+        assert_eq!(fe_1.at[0].line(), line_1, "map_codec_error must record caller line");
+
+        let err_t = mozjpeg_rs::Error::TimedOut;
+        let line_2 = line!() + 1;
+        let fe_2 = map_codec_error(ErrorKind::ImageEncodingError, "mozjpeg timeout", &err_t);
+        assert_eq!(fe_2.kind, ErrorKind::OperationCancelled);
+        assert_eq!(fe_2.at[0].line(), line_2, "distinct call sites must keep distinct lines");
+        assert_ne!(fe_1.at[0].line(), fe_2.at[0].line());
+    }
 }
 
 /// Fuck the description() method. It prevents lazy-allocating solutions.
@@ -638,23 +647,21 @@ impl ::std::error::Error for FlowError {
 impl FlowError {
     /// Create a FlowError without a recorded stack location
     pub fn without_location(kind: ErrorKind, message: String) -> Self {
-        FlowError { kind, message, at: ::smallvec::SmallVec::new(), node: None }
+        FlowError { kind, message, at: ::tinyvec::TinyVec::new(), node: None }
     }
     /// Append the given stack location. Usually invoked as `result.map_err(|e| e.at(here!()))`
-    /// Does nothing if the FlowError is AllocationFailed
-    ///
+    /// Does nothing if the FlowError is AllocationFailed and inline capacity is full.
     pub fn at(mut self, c: CodeLocation) -> FlowError {
         // Prevent allocations when the error is OOM
-        if self.kind.is_oom() && self.at.len() == self.at.capacity() {
-            self
-        } else {
-            //Avoid repeated allocations
-            if self.at.capacity() < 16 {
-                self.at.grow(16);
+        if self.at.len() >= self.at.capacity() {
+            if self.kind.is_oom() {
+                return self;
             }
-            self.at.push(c);
-            self
+            // Avoid repeated allocations once spilling past inline capacity
+            self.at.reserve(16);
         }
+        self.at.push(c);
+        self
     }
 
     // We have not yet implemented FFI-recoverable errors of any kind (nor do they yet seem useful)
@@ -690,36 +697,25 @@ impl FlowError {
                     }
                 })
                 .unwrap_or_else(|| "[input line not found]".to_owned());
-            FlowError {
-                kind: ErrorKind::Category(ErrorCategory::InvalidJson),
-                at: ::smallvec::SmallVec::new(),
-                node: None,
-                message: format!("Json <{}> Error: {}: {}", type_name, e, annotated_line),
-            }
+            FlowError::without_location(
+                ErrorKind::Category(ErrorCategory::InvalidJson),
+                format!("Json <{}> Error: {}: {}", type_name, e, annotated_line),
+            )
         } else {
-            FlowError {
-                kind: ErrorKind::Category(ErrorCategory::InvalidJson),
-                at: ::smallvec::SmallVec::new(),
-                node: None,
-                message: format!("Invalid UTF-8, JSON Parsing Failed: {}", e),
-            }
+            FlowError::without_location(
+                ErrorKind::Category(ErrorCategory::InvalidJson),
+                format!("Invalid UTF-8, JSON Parsing Failed: {}", e),
+            )
         }
     }
     pub fn from_layout(e: LayoutError) -> FlowError {
-        FlowError {
-            kind: ErrorKind::LayoutError,
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-            message: format!("LayoutError: {:?}", e),
-        }
+        FlowError::without_location(ErrorKind::LayoutError, format!("LayoutError: {:?}", e))
     }
     pub fn from_layout_for(e: LayoutError, context: &dyn std::fmt::Debug) -> FlowError {
-        FlowError {
-            kind: ErrorKind::LayoutError,
-            at: ::smallvec::SmallVec::new(),
-            node: None,
-            message: format!("LayoutError: {:?} for {:?}", e, context),
-        }
+        FlowError::without_location(
+            ErrorKind::LayoutError,
+            format!("LayoutError: {:?} for {:?}", e, context),
+        )
     }
 }
 
@@ -1105,12 +1101,15 @@ pub mod writing_to_slices {
                     WriteResult::Error { bytes_written, error } => {
                         let mut cursor = NonAllocatingCursor::new(&mut buffer[bytes_written..]);
                         let _ = write!(&mut cursor, "\nerror serialization failed: {:#?}\n", error);
-                        WriteResult::Error { bytes_written: cursor.position(), error }
+                        WriteResult::Error {
+                            bytes_written: bytes_written + cursor.position(),
+                            error,
+                        }
                     }
                     WriteResult::TruncatedAt(bytes_written) if append_when_truncated.is_some() => {
                         let mut cursor = NonAllocatingCursor::new(&mut buffer[bytes_written..]);
                         let _ = write!(&mut cursor, "{}", append_when_truncated.unwrap());
-                        WriteResult::TruncatedAt(cursor.position())
+                        WriteResult::TruncatedAt(bytes_written + cursor.position())
                     }
                     other => other,
                 }

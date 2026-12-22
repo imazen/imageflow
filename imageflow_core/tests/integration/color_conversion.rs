@@ -910,12 +910,8 @@ fn test_srgb_linear_roundtrip() {
 }
 
 /// Build a minimal valid PNG file with RGBA pixels.
-/// Uses flate2 for deflate compression of the raw scanlines.
+/// Uses zenflate for deflate compression of the raw scanlines.
 fn build_rgba_png(w: u32, h: u32, pixels: &[u8]) -> Vec<u8> {
-    use flate2::write::ZlibEncoder;
-    use flate2::Compression;
-    use std::io::Write;
-
     assert_eq!(pixels.len(), (w * h * 4) as usize);
 
     let mut buf = Vec::new();
@@ -962,9 +958,8 @@ fn build_rgba_png(w: u32, h: u32, pixels: &[u8]) -> Vec<u8> {
         raw_scanlines.push(0u8); // filter byte: None
         raw_scanlines.extend_from_slice(&pixels[y * w as usize * 4..(y + 1) * w as usize * 4]);
     }
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&raw_scanlines).unwrap();
-    let compressed = encoder.finish().unwrap();
+    let compressed =
+        zenflate::zlib_compress(&raw_scanlines, zenflate::CompressionLevel::balanced()).unwrap();
     write_chunk(&mut buf, b"IDAT", &compressed);
 
     // IEND

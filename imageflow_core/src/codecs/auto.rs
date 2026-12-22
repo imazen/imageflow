@@ -74,40 +74,70 @@ pub(crate) fn create_encoder(
                 .map_err(|e| e.at(here!()))?
         }
         s::EncoderPreset::Gif => {
-            // Prefer the built-in gif crate encoder; fall back to zengif if disabled.
-            let picked = c
-                .enabled_codecs
-                .preferred_or_first(crate::codecs::NamedEncoders::GifEncoder, |e| e.is_gif())
-                .ok_or_else(|| {
-                    nerror!(ErrorKind::CodecDisabledError, "No GIF encoder is enabled")
-                })?;
-            let inner: Box<dyn Encoder> = match picked {
-                crate::codecs::NamedEncoders::GifEncoder => Box::new(
-                    crate::codecs::gif::GifEncoder::create(c, io, bitmap_key)
-                        .map_err(|e| e.at(here!()))?,
-                ),
-                #[cfg(feature = "zen-codecs")]
-                crate::codecs::NamedEncoders::ZenGifEncoder => Box::new(
-                    crate::codecs::zen_encoder::ZenEncoder::create_gif(c, io, bitmap_key)
-                        .map_err(|e| e.at(here!()))?,
-                ),
-                _ => unreachable!("is_gif() matched but no branch handled {:?}", picked),
-            };
-            inner
+            #[cfg(feature = "gif")]
+            {
+                let picked = c
+                    .enabled_codecs
+                    .preferred_or_first(crate::codecs::NamedEncoders::ZenGifEncoder, |e| e.is_gif())
+                    .ok_or_else(|| {
+                        nerror!(ErrorKind::CodecDisabledError, "No GIF encoder is enabled")
+                    })?;
+                let inner: Box<dyn Encoder> = match picked {
+                    crate::codecs::NamedEncoders::ZenGifEncoder => Box::new(
+                        crate::codecs::zen_encoder::ZenEncoder::create_gif(c, io, bitmap_key)
+                            .map_err(|e| e.at(here!()))?,
+                    ),
+                    _ => unreachable!("is_gif() matched but no branch handled {:?}", picked),
+                };
+                inner
+            }
+            #[cfg(not(feature = "gif"))]
+            {
+                return Err(nerror!(
+                    ErrorKind::CodecDisabledError,
+                    "GIF encoding requires the 'gif' or 'zen-codecs' feature"
+                ));
+            }
         }
         s::EncoderPreset::Pngquant { speed, quality, minimum_quality, maximum_deflate } => {
-            Box::new(
-                crate::codecs::pngquant::PngquantEncoder::create(
-                    c,
-                    io,
-                    speed,
-                    quality,
-                    minimum_quality,
-                    maximum_deflate,
-                    None,
+            #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
+            {
+                Box::new(
+                    crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
+                        c,
+                        io,
+                        speed,
+                        quality,
+                        minimum_quality,
+                        maximum_deflate,
+                        None,
+                    )
+                    .map_err(|e| e.at(here!()))?,
                 )
-                .map_err(|e| e.at(here!()))?,
-            )
+            }
+            #[cfg(feature = "c-codecs")]
+            {
+                Box::new(
+                    crate::codecs::pngquant::PngquantEncoder::create(
+                        c,
+                        io,
+                        speed,
+                        quality,
+                        minimum_quality,
+                        maximum_deflate,
+                        None,
+                    )
+                    .map_err(|e| e.at(here!()))?,
+                )
+            }
+            #[cfg(all(not(feature = "c-codecs"), not(feature = "zen-codecs")))]
+            {
+                let _ = (speed, quality, minimum_quality, maximum_deflate);
+                return Err(nerror!(
+                    ErrorKind::CodecDisabledError,
+                    "Quantized PNG encoding requires 'zen-codecs' or 'c-codecs'"
+                ));
+            }
         }
         s::EncoderPreset::Mozjpeg { quality, progressive, ref matte } => {
             // Prefer C mozjpeg (matches preset name); fall back to any JPEG encoder.
@@ -249,7 +279,11 @@ pub(crate) fn create_encoder(
             let picked = c
                 .enabled_codecs
                 .preferred_or_first(preferred, |e| {
-                    e.is_png() && !matches!(e, crate::codecs::NamedEncoders::PngQuantEncoder)
+                    #[cfg(feature = "c-codecs")]
+                    let is_quant = matches!(e, crate::codecs::NamedEncoders::PngQuantEncoder);
+                    #[cfg(not(feature = "c-codecs"))]
+                    let is_quant = false;
+                    e.is_png() && !is_quant
                 })
                 .ok_or_else(|| {
                     nerror!(ErrorKind::CodecDisabledError, "No lossless PNG encoder is enabled")
@@ -389,10 +423,22 @@ fn create_encoder_auto(
 
     Ok(match final_format {
         OutputImageFormat::Keep => unreachable!(),
-        OutputImageFormat::Gif => Box::new(
-            crate::codecs::gif::GifEncoder::create(ctx, io, bitmap_key)
-                .map_err(|e| e.at(here!()))?,
-        ),
+        OutputImageFormat::Gif => {
+            #[cfg(feature = "gif")]
+            {
+                Box::new(
+                    crate::codecs::zen_encoder::ZenEncoder::create_gif(ctx, io, bitmap_key)
+                        .map_err(|e| e.at(here!()))?,
+                )
+            }
+            #[cfg(not(feature = "gif"))]
+            {
+                return Err(nerror!(
+                    ErrorKind::CodecDisabledError,
+                    "GIF encoding requires the 'gif' or 'zen-codecs' feature"
+                ));
+            }
+        }
         OutputImageFormat::Jpeg | OutputImageFormat::Jpg => {
             #[cfg(feature = "c-codecs")]
             {
@@ -401,10 +447,14 @@ fn create_encoder_auto(
             }
             #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
             {
-                // Mirror create_jpeg_auto: honor encoder_hints.jpeg.{quality,progressive}
-                // and details.matte. Previously this branch ignored all of them and
-                // hardcoded quality from quality_profile (defaulting to 85 vs c's 90),
-                // progressive=true, matte=None — diverging from c-codecs output.
+                // Mirror create_jpeg_auto: honor encoder_hints.jpeg.{quality,progressive,mimic},
+                // quality_profile, and details.matte.
+                // Default/Mozjpeg style routes to pure safe-Rust `mozjpeg-rs` for mozjpeg
+                // parity; `Jpegli` routes to `zenjpeg`; `LibjpegTurbo` routes to `zenjpeg`
+                // in classic Annex K mode.
+                let profile_hints = details
+                    .quality_profile
+                    .map(|qp| get_quality_hints_with_dpr(&qp, details.quality_profile_dpr));
                 let manual_and_default_hints = details.encoder_hints.and_then(|hints| hints.jpeg);
                 let manual_quality = manual_and_default_hints.and_then(|hints| hints.quality);
                 let mut progressive =
@@ -412,27 +462,67 @@ fn create_encoder_auto(
                 if details.allow.jpeg_progressive != Some(true) {
                     progressive = false;
                 }
-                // No explicit quality hint → drive the encoder in SSIMULACRA2 units
-                // from the quality_profile (generic quality); an explicit
-                // encoder_hints.jpeg.quality stays a native libjpeg-turbo value.
-                let (native_quality, generic_quality) = match manual_quality {
-                    Some(q) => (Some(q.clamp(0.0, 100.0) as u8), None),
-                    None => match details.quality_profile {
-                        Some(qp) => (None, Some(generic_quality_ssim2(&qp))),
-                        None => (Some(90), None),
-                    },
-                };
-                Box::new(
-                    crate::codecs::zen_encoder::ZenEncoder::create_jpeg(
-                        ctx,
-                        io,
-                        native_quality,
-                        Some(progressive),
-                        details.matte.clone(),
-                        generic_quality,
-                    )
-                    .map_err(|e| e.at(here!()))?,
-                )
+                let style = manual_and_default_hints
+                    .and_then(|hints| hints.mimic)
+                    .unwrap_or(JpegEncoderStyle::Default);
+
+                match style {
+                    JpegEncoderStyle::Jpegli => {
+                        let (native_quality, generic_quality) = match manual_quality {
+                            Some(q) => (Some(q.clamp(0.0, 100.0) as u8), None),
+                            None => match details.quality_profile {
+                                Some(qp) => (None, Some(generic_quality_ssim2(&qp))),
+                                None => (Some(90), None),
+                            },
+                        };
+                        Box::new(
+                            crate::codecs::zen_encoder::ZenEncoder::create_jpeg(
+                                ctx,
+                                io,
+                                native_quality,
+                                Some(progressive),
+                                details.matte.clone(),
+                                generic_quality,
+                            )
+                            .map_err(|e| e.at(here!()))?,
+                        )
+                    }
+                    JpegEncoderStyle::LibjpegTurbo => {
+                        let q = profile_hints
+                            .map(|hints| hints.moz)
+                            .or(manual_quality)
+                            .unwrap_or(90.0)
+                            .clamp(0.0, 100.0) as i32;
+                        Box::new(
+                            crate::codecs::zen_encoder::ZenEncoder::create_jpeg_libjpeg_turbo_style(
+                                ctx,
+                                io,
+                                Some(q),
+                                Some(progressive),
+                                Some(progressive),
+                                details.matte.clone(),
+                            )
+                            .map_err(|e| e.at(here!()))?,
+                        )
+                    }
+                    JpegEncoderStyle::Default | JpegEncoderStyle::Mozjpeg => {
+                        let moz_quality = profile_hints
+                            .map(|hints| hints.moz)
+                            .or(manual_quality)
+                            .unwrap_or(90.0)
+                            .clamp(0.0, 100.0) as u8;
+                        Box::new(
+                            crate::codecs::zen_encoder::ZenEncoder::create_mozjpeg_rs(
+                                ctx,
+                                io,
+                                Some(moz_quality),
+                                Some(progressive),
+                                details.matte.clone(),
+                            )
+                            .map_err(|e| e.at(here!()))?,
+                        )
+                    }
+                }
             }
             #[cfg(all(not(feature = "c-codecs"), not(feature = "zen-codecs")))]
             {
@@ -966,23 +1056,63 @@ fn create_png_auto(
 
     if let Some(profile_hints) = profile_hints {
         if profile_hints.png == 100 || lossless {
-            Ok(Box::new(
-                crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
+            #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
+            {
+                Ok(Box::new(
+                    crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
+                        ctx,
+                        io,
+                        max_deflate,
+                        matte,
+                    )
                     .map_err(|e| e.at(here!()))?,
-            ))
+                ))
+            }
+            #[cfg(not(all(not(feature = "c-codecs"), feature = "zen-codecs")))]
+            {
+                Ok(Box::new(
+                    crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
+                        .map_err(|e| e.at(here!()))?,
+                ))
+            }
         } else {
-            Ok(Box::new(
-                crate::codecs::pngquant::PngquantEncoder::create(
-                    ctx,
-                    io,
-                    Some(profile_hints.png_s),
-                    Some(profile_hints.png_max),
-                    Some(profile_hints.png),
-                    max_deflate,
-                    matte,
-                )
-                .map_err(|e| e.at(here!()))?,
-            ))
+            #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
+            {
+                Ok(Box::new(
+                    crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
+                        ctx,
+                        io,
+                        Some(profile_hints.png_s),
+                        Some(profile_hints.png_max),
+                        Some(profile_hints.png),
+                        max_deflate,
+                        matte,
+                    )
+                    .map_err(|e| e.at(here!()))?,
+                ))
+            }
+            #[cfg(feature = "c-codecs")]
+            {
+                Ok(Box::new(
+                    crate::codecs::pngquant::PngquantEncoder::create(
+                        ctx,
+                        io,
+                        Some(profile_hints.png_s),
+                        Some(profile_hints.png_max),
+                        Some(profile_hints.png),
+                        max_deflate,
+                        matte,
+                    )
+                    .map_err(|e| e.at(here!()))?,
+                ))
+            }
+            #[cfg(all(not(feature = "c-codecs"), not(feature = "zen-codecs")))]
+            {
+                Err(nerror!(
+                    ErrorKind::CodecDisabledError,
+                    "Quantized PNG encoding requires 'zen-codecs' or 'c-codecs'"
+                ))
+            }
         }
     } else {
         match png_style {
@@ -1006,11 +1136,23 @@ fn create_png_auto(
                         .map_err(|e| e.at(here!()))?,
                     ))
                 }
-                #[cfg(not(feature = "c-codecs"))]
+                #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
+                {
+                    Ok(Box::new(
+                        crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
+                            ctx,
+                            io,
+                            max_deflate,
+                            matte,
+                        )
+                        .map_err(|e| e.at(here!()))?,
+                    ))
+                }
+                #[cfg(all(not(feature = "c-codecs"), not(feature = "zen-codecs")))]
                 {
                     return Err(nerror!(
                         ErrorKind::CodecDisabledError,
-                        "Libpng encoder requires the 'c-codecs' feature"
+                        "Libpng encoder requires the 'c-codecs' or 'zen-codecs' feature"
                     ));
                 }
             }
@@ -1022,25 +1164,69 @@ fn create_png_auto(
                 let manual_quantization_speed = manual_and_default_hints
                     .and_then(|hints| hints.quantization_speed)
                     .map(|s| s.clamp(1, 10));
-                Ok(Box::new(
-                    crate::codecs::pngquant::PngquantEncoder::create(
-                        ctx,
-                        io,
-                        manual_quantization_speed,
-                        manual_quality,
-                        manual_min_quality,
-                        max_deflate,
-                        matte,
-                    )
-                    .map_err(|e| e.at(here!()))?,
-                ))
-            }
-            _ => {
-                let max_deflate = manual_and_default_hints.and_then(|hints| hints.hint_max_deflate);
-                Ok(Box::new(
-                    crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
+                #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
+                {
+                    Ok(Box::new(
+                        crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
+                            ctx,
+                            io,
+                            manual_quantization_speed,
+                            manual_quality,
+                            manual_min_quality,
+                            max_deflate,
+                            matte,
+                        )
                         .map_err(|e| e.at(here!()))?,
-                ))
+                    ))
+                }
+                #[cfg(feature = "c-codecs")]
+                {
+                    Ok(Box::new(
+                        crate::codecs::pngquant::PngquantEncoder::create(
+                            ctx,
+                            io,
+                            manual_quantization_speed,
+                            manual_quality,
+                            manual_min_quality,
+                            max_deflate,
+                            matte,
+                        )
+                        .map_err(|e| e.at(here!()))?,
+                    ))
+                }
+                #[cfg(all(not(feature = "c-codecs"), not(feature = "zen-codecs")))]
+                {
+                    let _ = (manual_quality, manual_min_quality, manual_quantization_speed);
+                    Err(nerror!(
+                        ErrorKind::CodecDisabledError,
+                        "Quantized PNG encoding requires 'zen-codecs' or 'c-codecs'"
+                    ))
+                }
+            }
+            PngEncoderStyle::Lodepng => Ok(Box::new(
+                crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
+                    .map_err(|e| e.at(here!()))?,
+            )),
+            _ => {
+                #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
+                {
+                    Ok(Box::new(
+                        crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
+                            ctx,
+                            io,
+                            max_deflate,
+                            matte,
+                        )
+                        .map_err(|e| e.at(here!()))?,
+                    ))
+                }
+                #[cfg(not(all(not(feature = "c-codecs"), feature = "zen-codecs")))]
+                {
+                    Ok(Box::new(
+                        crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
+                            .map_err(|e| e.at(here!()))?,
+                    ))
+                }
             }
         }
     }
