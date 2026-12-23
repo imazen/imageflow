@@ -1206,7 +1206,7 @@ mod regression_tests {
         ctx.add_copied_input_buffer(0, bytes).unwrap();
         let bitmap_key = {
             let mut codec = ctx.get_codec(0).unwrap();
-            codec.get_decoder().unwrap().read_frame(&ctx).unwrap()
+            codec.ensure_decoder(&ctx).unwrap().read_frame(&ctx).unwrap()
         };
         let bitmaps = ctx.borrow_bitmaps().unwrap();
         let mut bm = bitmaps.try_borrow_mut(bitmap_key).unwrap();

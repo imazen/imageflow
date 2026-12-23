@@ -116,6 +116,16 @@ pub fn detect_format(bytes: &[u8]) -> Option<zc::ImageFormat> {
 ///                                          │
 ///                                          └──(post-consume err)──→ DecoderFailed(Box<FlowError>)
 /// ```
+/// Cached instantiated decoder paired with the identity and input byte length
+/// needed to re-enforce live security policy (disabled decoders and
+/// `max_input_file_bytes`) if a subsequent job or restriction tightens policy
+/// on a previously probed `io_id`.
+struct CachedDecoder {
+    named: NamedDecoders,
+    known_input_bytes: Option<u64>,
+    decoder: Box<dyn Decoder>,
+}
+
 enum CodecState {
     EncoderPlaceholder(IoProxy),
     Encoder(Box<dyn Encoder>),
@@ -125,8 +135,13 @@ enum CodecState {
     EncoderReady(IoProxy),
     EncoderLent(IoProxy),
     EncoderTaken,
+    /// Sticky terminal error state for an output slot whose encoder creation,
+    /// frame write, or finalization failed. Subsequent `write_frame` /
+    /// `take_output_buffer` / `output_buffer_raw_parts` return the original error
+    /// instead of exposing partial bytes or `Transitioning`.
+    EncoderFailed(Box<FlowError>),
     DecoderPlaceholder(IoProxy),
-    Decoder(Box<dyn Decoder>),
+    Decoder(Box<CachedDecoder>),
     DecoderFailed(Box<FlowError>),
     /// Transient sentinel installed while moving owned state across a fallible
     /// or potentially unwinding codec call. If a panic unwinds mid-transition
@@ -671,7 +686,7 @@ impl CodecInstanceContainer {
     /// security policy.
     pub fn get_decoder(&mut self) -> Result<&mut dyn Decoder> {
         match self.state {
-            CodecState::Decoder(ref mut d) => Ok(&mut **d),
+            CodecState::Decoder(ref mut d) => Ok(&mut *d.decoder),
             CodecState::DecoderFailed(ref err) => Err((**err).clone()),
             CodecState::Transitioning => Err(nerror!(
                 ErrorKind::InvalidState,
@@ -689,6 +704,7 @@ impl CodecInstanceContainer {
     /// inside `v1/execute`, `v1/build`, `v1/get_image_info`, `v1/estimate`, or
     /// `v1/tell_decoder`), after per-job security has been installed.
     pub fn ensure_decoder(&mut self, c: &Context) -> Result<&mut dyn Decoder> {
+        return_if_cancelled!(c);
         if matches!(self.state, CodecState::DecoderPlaceholder(_)) {
             let mut io = match std::mem::replace(&mut self.state, CodecState::Transitioning) {
                 CodecState::DecoderPlaceholder(io) => io,
@@ -736,6 +752,8 @@ impl CodecInstanceContainer {
                 }
             };
 
+            let known_input_bytes = io.try_get_length();
+
             let mut decoder = match named.create(c, io, self.io_id) {
                 Ok(decoder) => decoder,
                 Err(err) => {
@@ -751,11 +769,35 @@ impl CodecInstanceContainer {
                 return Err(err);
             }
 
-            self.state = CodecState::Decoder(decoder);
+            self.state =
+                CodecState::Decoder(Box::new(CachedDecoder { named, known_input_bytes, decoder }));
         }
 
         match self.state {
-            CodecState::Decoder(ref mut d) => Ok(&mut **d),
+            CodecState::Decoder(ref mut cached) => {
+                // Re-enforce live security policy even for already-probed inputs
+                // so a later restriction or tighter per-job limit cannot be
+                // bypassed by caching a decoder before policy tightening.
+                if let Some(limit) = c.current_security().max_input_file_bytes
+                    && let Some(len) = cached.known_input_bytes
+                    && len > limit as u64
+                {
+                    return Err(nerror!(
+                        ErrorKind::SizeLimitExceeded,
+                        "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
+                        len,
+                        limit
+                    ));
+                }
+                if !c.enabled_codecs.decoders.contains(&cached.named) {
+                    return Err(nerror!(
+                        ErrorKind::NoEnabledDecoderFound,
+                        "Recognized {} input, but no ENABLED decoder is available for it",
+                        cached.named.zencodec_format()
+                    ));
+                }
+                Ok(&mut *cached.decoder)
+            }
             CodecState::DecoderFailed(ref err) => Err((**err).clone()),
             CodecState::Transitioning => Err(nerror!(
                 ErrorKind::InvalidState,
@@ -799,8 +841,17 @@ impl CodecInstanceContainer {
                 CodecState::EncoderPlaceholder(io) => io,
                 _ => unreachable!(),
             };
-            let encoder = auto::create_encoder(c, io, preset, bitmap_key, decoder_io_ids)
-                .map_err(|e| e.at(here!()))?;
+            let encoder = match auto::create_encoder(c, io, preset, bitmap_key, decoder_io_ids) {
+                Ok(encoder) => encoder,
+                Err(err) => {
+                    if err.kind.is_oom() {
+                        return Err(err);
+                    }
+                    let err = err.at(here!());
+                    self.state = CodecState::EncoderFailed(Box::new(err.clone()));
+                    return Err(err);
+                }
+            };
 
             self.state = CodecState::Encoder(encoder);
         }
@@ -830,29 +881,40 @@ impl CodecInstanceContainer {
                 }
             }
             CodecState::EncoderStillWritten(_, ref cached) => return Ok((**cached).clone()),
-            CodecState::EncoderPlaceholder(_) => Err(nerror!(
-                ErrorKind::InvalidState,
-                "Encoder {} wasn't created somehow",
-                self.io_id
-            )),
-            CodecState::Transitioning => Err(nerror!(
-                ErrorKind::InvalidState,
-                "Codec {} is in an invalid state after a failed or interrupted transition",
-                self.io_id
-            )),
+            CodecState::EncoderFailed(ref err) => return Err((**err).clone()),
+            CodecState::EncoderPlaceholder(_) => {
+                return Err(nerror!(
+                    ErrorKind::InvalidState,
+                    "Encoder {} wasn't created somehow",
+                    self.io_id
+                ));
+            }
+            CodecState::Transitioning => {
+                return Err(nerror!(
+                    ErrorKind::InvalidState,
+                    "Codec {} is in an invalid state after a failed or interrupted transition",
+                    self.io_id
+                ));
+            }
             CodecState::EncoderReady(_) | CodecState::EncoderLent(_) | CodecState::EncoderTaken => {
-                Err(nerror!(
+                return Err(nerror!(
                     ErrorKind::InvalidState,
                     "Encoder {} has already been finalized",
                     self.io_id
-                ))
+                ));
             }
             CodecState::DecoderPlaceholder(_)
             | CodecState::Decoder(_)
-            | CodecState::DecoderFailed(_) => Err(unimpl!()),
+            | CodecState::DecoderFailed(_) => return Err(unimpl!()),
         };
 
-        if let Some(cached) = still_finished
+        if let Err(ref err) = write_outcome {
+            if !err.kind.is_oom() {
+                self.state = CodecState::EncoderFailed(Box::new(err.clone()));
+            } else {
+                self.state = CodecState::Transitioning;
+            }
+        } else if let Some(cached) = still_finished
             && let CodecState::Encoder(encoder) =
                 std::mem::replace(&mut self.state, CodecState::Transitioning)
         {
@@ -861,11 +923,19 @@ impl CodecInstanceContainer {
         write_outcome
     }
 
+    /// Whether this slot currently holds an unfinalized active encoder.
+    pub(crate) fn has_active_encoder(&self) -> bool {
+        matches!(self.state, CodecState::Encoder(_) | CodecState::EncoderStillWritten(_, _))
+    }
+
     /// Finalize the encoder (if active), reclaiming the IoProxy into `EncoderReady`.
     /// After this call, the encoder is consumed and no more frames can be written.
     /// This must be called before reading the output buffer, since some encoders
     /// (e.g., GIF, WebP) write trailing data when finalized.
     pub(crate) fn finalize_encoder(&mut self) -> Result<()> {
+        if let CodecState::EncoderFailed(ref err) = self.state {
+            return Err((**err).clone());
+        }
         if matches!(self.state, CodecState::Transitioning) {
             return Err(nerror!(
                 ErrorKind::InvalidState,
@@ -880,9 +950,25 @@ impl CodecInstanceContainer {
                 }
                 _ => unreachable!(),
             };
-            let mut io = encoder.into_io().map_err(|e| e.at(here!()))?;
+            let mut io = match encoder.into_io() {
+                Ok(io) => io,
+                Err(err) => {
+                    if err.kind.is_oom() {
+                        return Err(err);
+                    }
+                    let err = err.at(here!());
+                    self.state = CodecState::EncoderFailed(Box::new(err.clone()));
+                    return Err(err);
+                }
+            };
             use std::io::Write;
-            io.flush().map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+            if let Err(err) = io.flush() {
+                let err = FlowError::from_encoder(err).at(here!());
+                if !err.kind.is_oom() {
+                    self.state = CodecState::EncoderFailed(Box::new(err.clone()));
+                }
+                return Err(err);
+            }
             self.state = CodecState::EncoderReady(io);
         }
         Ok(())
@@ -908,6 +994,9 @@ impl CodecInstanceContainer {
                     "Output buffer for io_id {} has already been taken",
                     self.io_id
                 ));
+            }
+            CodecState::EncoderFailed(ref err) => {
+                return Err((**err).clone());
             }
             CodecState::Transitioning => {
                 return Err(nerror!(
@@ -974,6 +1063,7 @@ impl CodecInstanceContainer {
                 "Output buffer for io_id {} has already been taken",
                 self.io_id
             )),
+            CodecState::EncoderFailed(ref err) => Err((**err).clone()),
             CodecState::Transitioning => Err(nerror!(
                 ErrorKind::InvalidState,
                 "Codec {} is in an invalid state after a failed or interrupted transition",
@@ -1105,5 +1195,36 @@ mod enabled_codecs_size_tests {
         assert_eq!(slot.finalize_encoder().err().unwrap().kind, ErrorKind::InvalidState);
         assert_eq!(slot.take_output_buffer().err().unwrap().kind, ErrorKind::InvalidState);
         assert_eq!(slot.output_buffer_raw_parts().err().unwrap().kind, ErrorKind::InvalidState);
+    }
+
+    #[test]
+    fn cached_decoder_reenforces_disabled_decoder_and_input_byte_limit() {
+        // Minimal 1x1 GIF89a (35 bytes) — available in both zen-codecs and c-codecs builds.
+        let gif_bytes: Vec<u8> = vec![
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+            0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
+        ];
+        let mut ctx = Context::create().unwrap();
+        ctx.add_input_vector(0, gif_bytes).unwrap();
+
+        // First probe instantiates and caches the decoder under default policy.
+        let info = ctx.get_unscaled_rotated_image_info(0).unwrap();
+        assert_eq!((info.image_width, info.image_height), (1, 1));
+
+        // Tightening max_input_file_bytes below 35 bytes must reject reuse of
+        // the already-cached decoder on subsequent probe/decode operations.
+        ctx.security.max_input_file_bytes = Some(10);
+        let err = ctx.get_unscaled_rotated_image_info(0).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::SizeLimitExceeded);
+
+        // Restoring byte limit allows reuse again...
+        ctx.security.max_input_file_bytes = Some(1024);
+        assert!(ctx.get_unscaled_rotated_image_info(0).is_ok());
+
+        // ...while disabling the decoder must reject cached reuse immediately.
+        ctx.enabled_codecs.decoders.retain(|d| d.zencodec_format() != zc::ImageFormat::Gif);
+        let err = ctx.get_unscaled_rotated_image_info(0).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::NoEnabledDecoderFound);
     }
 }

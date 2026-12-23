@@ -49,6 +49,11 @@ pub enum JobSource {
 
 pub struct CmdBuild {
     job: Result<s::Build001>,
+    /// Context-level security override parsed from `--exit-if-larger-than`.
+    /// Applied directly to `Context.security` so CLI users can both lower and
+    /// raise (or disable) the default frame limits without being clamped back
+    /// down by `ExecutionSecurity::sane_defaults()`.
+    cli_security_override: Option<s::ExecutionSecurity>,
     response: Option<Result<s::ResponsePayload>>,
     /// Outputs routed to stdout (`--out -`). When non-empty, the JSON response
     /// is never written to stdout; use `--response <file>` to capture it.
@@ -294,30 +299,31 @@ impl CmdBuild {
         }
         Ok((s::Build001 { io, ..before }, stdout_io_ids))
     }
-    fn inject_security(
-        before: s::Build001,
+    fn parse_security_override(
         limit_args: Option<Vec<String>>,
-    ) -> Result<s::Build001> {
-        if limit_args.is_none() {
-            return Ok(before);
-        }
+    ) -> Result<Option<s::ExecutionSecurity>> {
+        let Some(limit_args) = limit_args else {
+            return Ok(None);
+        };
         let lowercase_args =
-            limit_args.unwrap().into_iter().map(|s| s.to_lowercase()).collect::<Vec<String>>();
+            limit_args.into_iter().map(|s| s.to_lowercase()).collect::<Vec<String>>();
         let args_string = lowercase_args.join(" ");
 
         let unlimited_frame_size =
             s::FrameSizeLimit { w: i32::MAX as u32, h: i32::MAX as u32, megapixels: f32::MAX };
         let security = if lowercase_args.contains(&"disabled".to_string()) {
-            let mut sec = s::ExecutionSecurity::unspecified();
+            let mut sec = s::ExecutionSecurity::sane_defaults();
             sec.max_decode_size = Some(unlimited_frame_size);
             sec.max_frame_size = Some(unlimited_frame_size);
             sec.max_encode_size = Some(unlimited_frame_size);
-            Some(sec)
+            sec.max_total_file_pixels = None;
+            sec.allow_io_filename = Some(true);
+            sec
         } else {
             let mut max_frame_size = unlimited_frame_size;
             let mut found_arg = false;
             for arg in lowercase_args {
-                // parse [number](px|w|h|mp) and match to ExecutionSecury members
+                // parse [number](px|w|h|mp) and match to ExecutionSecurity members
                 // parse all non-numeric chars from end and match on them.
                 if arg.ends_with("px") {
                     let number = arg.split_at(arg.len() - 2).0.parse::<u32>().map_err(|_| {
@@ -370,27 +376,42 @@ impl CmdBuild {
                 )));
             }
             let mut sec = s::ExecutionSecurity::sane_defaults();
+            // Raise max_decode_size when the CLI user explicitly widens frame
+            // dimensions above the default decode ceiling so large inputs can
+            // be processed, while keeping tight limits enforced at frame size.
+            if let Some(d) = sec.max_decode_size {
+                sec.max_decode_size = Some(s::FrameSizeLimit {
+                    w: d.w.max(max_frame_size.w),
+                    h: d.h.max(max_frame_size.h),
+                    megapixels: f32::max(d.megapixels, max_frame_size.megapixels),
+                });
+            }
             sec.max_frame_size = Some(max_frame_size);
-            // Preserve the CLI Context's allow_io_filename policy rather than
-            // resetting it to sane_defaults()'s Some(false).
-            sec.allow_io_filename = None;
-            Some(sec)
+            sec.allow_io_filename = Some(true);
+            sec
         };
 
-        let builder_config =
-            s::Build001Config { security, ..before.builder_config.clone().unwrap_or_default() };
-        Ok(s::Build001 { builder_config: Some(builder_config), ..before })
+        Ok(Some(security))
     }
     fn parse_maybe(
         source: JobSource,
         in_args: Option<Vec<String>>,
         out_args: Option<Vec<String>>,
         limit_args: Option<Vec<String>>,
-    ) -> Result<(s::Build001, Vec<i32>)> {
+    ) -> Result<(s::Build001, Option<s::ExecutionSecurity>, Vec<i32>)> {
         let original = CmdBuild::load_job(source)?;
         let (a, _) = CmdBuild::inject(original, in_args, s::IoDirection::In)?;
-        let b = CmdBuild::inject_security(a, limit_args)?;
-        CmdBuild::inject(b, out_args, s::IoDirection::Out)
+        let cli_security_override = CmdBuild::parse_security_override(limit_args)?;
+        let mut a = a;
+        if cli_security_override.is_some()
+            && let Some(ref mut cfg) = a.builder_config
+        {
+            // CLI `--exit-if-larger-than` explicitly overrides any security
+            // block embedded in a JSON recipe, matching pre-scoping behavior.
+            cfg.security = None;
+        }
+        let (job, stdout_io_ids) = CmdBuild::inject(a, out_args, s::IoDirection::Out)?;
+        Ok((job, cli_security_override, stdout_io_ids))
     }
     pub fn parse(
         source: JobSource,
@@ -399,8 +420,15 @@ impl CmdBuild {
         limit_args: Option<Vec<String>>,
     ) -> CmdBuild {
         match CmdBuild::parse_maybe(source, in_args, out_args, limit_args) {
-            Ok((job, stdout_io_ids)) => CmdBuild { job: Ok(job), response: None, stdout_io_ids },
-            Err(e) => CmdBuild { job: Err(e), response: None, stdout_io_ids: Vec::new() },
+            Ok((job, cli_security_override, stdout_io_ids)) => {
+                CmdBuild { job: Ok(job), cli_security_override, response: None, stdout_io_ids }
+            }
+            Err(e) => CmdBuild {
+                job: Err(e),
+                cli_security_override: None,
+                response: None,
+                stdout_io_ids: Vec::new(),
+            },
         }
     }
 
@@ -507,7 +535,7 @@ impl CmdBuild {
 
     pub fn build_maybe(self) -> CmdBuild {
         let response = if let Ok(ref b) = self.job {
-            CmdBuild::build(b.clone(), &self.stdout_io_ids)
+            CmdBuild::build(b.clone(), self.cli_security_override.clone(), &self.stdout_io_ids)
         } else {
             Err(CmdError::Incomplete)
         };
@@ -570,8 +598,15 @@ impl CmdBuild {
         })
     }
 
-    fn build(data: s::Build001, stdout_io_ids: &[i32]) -> Result<s::ResponsePayload> {
+    fn build(
+        data: s::Build001,
+        cli_security_override: Option<s::ExecutionSecurity>,
+        stdout_io_ids: &[i32],
+    ) -> Result<s::ResponsePayload> {
         let mut context = fc::Context::create()?;
+        if let Some(sec) = cli_security_override {
+            context.security = sec;
+        }
         // CLI users deliberately pass filesystem paths via --in/--out or JSON recipes.
         context.set_allow_io_filename(true);
         let response = context.build_1(data)?;
@@ -584,5 +619,54 @@ impl CmdBuild {
             stdout.flush()?;
         }
         Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canvas_job(w: usize, h: usize) -> s::Build001 {
+        s::Build001 {
+            builder_config: None,
+            io: vec![s::IoObject {
+                io_id: 1,
+                direction: s::IoDirection::Out,
+                io: s::IoEnum::OutputBuffer,
+            }],
+            framewise: s::Framewise::Steps(vec![
+                s::Node::CreateCanvas {
+                    w,
+                    h,
+                    format: s::PixelFormat::Bgra32,
+                    color: s::Color::Srgb(s::ColorSrgb::Hex("ff0000ff".to_owned())),
+                },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+                },
+            ]),
+        }
+    }
+
+    #[test]
+    fn cli_exit_if_larger_than_can_raise_and_disable_default_10000px_limit() {
+        // 10001x1 exceeds sane_defaults().max_frame_size (10000w), so default fails.
+        let default_err = CmdBuild::build(canvas_job(10001, 1), None, &[]).unwrap_err();
+        assert_eq!(default_err.category(), ErrorCategory::ArgumentInvalid);
+
+        // `--exit-if-larger-than disabled` lifts limits above 10000px.
+        let disabled =
+            CmdBuild::parse_security_override(Some(vec!["disabled".to_owned()])).unwrap();
+        assert!(CmdBuild::build(canvas_job(10001, 1), disabled, &[]).is_ok());
+
+        // `--exit-if-larger-than 11000w` lifts width limit to 11000px.
+        let wider = CmdBuild::parse_security_override(Some(vec!["11000w".to_owned()])).unwrap();
+        assert!(CmdBuild::build(canvas_job(10001, 1), wider, &[]).is_ok());
+
+        // `--exit-if-larger-than 9999w` still tightens below default.
+        let tighter = CmdBuild::parse_security_override(Some(vec!["9999w".to_owned()])).unwrap();
+        let tighter_err = CmdBuild::build(canvas_job(10000, 1), tighter, &[]).unwrap_err();
+        assert_eq!(tighter_err.category(), ErrorCategory::ArgumentInvalid);
     }
 }
