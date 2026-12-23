@@ -21,6 +21,125 @@ use crate::graphics::bitmaps::{Bitmap, BitmapKey, BitmapWindowMut, BitmapsContai
 use imageflow_types::ImageInfo;
 use itertools::Itertools;
 
+/// Boxed security policy state for per-context trusted policy and per-job
+/// active security scoping. Kept behind `Option<Box<...>>` on [`Context`] so
+/// default contexts pay 8 bytes on the stack and zero heap allocations.
+#[derive(Clone, Debug, Default)]
+struct SecurityPolicyState {
+    /// Context-wide monotonic baseline set by the trusted host. Once set,
+    /// neither `set_trusted_policy` nor inline job security may widen it.
+    trusted_policy: Option<s::ExecutionSecurity>,
+    /// Effective security installed only for the duration of one `build_inner`
+    /// or `execute_inner` call; cleared automatically when the call returns.
+    active_job_security: Option<s::ExecutionSecurity>,
+}
+
+fn intersect_frame_limit(
+    upper: Option<s::FrameSizeLimit>,
+    lower: Option<s::FrameSizeLimit>,
+    field_name: &'static str,
+) -> Result<Option<s::FrameSizeLimit>> {
+    if let Some(l) = lower
+        && (!l.megapixels.is_finite() || l.megapixels < 0.0)
+    {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "{}.megapixels must be finite and non-negative, got {}",
+            field_name,
+            l.megapixels
+        ));
+    }
+    Ok(match (upper, lower) {
+        (Some(u), Some(l)) => Some(s::FrameSizeLimit {
+            w: u.w.min(l.w),
+            h: u.h.min(l.h),
+            megapixels: f32::min(u.megapixels, l.megapixels),
+        }),
+        (Some(u), None) => Some(u),
+        (None, Some(l)) => Some(l),
+        (None, None) => None,
+    })
+}
+
+fn intersect_opt_min<T: Ord + Copy>(upper: Option<T>, lower: Option<T>) -> Option<T> {
+    match (upper, lower) {
+        (Some(u), Some(l)) => Some(u.min(l)),
+        (Some(u), None) => Some(u),
+        (None, Some(l)) => Some(l),
+        (None, None) => None,
+    }
+}
+
+fn intersect_mem_budget(
+    upper: Option<&s::MemBudgetPolicy>,
+    lower: Option<&s::MemBudgetPolicy>,
+) -> Option<Box<s::MemBudgetPolicy>> {
+    match (upper, lower) {
+        (None, None) => None,
+        (Some(u), None) => Some(Box::new(u.clone())),
+        (None, Some(l)) => Some(Box::new(l.clone())),
+        (Some(u), Some(l)) => {
+            let mut merged = s::MemBudgetPolicy::default();
+            merged.require_est_bytes_below =
+                intersect_opt_min(u.require_est_bytes_below, l.require_est_bytes_below);
+            merged.require_est_max_bytes_below =
+                intersect_opt_min(u.require_est_max_bytes_below, l.require_est_max_bytes_below);
+            merged.require_tracked_bytes_below =
+                intersect_opt_min(u.require_tracked_bytes_below, l.require_tracked_bytes_below);
+            Some(Box::new(merged))
+        }
+    }
+}
+
+/// Monotonically intersect `lower` against `upper`.
+///
+/// Rejects widening `allow_io_filename` from denied/unset to `Some(true)`,
+/// non-finite/negative `megapixels`, and `max_threads == Some(0)`. All scalar
+/// limits take `min(upper, lower)` so a job can never relax an upper ceiling.
+fn intersect_security(
+    upper: &s::ExecutionSecurity,
+    lower: &s::ExecutionSecurity,
+) -> Result<s::ExecutionSecurity> {
+    if lower.allow_io_filename == Some(true) && upper.allow_io_filename != Some(true) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Job security policy cannot enable allow_io_filename on a Context where \
+             Filename IO is denied"
+        ));
+    }
+    if lower.max_threads == Some(0) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "ExecutionSecurity.max_threads must be >= 1 when specified"
+        ));
+    }
+    let allow_io_filename = match (upper.allow_io_filename, lower.allow_io_filename) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), _) => Some(true),
+        (None, None) => None,
+        (None, Some(true)) => unreachable!("rejected above"),
+    };
+    let mut out = s::ExecutionSecurity::unspecified();
+    out.max_decode_size =
+        intersect_frame_limit(upper.max_decode_size, lower.max_decode_size, "max_decode_size")?;
+    out.max_frame_size =
+        intersect_frame_limit(upper.max_frame_size, lower.max_frame_size, "max_frame_size")?;
+    out.max_encode_size =
+        intersect_frame_limit(upper.max_encode_size, lower.max_encode_size, "max_encode_size")?;
+    out.max_input_file_bytes =
+        intersect_opt_min(upper.max_input_file_bytes, lower.max_input_file_bytes);
+    out.max_json_bytes = intersect_opt_min(upper.max_json_bytes, lower.max_json_bytes);
+    out.max_total_file_pixels =
+        intersect_opt_min(upper.max_total_file_pixels, lower.max_total_file_pixels);
+    out.max_threads = intersect_opt_min(upper.max_threads, lower.max_threads);
+    out.mem_budget_policy = intersect_mem_budget(
+        upper.mem_budget_policy.as_deref(),
+        lower.mem_budget_policy.as_deref(),
+    );
+    out.allow_io_filename = allow_io_filename;
+    Ok(out)
+}
+
 /// Something of a god object (which is necessary for a reasonable FFI interface).
 ///
 /// Size budget, enforced by `test_context_size` / `test_thread_safe_context_size` /
@@ -45,7 +164,13 @@ pub struct Context {
 
     pub enabled_codecs: EnabledCodecs,
 
+    /// Context-scoped default security baseline. Never mutated by inline job
+    /// `Build001.security` / `Execute001.security` blocks; read the effective
+    /// policy via [`Self::current_security`].
     pub security: imageflow_types::ExecutionSecurity,
+
+    /// Optional context-wide trusted policy and scoped per-job active security.
+    policy_state: Option<Box<SecurityPolicyState>>,
 
     pub bitmaps: RefCell<crate::graphics::bitmaps::BitmapsContainer>,
 
@@ -322,6 +447,7 @@ impl Context {
                 crate::graphics::bitmaps::BitmapsContainer::with_default_capacity(),
             ),
             security: imageflow_types::ExecutionSecurity::sane_defaults(),
+            policy_state: None,
             captured_bitmap_keys: None,
         }))
     }
@@ -343,6 +469,7 @@ impl Context {
                 crate::graphics::bitmaps::BitmapsContainer::with_default_capacity(),
             ),
             security: imageflow_types::ExecutionSecurity::sane_defaults(),
+            policy_state: None,
             captured_bitmap_keys: None,
         })
     }
@@ -363,6 +490,7 @@ impl Context {
                 crate::graphics::bitmaps::BitmapsContainer::with_default_capacity(),
             ),
             security: imageflow_types::ExecutionSecurity::sane_defaults(),
+            policy_state: None,
             captured_bitmap_keys: None,
         }))
     }
@@ -423,14 +551,10 @@ impl Context {
     }
 
     fn add_io(&self, io: IoProxy, io_id: i32, direction: IoDirection) -> Result<()> {
-        self.io_id_list.borrow_mut().push(io_id);
-
         let codec_value = CodecInstanceContainer::create(self, io, io_id, direction)
             .map_err(|e| e.at(here!()))?;
-        let mut codec = self.codecs.add_mut(codec_value);
-        if let Ok(d) = codec.get_decoder() {
-            d.initialize(self).map_err(|e| e.at(here!()))?;
-        }
+        self.io_id_list.borrow_mut().push(io_id);
+        let _codec = self.codecs.add_mut(codec_value);
         Ok(())
     }
 
@@ -506,7 +630,7 @@ impl Context {
         let exif_maybe = self
             .get_codec(io_id)
             .map_err(|e| e.at(here!()))?
-            .get_decoder()
+            .ensure_decoder(self)
             .map_err(|e| e.at(here!()))?
             .get_exif_rotation_flag(self)
             .map_err(|e| e.at(here!()))?;
@@ -522,7 +646,7 @@ impl Context {
     pub fn get_unscaled_unrotated_image_info(&self, io_id: i32) -> Result<s::ImageInfo> {
         self.get_codec(io_id)
             .map_err(|e| e.at(here!()))?
-            .get_decoder()
+            .ensure_decoder(self)
             .map_err(|e| e.at(here!()))?
             .get_unscaled_image_info(self)
             .map_err(|e| e.at(here!()))
@@ -561,7 +685,7 @@ impl Context {
     pub fn get_scaled_unrotated_image_info(&mut self, io_id: i32) -> Result<s::ImageInfo> {
         self.get_codec(io_id)
             .map_err(|e| e.at(here!()))?
-            .get_decoder()
+            .ensure_decoder(self)
             .map_err(|e| e.at(here!()))?
             .get_scaled_image_info(self)
             .map_err(|e| e.at(here!()))
@@ -578,7 +702,7 @@ impl Context {
     pub fn tell_decoder(&mut self, io_id: i32, tell: s::DecoderCommand) -> Result<()> {
         self.get_codec(io_id)
             .map_err(|e| e.at(here!()))?
-            .get_decoder()
+            .ensure_decoder(self)
             .map_err(|e| e.at(here!()))?
             .tell_decoder(self, tell)
             .map_err(|e| e.at(here!()))
@@ -587,7 +711,7 @@ impl Context {
     pub fn get_exif_rotation_flag(&mut self, io_id: i32) -> Result<Option<i32>> {
         self.get_codec(io_id)
             .map_err(|e| e.at(here!()))?
-            .get_decoder()
+            .ensure_decoder(self)
             .map_err(|e| e.at(here!()))?
             .get_exif_rotation_flag(self)
             .map_err(|e| e.at(here!()))
@@ -642,31 +766,36 @@ impl Context {
             .translate_framewise(parsed.framewise)
             .map_err(|e| e.at(here!()))?;
 
-        if let Some(s::Build001Config { graph_recording, security, .. }) = parsed.builder_config {
+        let inline_security = if let Some(s::Build001Config { graph_recording, security, .. }) =
+            parsed.builder_config
+        {
             if let Some(r) = graph_recording {
                 self.configure_graph_recording(r);
             }
-            if let Some(s) = security {
-                self.apply_job_security(s).map_err(|e| e.at(here!()))?;
-            }
-        }
-
-        crate::parsing::IoTranslator {}.add_all(self, parsed.io.clone())?;
-
-        let decodes = self.get_image_decodes();
-
-        let (perf, raw_encodes) = {
-            let mut engine = crate::flow::execution_engine::Engine::create(self, g);
-            let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
-            let raw_encodes = engine.collect_encode_results();
-            (perf, raw_encodes)
+            security
+        } else {
+            None
         };
-        self.finalize_all_encoders().map_err(|e| e.at(here!()))?;
-        let encodes =
-            crate::flow::execution_engine::augment_encode_results(self, raw_encodes, &parsed.io)
-                .map_err(|e| e.at(here!()))?;
 
-        Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
+        let io = parsed.io;
+        self.with_job_security(inline_security, move |ctx| {
+            crate::parsing::IoTranslator {}.add_all(ctx, io.clone())?;
+
+            let decodes = ctx.get_image_decodes();
+
+            let (perf, raw_encodes) = {
+                let mut engine = crate::flow::execution_engine::Engine::create(ctx, g);
+                let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
+                let raw_encodes = engine.collect_encode_results();
+                (perf, raw_encodes)
+            };
+            ctx.finalize_all_encoders().map_err(|e| e.at(here!()))?;
+            let encodes =
+                crate::flow::execution_engine::augment_encode_results(ctx, raw_encodes, &io)
+                    .map_err(|e| e.at(here!()))?;
+
+            Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
+        })
     }
 
     pub fn configure_graph_recording(&mut self, recording: s::Build001GraphRecording) {
@@ -678,16 +807,57 @@ impl Context {
         self.graph_recording = r;
     }
 
+    /// Return the effective [`ExecutionSecurity`] governing the current operation.
+    ///
+    /// Inside `build_inner` / `execute_inner`, this reflects the per-job
+    /// monotonic intersection (`trusted_policy ∩ default_security ∩ inline`).
+    /// Outside a job, it returns `trusted_policy` if installed, else
+    /// `self.security`.
+    pub fn current_security(&self) -> &s::ExecutionSecurity {
+        if let Some(ref state) = self.policy_state {
+            if let Some(ref active) = state.active_job_security {
+                return active;
+            }
+            if let Some(ref trusted) = state.trusted_policy {
+                return trusted;
+            }
+        }
+        &self.security
+    }
+
+    /// Install or monotonically narrow a context-wide trusted security policy.
+    ///
+    /// Once set, subsequent calls to `set_trusted_policy` and inline per-job
+    /// `Build001.security` / `Execute001.security` blocks can only narrow this
+    /// baseline — never widen it.
+    pub fn set_trusted_policy(&mut self, policy: s::ExecutionSecurity) -> Result<()> {
+        let upper = self
+            .policy_state
+            .as_ref()
+            .and_then(|s| s.trusted_policy.as_ref())
+            .unwrap_or(&self.security);
+        let merged = intersect_security(upper, &policy).map_err(|e| e.at(here!()))?;
+        let state =
+            self.policy_state.get_or_insert_with(|| Box::new(SecurityPolicyState::default()));
+        state.trusted_policy = Some(merged);
+        Ok(())
+    }
+
     /// Explicitly enable or disable `IoEnum::Filename` filesystem access on this
     /// trusted `Context`.
     ///
     /// `ExecutionSecurity::sane_defaults()` denies `Filename` IO (`Some(false)`).
     /// Trusted callers with deliberate filesystem access (such as `imageflow_tool`)
     /// call `set_allow_io_filename(true)` at Context setup. Untrusted JSON jobs
-    /// pass through [`Self::apply_job_security`], which can only narrow a permitted
-    /// context and rejects attempts to widen a denied context.
+    /// are monotonically intersected per-job and can never widen a denied context.
     pub fn set_allow_io_filename(&mut self, allow: bool) {
         self.security.allow_io_filename = Some(allow);
+        if !allow
+            && let Some(ref mut state) = self.policy_state
+            && let Some(ref mut trusted) = state.trusted_policy
+        {
+            trusted.allow_io_filename = Some(false);
+        }
     }
 
     pub fn configure_security(&mut self, s: s::ExecutionSecurity) {
@@ -709,6 +879,12 @@ impl Context {
         if s.max_total_file_pixels.is_some() {
             self.security.max_total_file_pixels = s.max_total_file_pixels;
         }
+        if s.max_threads.is_some() {
+            self.security.max_threads = s.max_threads;
+        }
+        if s.mem_budget_policy.is_some() {
+            self.security.mem_budget_policy = s.mem_budget_policy;
+        }
         // Monotonic-deny on allow_io_filename: configure_security can only
         // tighten to Some(false), never widen back to Some(true). Trusted
         // callers must use `set_allow_io_filename(true)`.
@@ -717,22 +893,46 @@ impl Context {
         }
     }
 
-    /// Apply security settings supplied inside an untrusted JSON job
-    /// (`Build001Config::security` or `Execute001::security`).
+    /// Compute the effective per-job security without mutating `Context`
+    /// defaults or `trusted_policy`.
+    fn compute_effective_job_security(
+        &self,
+        inline: s::ExecutionSecurity,
+    ) -> Result<s::ExecutionSecurity> {
+        let base = self
+            .policy_state
+            .as_ref()
+            .and_then(|st| st.trusted_policy.as_ref())
+            .unwrap_or(&self.security);
+        intersect_security(base, &inline).map_err(|e| e.at(here!()))
+    }
+
+    /// Execute `f` with `inline` security scoped strictly to this call.
     ///
-    /// Rejects any attempt to widen `allow_io_filename` to `Some(true)` unless
-    /// the `Context` already explicitly permits it (`Some(true)`). Narrowing
-    /// `Some(true) -> Some(false)` is permitted and persists on the `Context`.
-    pub(crate) fn apply_job_security(&mut self, s: s::ExecutionSecurity) -> Result<()> {
-        if s.allow_io_filename == Some(true) && self.security.allow_io_filename != Some(true) {
-            return Err(nerror!(
-                ErrorKind::InvalidArgument,
-                "Job security policy cannot enable allow_io_filename on a Context where \
-                 Filename IO is denied"
-            ));
+    /// Restores the prior `active_job_security` (typically `None`) on both
+    /// `Ok` and `Err` returns, so inline job security never leaks across jobs
+    /// on the same `Context`.
+    fn with_job_security<T>(
+        &mut self,
+        inline: Option<s::ExecutionSecurity>,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let effective = match inline {
+            Some(job_sec) => Some(self.compute_effective_job_security(job_sec)?),
+            None => None,
+        };
+        let prev = if let Some(eff) = effective {
+            let state =
+                self.policy_state.get_or_insert_with(|| Box::new(SecurityPolicyState::default()));
+            state.active_job_security.replace(eff)
+        } else {
+            None
+        };
+        let result = f(self);
+        if let Some(ref mut state) = self.policy_state {
+            state.active_job_security = prev;
         }
-        self.configure_security(s);
-        Ok(())
+        result
     }
 
     /// For executing an operation graph (assumes you have already configured the context with IO sources/destinations as needed)
@@ -747,21 +947,20 @@ impl Context {
         if let Some(r) = what.graph_recording {
             self.configure_graph_recording(r);
         }
-        if let Some(s) = what.security {
-            self.apply_job_security(s).map_err(|e| e.at(here!()))?;
-        }
+        let inline_security = what.security;
+        self.with_job_security(inline_security, move |ctx| {
+            let decodes = ctx.get_image_decodes();
 
-        let decodes = self.get_image_decodes();
+            let (perf, encodes) = {
+                let mut engine = crate::flow::execution_engine::Engine::create(ctx, g);
+                let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
+                let encodes = engine.collect_encode_results();
+                (perf, encodes)
+            };
+            ctx.finalize_all_encoders().map_err(|e| e.at(here!()))?;
 
-        let (perf, encodes) = {
-            let mut engine = crate::flow::execution_engine::Engine::create(self, g);
-            let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
-            let encodes = engine.collect_encode_results();
-            (perf, encodes)
-        };
-        self.finalize_all_encoders().map_err(|e| e.at(here!()))?;
-
-        Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
+            Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
+        })
     }
 
     pub fn get_version_info(&self) -> Result<s::VersionInfo> {
@@ -1143,19 +1342,35 @@ fn test_trusted_filename_io_opt_in_can_be_narrowed_monotonically() {
     ctx.set_allow_io_filename(true);
     assert_eq!(Some(true), ctx.security.allow_io_filename);
 
-    // A job narrowing to Some(false) is accepted and persists.
+    // Inline job security narrowing to Some(false) denies Filename IO for that
+    // job without leaking onto Context.security for subsequent jobs.
     let mut narrow = s::ExecutionSecurity::unspecified();
     narrow.allow_io_filename = Some(false);
-    let exec = s::Execute001 {
-        graph_recording: Some(s::Build001GraphRecording::off()),
-        security: Some(narrow),
-        job_options: None,
+    let denied_build = s::Build001 {
+        builder_config: Some(s::Build001Config {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(narrow.clone()),
+            job_options: None,
+        }),
+        io: vec![s::IoEnum::Filename("/nonexistent/should_be_denied.png".to_owned()).into_input(0)],
         framewise: s::Framewise::Steps(vec![]),
     };
-    let _ = ctx.execute_1(exec);
-    assert_eq!(Some(false), ctx.security.allow_io_filename);
+    let err = ctx
+        .build_1(denied_build)
+        .expect_err("inline allow_io_filename=false must deny Filename IO for that job");
+    assert_eq!(ErrorKind::InvalidArgument, err.kind);
+    assert!(err.message.contains("allow_io_filename"), "unexpected error: {}", err.message);
+    assert_eq!(
+        Some(true),
+        ctx.current_security().allow_io_filename,
+        "inline job narrowing must not leak across jobs on the same Context"
+    );
 
-    // Once narrowed, a subsequent job attempting to widen is rejected.
+    // Context-level narrowing via set_trusted_policy / configure_security persists
+    // monotonically, and subsequent jobs trying to widen are rejected.
+    ctx.set_trusted_policy(narrow).unwrap();
+    assert_eq!(Some(false), ctx.current_security().allow_io_filename);
+
     let mut widen = s::ExecutionSecurity::unspecified();
     widen.allow_io_filename = Some(true);
     let exec2 = s::Execute001 {
@@ -1166,5 +1381,182 @@ fn test_trusted_filename_io_opt_in_can_be_narrowed_monotonically() {
     };
     let err = ctx.execute_1(exec2).expect_err("subsequent widen must be rejected");
     assert_eq!(ErrorKind::InvalidArgument, err.kind);
-    assert_eq!(Some(false), ctx.security.allow_io_filename);
+    assert_eq!(Some(false), ctx.current_security().allow_io_filename);
+}
+
+#[test]
+fn test_inline_job_security_does_not_leak_across_jobs() {
+    use imageflow_types as s;
+
+    let mut ctx = Context::create().unwrap();
+    let orig_decode = ctx.current_security().max_decode_size;
+    let orig_input = ctx.current_security().max_input_file_bytes;
+    let orig_threads = ctx.current_security().max_threads;
+
+    let mut tight = s::ExecutionSecurity::unspecified();
+    tight.max_decode_size = Some(s::FrameSizeLimit { w: 16, h: 16, megapixels: 0.001 });
+    tight.max_input_file_bytes = Some(128);
+    tight.max_threads = Some(1);
+
+    let exec = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: Some(tight),
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![]),
+    };
+    let _ = ctx.execute_1(exec);
+
+    assert_eq!(ctx.current_security().max_decode_size, orig_decode);
+    assert_eq!(ctx.current_security().max_input_file_bytes, orig_input);
+    assert_eq!(ctx.current_security().max_threads, orig_threads);
+}
+
+#[test]
+fn test_trusted_policy_cannot_be_widened_and_rejects_invalid_scalars() {
+    use imageflow_types as s;
+
+    let mut ctx = Context::create().unwrap();
+    let mut trusted = s::ExecutionSecurity::unspecified();
+    trusted.max_decode_size = Some(s::FrameSizeLimit { w: 100, h: 200, megapixels: 0.5 });
+    trusted.max_input_file_bytes = Some(4096);
+    trusted.max_threads = Some(2);
+    ctx.set_trusted_policy(trusted).unwrap();
+
+    // Attempting to widen scalars via inline security is clamped to min(trusted, inline).
+    let mut wide = s::ExecutionSecurity::unspecified();
+    wide.max_decode_size = Some(s::FrameSizeLimit { w: 5000, h: 50, megapixels: 10.0 });
+    wide.max_input_file_bytes = Some(1_000_000);
+    wide.max_threads = Some(16);
+    let eff = ctx.compute_effective_job_security(wide).unwrap();
+    assert_eq!(eff.max_decode_size, Some(s::FrameSizeLimit { w: 100, h: 50, megapixels: 0.5 }));
+    assert_eq!(eff.max_input_file_bytes, Some(4096));
+    assert_eq!(eff.max_threads, Some(2));
+
+    // NaN / negative megapixels and max_threads = 0 are rejected.
+    let mut nan_sec = s::ExecutionSecurity::unspecified();
+    nan_sec.max_decode_size = Some(s::FrameSizeLimit { w: 100, h: 100, megapixels: f32::NAN });
+    assert_eq!(
+        ctx.compute_effective_job_security(nan_sec).unwrap_err().kind,
+        ErrorKind::InvalidArgument
+    );
+
+    let mut zero_threads = s::ExecutionSecurity::unspecified();
+    zero_threads.max_threads = Some(0);
+    assert_eq!(
+        ctx.compute_effective_job_security(zero_threads).unwrap_err().kind,
+        ErrorKind::InvalidArgument
+    );
+}
+
+#[test]
+fn test_lazy_decoder_defers_sniffing_until_execute_with_job_security() {
+    use imageflow_types as s;
+
+    // 1. Unknown/garbage bytes succeed at add_copied_input_buffer and fail only
+    //    when decoded or probed.
+    let mut ctx = Context::create().unwrap();
+    ctx.add_copied_input_buffer(0, b"NOT AN IMAGE AT ALL")
+        .expect("add_copied_input_buffer must stay lazy and not sniff or run decoders eagerly");
+    let err = ctx
+        .get_unscaled_rotated_image_info(0)
+        .expect_err("probing garbage input must fail with NoEnabledDecoderFound");
+    assert_eq!(err.kind, ErrorKind::NoEnabledDecoderFound);
+
+    // 2. Inline Execute001.security.max_input_file_bytes applies to an input
+    //    already added via add_copied_input_buffer, and does not leak to the
+    //    next job on the same Context.
+    let png_bytes: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut ctx2 = Context::create().unwrap();
+    ctx2.add_copied_input_buffer(0, &png_bytes).unwrap();
+    ctx2.add_output_buffer(1).unwrap();
+
+    let mut tiny_limit = s::ExecutionSecurity::unspecified();
+    tiny_limit.max_input_file_bytes = Some(10);
+    let denied = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: Some(tiny_limit),
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode {
+                io_id: 1,
+                preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+            },
+        ]),
+    };
+    let err = ctx2
+        .execute_1(denied)
+        .expect_err("inline max_input_file_bytes must reject oversized already-added buffer");
+    assert_eq!(err.kind, ErrorKind::SizeLimitExceeded);
+
+    // Subsequent job on the same Context without the tiny inline cap succeeds,
+    // proving DecoderPlaceholder(io) was restored cleanly and inline security
+    // did not leak.
+    let ok_job = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: None,
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode {
+                io_id: 1,
+                preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+            },
+        ]),
+    };
+    ctx2.execute_1(ok_job).expect("subsequent job without tiny cap must succeed");
+    assert!(ctx2.take_output_buffer(1).unwrap().starts_with(b"\x89PNG"));
+
+    // 3. Even after get_image_info eagerly initializes the decoder under
+    //    default security, a subsequent execute_1 with tighter inline
+    //    max_input_file_bytes still enforces the job cap on ZenDecoder and
+    //    does not leak onto later jobs.
+    #[cfg(feature = "zen-codecs")]
+    {
+        let mut ctx3 = Context::create().unwrap();
+        ctx3.add_copied_input_buffer(0, &png_bytes).unwrap();
+        ctx3.add_output_buffer(1).unwrap();
+        let info = ctx3.get_unscaled_rotated_image_info(0).unwrap();
+        assert_eq!((info.image_width, info.image_height), (1, 1));
+
+        let mut tighter = s::ExecutionSecurity::unspecified();
+        tighter.max_input_file_bytes = Some(10);
+        let denied2 = s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(tighter),
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+                },
+            ]),
+        };
+        let err = ctx3
+            .execute_1(denied2)
+            .expect_err("tighter inline max_input_file_bytes must apply even after probe");
+        assert_eq!(err.kind, ErrorKind::SizeLimitExceeded);
+
+        let ok2 = s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: None,
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+                },
+            ]),
+        };
+        ctx3.execute_1(ok2).expect("subsequent job without tighter cap must succeed");
+        assert!(ctx3.take_output_buffer(1).unwrap().starts_with(b"\x89PNG"));
+    }
 }
