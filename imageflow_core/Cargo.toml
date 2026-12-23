@@ -35,10 +35,10 @@ petgraph = "0.8.1" #Upgrade to
 daggy = "0.9" # Upgrade to
 
 tinyvec = { version = "1.13", features = ["alloc"] }
-itertools = "0.14"
+itertools = "0.16"
 imgref = "1.12.3"
 slotmap = "1"
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 # TODO(rgb-0.8.91): Change back to "0.8.91" when published to crates.io
 rgb = { version = "0.8.53", features = ["bytemuck"] }
@@ -69,7 +69,7 @@ lcms = "0.1.2"
 moxcms = { version = "0.9.3", features = ["in_place", "options"], optional = true }
 
 # Used for schema generation if feature enabled
-utoipa = { version = "5.3.1", features = [], optional = true }
+utoipa = { version = "6.0.0", features = [], optional = true }
 
 #ravif = { version = "0.11.12", features = [] }
 #jxl-oxide = { version = "0.11.4", features = ["lcms2"] }
@@ -106,10 +106,10 @@ criterion = "0.8"
 rand = "*"
 include_dir = { version = "0.7.4", features = ["glob"] }
 anyhow = "1.0"
-walkdir = "2"
+walkdir = "3"
 csv = "1"
 rayon = "1"
-colorutils-rs = "0.7"
+colorutils-rs = "0.8"
 zensim-regress = "0.3.0"
 zensim = "0.2.4"
 seahash = "4.1.0"
