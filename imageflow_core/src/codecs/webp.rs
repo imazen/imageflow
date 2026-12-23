@@ -22,40 +22,51 @@ pub struct WebPDecoder {
     bytes: Option<Vec<u8>>,
     config: WebPDecoderConfig,
     features_read: bool,
-    max_input_file_bytes: Option<usize>,
 }
 
 impl WebPDecoder {
-    pub fn create(c: &Context, io: IoProxy, io_id: i32) -> Result<WebPDecoder> {
+    pub fn create(_c: &Context, io: IoProxy, _io_id: i32) -> Result<WebPDecoder> {
         Ok(WebPDecoder {
             io,
             bytes: None,
             config: WebPDecoderConfig::new().expect("Failed to initialize WebPDecoderConfig"),
             features_read: false,
-            max_input_file_bytes: c.current_security().max_input_file_bytes,
         })
     }
 
-    fn ensure_data_buffered(&mut self) -> Result<()> {
-        if self.bytes.is_none() {
-            let mut bytes = Vec::with_capacity(2048);
-            if let Some(max_bytes) = self.max_input_file_bytes {
-                let bytes_read = Read::by_ref(&mut self.io)
-                    .take(max_bytes as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(FlowError::from_decoder)?;
-                if bytes_read > max_bytes {
-                    return Err(nerror!(
-                        ErrorKind::ImageDecodingError,
-                        "WebP input exceeds maximum of {} bytes",
-                        max_bytes
-                    ));
-                }
-            } else {
-                self.io.read_to_end(&mut bytes).map_err(FlowError::from_decoder)?;
+    fn ensure_data_buffered(&mut self, c: &Context) -> Result<()> {
+        let max_bytes = c.current_security().max_input_file_bytes;
+        if let Some(ref bytes) = self.bytes {
+            if let Some(limit) = max_bytes
+                && bytes.len() > limit
+            {
+                return Err(nerror!(
+                    ErrorKind::SizeLimitExceeded,
+                    "WebP input is {} bytes, exceeding max_input_file_bytes of {} bytes",
+                    bytes.len(),
+                    limit
+                ));
             }
-            self.bytes = Some(bytes);
+            return Ok(());
         }
+
+        let mut bytes = Vec::with_capacity(2048);
+        if let Some(limit) = max_bytes {
+            let bytes_read = Read::by_ref(&mut self.io)
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(FlowError::from_decoder)?;
+            if bytes_read > limit {
+                return Err(nerror!(
+                    ErrorKind::SizeLimitExceeded,
+                    "WebP input exceeds max_input_file_bytes of {} bytes",
+                    limit
+                ));
+            }
+        } else {
+            self.io.read_to_end(&mut bytes).map_err(FlowError::from_decoder)?;
+        }
+        self.bytes = Some(bytes);
         Ok(())
     }
 
@@ -111,8 +122,8 @@ impl WebPDecoder {
         }
     }
 
-    fn ensure_features_read(&mut self) -> Result<()> {
-        self.ensure_data_buffered()?;
+    fn ensure_features_read(&mut self, c: &Context) -> Result<()> {
+        self.ensure_data_buffered(c)?;
         if !self.features_read {
             let buf = self.bytes.as_ref().unwrap(); //Cannot fail after ensure_data_buffered
             let len = buf.len();
@@ -138,7 +149,7 @@ impl Decoder for WebPDecoder {
     }
 
     fn get_scaled_image_info(&mut self, c: &Context) -> Result<s::ImageInfo> {
-        self.ensure_features_read()?;
+        self.ensure_features_read(c)?;
 
         Ok(s::ImageInfo {
             frame_decodes_into: if self.has_alpha().unwrap() {
@@ -156,7 +167,7 @@ impl Decoder for WebPDecoder {
     }
 
     fn get_unscaled_image_info(&mut self, c: &Context) -> Result<s::ImageInfo> {
-        self.ensure_features_read()?;
+        self.ensure_features_read(c)?;
 
         Ok(s::ImageInfo {
             frame_decodes_into: if self.has_alpha().unwrap() {
