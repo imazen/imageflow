@@ -23,7 +23,8 @@ tolerance max-delta:1 zensim:99 (dissim 0.01) pixels-changed:1.0%
 
 ## test_webp_to_webp_quality q5_100x100
 tolerance zensim:95 (dissim 0.05)
-= false-reed-eb43f7fd24:sea  x86_64-avx512  @8ca16e2d  new-baseline
+x false-reed-eb43f7fd24:sea  x86_64-avx512  @8ca16e2d  superseded
+= extra-foam-adf6601a8c:sea  x86_64-avx512  @b2fa14d8  human-verified vs false-reed-eb43f7fd24:sea (zensim:74.0, max-delta:[42,39,51])
 
 ## decode_rgb_with_cmyk_profile_jpeg wrenches_ignore_icc
 tolerance zensim:97 (dissim 0.03)
@@ -35,13 +36,13 @@ tolerance max-delta:1 zensim:99 (dissim 0.01) pixels-changed:1.0%
 
 ## test_matte_transparent_png shirt_300x300_white_matte
 tolerance zensim:99 (dissim 0.01)
-= rapid-olive-5907234423:sea  x86_64-avx512  @8ca16e2d  new-baseline
-~ moved-tuna-df63ab2c17:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs rapid-olive-5907234423:sea (zensim:97.94 (dissim 0.021), 11.0% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+x rapid-olive-5907234423:sea  x86_64-avx512  @8ca16e2d  superseded
+= moist-vine-0e11b5f294:sea  x86_64-avx512  @b2fa14d8  human-verified vs rapid-olive-5907234423:sea (zensim:97.9, max-delta:[1,1,1])
 
 ## test_transparent_png_to_jpeg_constrain 300x300_mozjpeg
 tolerance zensim:97 (dissim 0.03)
-= north-axe-3d46871ac4:sea  x86_64-avx512  @8ca16e2d  new-baseline
-~ curly-lava-84ffbde2f9:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs north-axe-3d46871ac4:sea (zensim:96.19 (dissim 0.038), 28.4% pixels ±5, max-delta:[5,4,5], category:unclassified)
+x north-axe-3d46871ac4:sea  x86_64-avx512  @8ca16e2d  superseded
+= fed-cod-b612fd12cf:sea  x86_64-avx512  @b2fa14d8  human-verified vs north-axe-3d46871ac4:sea (zensim:95.7, max-delta:[5,3,5])
 
 ## test_transparent_png_to_png_rounded_corners shirt_cropped
 tolerance max-delta:1 zensim:99 (dissim 0.01) pixels-changed:1.0%
@@ -76,7 +77,8 @@ tolerance max-delta:3 zensim:95 (dissim 0.05) pixels-changed:100.0%
 
 ## test_problematic_png_lossy crop_1230x760
 tolerance zensim:95 (dissim 0.05)
-= mad-kite-f0fa059c45:sea  x86_64-avx512  @8ca16e2d  new-baseline
+x mad-kite-f0fa059c45:sea  x86_64-avx512  @8ca16e2d  superseded
+= lame-fox-0e8a329214:sea  x86_64-avx512  @b2fa14d8  human-verified vs mad-kite-f0fa059c45:sea (zensim:88.8, max-delta:[71,36,37])
 
 ## test_branching_crop_whitespace gradient_output_1
 tolerance zensim:98 (dissim 0.02)

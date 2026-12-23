@@ -235,6 +235,42 @@ fn create_baselines_mode() -> bool {
     *MODE.get_or_init(|| std::env::var("CREATE_BASELINES").is_ok_and(|v| v == "1" || v == "true"))
 }
 
+/// Check `actual` against the stored baselines. Returns true on pass, panics on fail.
+///
+/// On a hash mismatch the manager compares `actual` with the local reference if one exists,
+/// and otherwise with the authoritative reference from remote storage. `actual` is therefore
+/// saved as the local reference only after it matches a baseline hash or becomes a new
+/// baseline. Saving it any earlier would compare it with itself and pass any mismatch.
+fn check_against_baselines(
+    manager: &ChecksumManager,
+    identity: &TestIdentity,
+    detail: &str,
+    hash: &str,
+    actual: &impl zensim::ImageSource,
+    tolerance: &Tolerance,
+) -> bool {
+    let module = resolve_checksum_module(manager, identity.module, identity.func_name, detail);
+    let result = manager.check_hash_with_image(
+        &module,
+        identity.func_name,
+        detail,
+        hash,
+        actual,
+        Some(tolerance),
+    );
+    let passed = handle_check_result(&result);
+    // In CREATE_BASELINES mode, write the entry for brand-new tests
+    if passed && let Ok(CheckResult::NoBaseline { .. }) = &result {
+        manager
+            .accept(&module, identity.func_name, detail, hash, None, None, None, "new-baseline")
+            .expect("Failed to write new baseline entry");
+    }
+    if passed && matches!(result, Ok(CheckResult::Match { .. } | CheckResult::NoBaseline { .. })) {
+        manager.save_reference_if_missing(&module, identity.func_name, detail, actual);
+    }
+    passed
+}
+
 /// Handle a `CheckResult` — return true on pass, panic on fail.
 fn handle_check_result(result: &Result<CheckResult, zensim_regress::RegressError>) -> bool {
     match result {
@@ -829,28 +865,7 @@ pub fn check_visual_bitmap(
     )
     .expect("BGRA bitmap invalid for zensim");
 
-    // Ensure reference image exists (for pixel comparison fallback on new platforms).
-    // The manager only saves references on hash mismatch; this covers the hash-match case.
-    let manager = global_manager();
-    let module = resolve_checksum_module(manager, identity.module, identity.func_name, detail);
-    manager.save_reference_if_missing(&module, identity.func_name, detail, &actual_img);
-
-    let result = manager.check_hash_with_image(
-        &module,
-        identity.func_name,
-        detail,
-        &hash,
-        &actual_img,
-        Some(tolerance),
-    );
-    let passed = handle_check_result(&result);
-    // In CREATE_BASELINES mode, write the entry for brand-new tests
-    if passed && let Ok(CheckResult::NoBaseline { .. }) = &result {
-        manager
-            .accept(&module, identity.func_name, detail, &hash, None, None, None, "new-baseline")
-            .expect("Failed to write new baseline entry");
-    }
-    passed
+    check_against_baselines(global_manager(), identity, detail, &hash, &actual_img, tolerance)
 }
 
 /// Check encoded bytes against known baselines via `ChecksumManagerV2`.
@@ -889,27 +904,7 @@ pub fn check_visual_bytes(
     )
     .expect("BGRA bitmap invalid for zensim");
 
-    // Ensure reference image exists (for pixel comparison fallback on new platforms).
-    let manager = global_manager();
-    let module = resolve_checksum_module(manager, identity.module, identity.func_name, detail);
-    manager.save_reference_if_missing(&module, identity.func_name, detail, &actual_img);
-
-    let result = manager.check_hash_with_image(
-        &module,
-        identity.func_name,
-        detail,
-        &hash,
-        &actual_img,
-        Some(tolerance),
-    );
-    let passed = handle_check_result(&result);
-    // In CREATE_BASELINES mode, write the entry for brand-new tests
-    if passed && let Ok(CheckResult::NoBaseline { .. }) = &result {
-        manager
-            .accept(&module, identity.func_name, detail, &hash, None, None, None, "new-baseline")
-            .expect("Failed to write new baseline entry");
-    }
-    passed
+    check_against_baselines(global_manager(), identity, detail, &hash, &actual_img, tolerance)
 }
 
 /// Test identity: (module_name, function_name) derived from test context.
@@ -993,5 +988,119 @@ pub fn default_graph_recording(debug: bool) -> Option<imageflow_types::Build001G
         Some(s::Build001GraphRecording::debug_defaults())
     } else {
         None
+    }
+}
+
+mod baseline_check_tests {
+    use super::*;
+    use std::panic::AssertUnwindSafe;
+
+    const IDENTITY: TestIdentity = TestIdentity { module: "harness", func_name: "visual_check" };
+    fn solid_bgra(b: u8, g: u8, r: u8, a: u8) -> [u8; 16 * 16 * 4] {
+        let mut buf = [0u8; 16 * 16 * 4];
+        for px in buf.as_chunks_mut::<4>().0 {
+            *px = [b, g, r, a];
+        }
+        buf
+    }
+
+    /// A manager with one baseline for `baseline_hash` and no reference images or remote storage.
+    fn manager_with_baseline(test: &str, baseline_hash: &str) -> (ChecksumManager, PathBuf) {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("baseline_check_tests").join(test);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manager = ChecksumManager::with_modes(&dir, false);
+        manager
+            .accept(
+                IDENTITY.module,
+                IDENTITY.func_name,
+                "",
+                baseline_hash,
+                None,
+                None,
+                None,
+                "test",
+            )
+            .unwrap();
+        (manager, dir)
+    }
+
+    fn check_pixels(
+        manager: &ChecksumManager,
+        hash: &str,
+        pixels: &[u8; 16 * 16 * 4],
+        tolerance: &Tolerance,
+    ) -> std::thread::Result<bool> {
+        let actual =
+            zensim::StridedBytes::try_new(pixels, 16, 16, 16 * 4, zensim::PixelFormat::Srgb8Bgra)
+                .unwrap();
+        panic::catch_unwind(AssertUnwindSafe(|| {
+            check_against_baselines(manager, &IDENTITY, "", hash, &actual, tolerance)
+        }))
+    }
+
+    #[test]
+    fn hash_mismatch_without_a_reference_fails_and_saves_nothing() {
+        let (manager, dir) =
+            manager_with_baseline("mismatch", &checksum_bytes(b"the accepted output"));
+        let gray = solid_bgra(128, 128, 128, 255);
+        assert!(check_pixels(
+            &manager,
+            &checksum_bytes(b"a different output"),
+            &gray,
+            &Tolerance::exact(),
+        )
+        .is_err());
+        assert!(!dir.join("images").exists(), "a failing output became a reference");
+    }
+
+    #[test]
+    fn hash_match_saves_the_local_reference() {
+        let hash = checksum_bytes(b"the accepted output");
+        let (manager, dir) = manager_with_baseline("match", &hash);
+        let gray = solid_bgra(128, 128, 128, 255);
+        assert!(check_pixels(&manager, &hash, &gray, &Tolerance::exact()).unwrap());
+        assert!(dir.join("images").join(IDENTITY.module).join("visual_check.png").exists());
+    }
+
+    #[test]
+    fn hash_mismatch_against_saved_reference_fails_without_overwriting() {
+        let baseline_hash = checksum_bytes(b"the accepted output");
+        let (manager, dir) = manager_with_baseline("mismatch_with_ref", &baseline_hash);
+        let gray = solid_bgra(128, 128, 128, 255);
+        let white = solid_bgra(255, 255, 255, 255);
+        assert!(check_pixels(&manager, &baseline_hash, &gray, &Tolerance::exact()).unwrap());
+
+        let ref_path = dir.join("images").join(IDENTITY.module).join("visual_check.png");
+        let ref_bytes_before = std::fs::read(&ref_path).unwrap();
+
+        let mismatch_hash = checksum_bytes(b"a wildly different output");
+        assert!(check_pixels(&manager, &mismatch_hash, &white, &Tolerance::off_by_one()).is_err());
+        assert_eq!(
+            std::fs::read(&ref_path).unwrap(),
+            ref_bytes_before,
+            "a failing mismatch overwrote the reference image"
+        );
+    }
+
+    #[test]
+    fn within_tolerance_passes_without_overwriting_reference() {
+        let baseline_hash = checksum_bytes(b"the accepted output");
+        let (manager, dir) = manager_with_baseline("within_tol", &baseline_hash);
+        let gray = solid_bgra(128, 128, 128, 255);
+        let mut near_gray = gray;
+        near_gray[0] = 129; // 1 channel of 1 pixel off by 1
+        assert!(check_pixels(&manager, &baseline_hash, &gray, &Tolerance::exact()).unwrap());
+
+        let ref_path = dir.join("images").join(IDENTITY.module).join("visual_check.png");
+        let ref_bytes_before = std::fs::read(&ref_path).unwrap();
+
+        let near_hash = checksum_bytes(b"off-by-one output");
+        assert!(check_pixels(&manager, &near_hash, &near_gray, &Tolerance::off_by_one()).unwrap());
+        assert_eq!(
+            std::fs::read(&ref_path).unwrap(),
+            ref_bytes_before,
+            "a within-tolerance output overwrote the reference image"
+        );
     }
 }

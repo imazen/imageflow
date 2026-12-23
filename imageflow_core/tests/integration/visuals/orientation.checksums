@@ -73,8 +73,8 @@ tolerance off-by-one
 
 ## test_crop_exif landscape_4
 tolerance off-by-one
-= rich-hub-6e6f476464:sea  x86_64-avx512  @8ca16e2d  new-baseline
-~ sharp-shore-9d2ed321b6:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs rich-hub-6e6f476464:sea (zensim:99.17 (dissim 0.0083), 5.3% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+x rich-hub-6e6f476464:sea  x86_64-avx512  @8ca16e2d  superseded
+= iron-fire-4545c97e4d:sea  x86_64-avx512  @b2fa14d8  human-verified vs rich-hub-6e6f476464:sea (zensim:84.5, max-delta:[1,1,1])
 
 ## test_crop_exif landscape_5
 tolerance off-by-one
@@ -88,8 +88,8 @@ tolerance off-by-one
 
 ## test_crop_exif landscape_7
 tolerance off-by-one
-= proud-jade-f9efb152df:sea  x86_64-avx512  @8ca16e2d  new-baseline
-~ core-cod-b990ff4f3c:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs proud-jade-f9efb152df:sea (zensim:99.19 (dissim 0.0081), 5.3% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+x proud-jade-f9efb152df:sea  x86_64-avx512  @8ca16e2d  superseded
+= dear-mare-3c6d472d7b:sea  x86_64-avx512  @b2fa14d8  human-verified vs proud-jade-f9efb152df:sea (zensim:84.8, max-delta:[1,1,1])
 
 ## test_crop_exif landscape_8
 tolerance off-by-one
