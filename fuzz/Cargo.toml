@@ -24,7 +24,6 @@ imageflow_riapi = { path = "../imageflow_riapi" }
 # deps resolve to the same local crates.
 [patch.crates-io]
 libpng-sys = { git = "https://github.com/imazen/rust-libpng-sys" }
-lcms2-sys = { git = "https://github.com/imazen/rust-lcms2-sys", branch = "update-lcms2-2.18" }
 
 [[bin]]
 name = "fuzz_decode"

@@ -1,5 +1,5 @@
 //! CMS dual-backend regression test: decode representative non-sRGB images
-//! with CmsBackend::Both to verify moxcms and lcms2 agree.
+//! with CmsBackend::Both to verify lcms and moxcms (when enabled) agree.
 //!
 //! Test images are downloaded from S3 and cover the major CMS code paths:
 //! - gAMA-only with sRGB-equivalent gamma (0.45455)
@@ -33,7 +33,7 @@ const TEST_FILES: &[(&str, &str)] = &[
 const CMYK_URL: &str =
     "https://imageflow-resources.s3-us-west-2.amazonaws.com/test_inputs/cmyk_logo.jpg";
 
-/// Decode CMYK JPEG with Both backend to verify moxcms and lcms2 don't panic.
+/// Decode CMYK JPEG with Both backend to verify lcms and moxcms don't panic.
 #[test]
 fn cms_cmyk_backend_divergence() {
     test_init();

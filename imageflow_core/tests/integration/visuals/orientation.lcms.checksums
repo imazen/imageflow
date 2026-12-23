@@ -1,0 +1,14 @@
+# orientation.lcms.checksums — v1
+# CMS category: lcms (ICC-tagged orientation fixtures; stable across releases and platforms).
+
+## test_jpeg_rotation Landscape_4
+tolerance off-by-one
+= mild-sole-bddff83703:sea  x86_64-avx512  @06d31e0f  lcms-baseline
+
+## test_jpeg_rotation Landscape_5
+tolerance off-by-one
+= eager-axe-2b2719cf02:sea  x86_64-avx512  @06d31e0f  lcms-baseline
+
+## test_jpeg_rotation Landscape_6
+tolerance off-by-one
+= low-seed-d382bc4233:sea  x86_64-avx512  @06d31e0f  lcms-baseline

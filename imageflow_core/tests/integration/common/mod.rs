@@ -23,14 +23,153 @@ use zensim_regress::checksums::{CheckResult, ChecksumManager};
 pub use zensim_regress::Tolerance;
 
 /// Process-wide test init. Called lazily before any test needs a Context.
-/// Sets CMS to Both mode so moxcms and lcms2 are compared on every transform.
+/// Defaults to `Both` mode (`lcms` canonical, `moxcms` compared when enabled).
+/// Set `IMAGEFLOW_CMS=lcms|moxcms|both` to select a specific CMS backend category.
 pub fn test_init() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        imageflow_core::CmsBackend::set_process_default(imageflow_core::CmsBackend::Both);
+        let backend = match std::env::var("IMAGEFLOW_CMS")
+            .ok()
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("both") => imageflow_core::CmsBackend::Both,
+            Some("lcms") => imageflow_core::CmsBackend::Lcms,
+            Some("moxcms") => imageflow_core::CmsBackend::Moxcms,
+            Some(other) => {
+                panic!("Invalid IMAGEFLOW_CMS={other:?}; expected one of: lcms, moxcms, both")
+            }
+        };
+        imageflow_core::CmsBackend::set_process_default(backend);
         imageflow_core::CmsBackend::enable_stderr_diagnostics();
     });
+}
+
+/// Active CMS hash category for visual regression checksums.
+///
+/// `lcms` hashes are expected to remain bit-stable across releases and platforms.
+/// `moxcms` hashes live in a separate category (`*.moxcms.checksums`) because
+/// `moxcms` output can shift slightly between upstream releases.
+fn cms_hash_category() -> &'static str {
+    match imageflow_core::CmsBackend::process_default() {
+        imageflow_core::CmsBackend::Moxcms => "moxcms",
+        _ => "lcms",
+    }
+}
+
+/// Resolve the `.checksums` module stem for a test under the active CMS category.
+///
+/// When `{module}.{category}.checksums` exists (e.g. `icc.lcms.checksums` or
+/// `orientation.moxcms.checksums`):
+/// - If no shared `{module}.checksums` exists, all tests in `module` use
+///   `{module}.{category}`.
+/// - If a shared `{module}.checksums` also exists, tests that have a section in
+///   `{module}.{category}.checksums` use it; non-CMS tests in the same module
+///   stay in shared `{module}.checksums` without duplication.
+fn resolve_checksum_module(
+    manager: &ChecksumManager,
+    module: &str,
+    test_name: &str,
+    detail: &str,
+) -> String {
+    resolve_checksum_module_for_category(manager, module, test_name, detail, cms_hash_category())
+}
+
+fn resolve_checksum_module_for_category(
+    manager: &ChecksumManager,
+    module: &str,
+    test_name: &str,
+    detail: &str,
+    category: &str,
+) -> String {
+    let categorized = format!("{module}.{category}");
+    if manager.has_module(&categorized) {
+        if !manager.has_module(module) {
+            return categorized;
+        }
+        let path = manager.module_path(&categorized);
+        if let Ok(file) = zensim_regress::checksums::ChecksumsFile::read_from(&path)
+            && file.find_section(test_name, detail).is_some()
+        {
+            return categorized;
+        }
+    }
+    module.to_string()
+}
+
+#[cfg(test)]
+mod cms_hash_category_tests {
+    use super::*;
+
+    #[test]
+    fn checksum_categories_isolate_lcms_and_moxcms() {
+        let manager = global_manager();
+        // `icc` has dedicated lcms and moxcms category files (no shared icc.checksums).
+        assert_eq!(
+            resolve_checksum_module_for_category(
+                manager,
+                "icc",
+                "test_icc_adobe_rgb_resize",
+                "adobergb_resize_400",
+                "lcms",
+            ),
+            "icc.lcms"
+        );
+        assert_eq!(
+            resolve_checksum_module_for_category(
+                manager,
+                "icc",
+                "test_icc_adobe_rgb_resize",
+                "adobergb_resize_400",
+                "moxcms",
+            ),
+            "icc.moxcms"
+        );
+        // `orientation` splits only the CMS-diverging sections; non-CMS tests stay shared.
+        assert_eq!(
+            resolve_checksum_module_for_category(
+                manager,
+                "orientation",
+                "test_jpeg_rotation",
+                "Landscape_4",
+                "lcms",
+            ),
+            "orientation.lcms"
+        );
+        assert_eq!(
+            resolve_checksum_module_for_category(
+                manager,
+                "orientation",
+                "test_jpeg_rotation",
+                "Landscape_4",
+                "moxcms",
+            ),
+            "orientation.moxcms"
+        );
+        assert_eq!(
+            resolve_checksum_module_for_category(
+                manager,
+                "orientation",
+                "test_jpeg_rotation",
+                "Landscape_1",
+                "lcms",
+            ),
+            "orientation"
+        );
+        // Non-CMS modules always stay shared.
+        assert_eq!(
+            resolve_checksum_module_for_category(
+                manager,
+                "canvas",
+                "test_crop_red_canvas",
+                "blue_strip",
+                "moxcms",
+            ),
+            "canvas"
+        );
+    }
 }
 
 /// Global `ChecksumManager`, shared across all test threads.
@@ -665,6 +804,7 @@ pub fn check_visual_bitmap(
     bitmap_key: BitmapKey,
     tolerance: &Tolerance,
 ) -> bool {
+    test_init();
     let bitmaps = context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
     let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!())).unwrap();
     let mut window = bm.get_window_u8().unwrap();
@@ -692,10 +832,11 @@ pub fn check_visual_bitmap(
     // Ensure reference image exists (for pixel comparison fallback on new platforms).
     // The manager only saves references on hash mismatch; this covers the hash-match case.
     let manager = global_manager();
-    manager.save_reference_if_missing(identity.module, identity.func_name, detail, &actual_img);
+    let module = resolve_checksum_module(manager, identity.module, identity.func_name, detail);
+    manager.save_reference_if_missing(&module, identity.func_name, detail, &actual_img);
 
     let result = manager.check_hash_with_image(
-        identity.module,
+        &module,
         identity.func_name,
         detail,
         &hash,
@@ -706,16 +847,7 @@ pub fn check_visual_bitmap(
     // In CREATE_BASELINES mode, write the entry for brand-new tests
     if passed && let Ok(CheckResult::NoBaseline { .. }) = &result {
         manager
-            .accept(
-                identity.module,
-                identity.func_name,
-                detail,
-                &hash,
-                None,
-                None,
-                None,
-                "new-baseline",
-            )
+            .accept(&module, identity.func_name, detail, &hash, None, None, None, "new-baseline")
             .expect("Failed to write new baseline entry");
     }
     passed
@@ -759,10 +891,11 @@ pub fn check_visual_bytes(
 
     // Ensure reference image exists (for pixel comparison fallback on new platforms).
     let manager = global_manager();
-    manager.save_reference_if_missing(identity.module, identity.func_name, detail, &actual_img);
+    let module = resolve_checksum_module(manager, identity.module, identity.func_name, detail);
+    manager.save_reference_if_missing(&module, identity.func_name, detail, &actual_img);
 
     let result = manager.check_hash_with_image(
-        identity.module,
+        &module,
         identity.func_name,
         detail,
         &hash,
@@ -773,16 +906,7 @@ pub fn check_visual_bytes(
     // In CREATE_BASELINES mode, write the entry for brand-new tests
     if passed && let Ok(CheckResult::NoBaseline { .. }) = &result {
         manager
-            .accept(
-                identity.module,
-                identity.func_name,
-                detail,
-                &hash,
-                None,
-                None,
-                None,
-                "new-baseline",
-            )
+            .accept(&module, identity.func_name, detail, &hash, None, None, None, "new-baseline")
             .expect("Failed to write new baseline entry");
     }
     passed

@@ -17,6 +17,8 @@ pub use lode::write_png;
 mod auto;
 pub(crate) mod cms;
 mod image_png_decoder;
+pub(crate) mod lcms_transform;
+#[cfg(feature = "moxcms")]
 pub(crate) mod moxcms_transform;
 pub(crate) mod source_profile;
 mod tiny_lru;
@@ -24,8 +26,6 @@ mod tiny_lru;
 // C codec modules — require c-codecs feature
 #[cfg(feature = "c-codecs")]
 mod jpeg_decoder;
-#[cfg(feature = "c-codecs")]
-pub(crate) mod lcms2_transform;
 #[cfg(feature = "c-codecs")]
 mod libpng_decoder;
 #[cfg(feature = "c-codecs")]

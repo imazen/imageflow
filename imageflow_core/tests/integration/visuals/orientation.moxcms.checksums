@@ -1,0 +1,20 @@
+# orientation.moxcms.checksums — v1
+# CMS category: moxcms (ICC-tagged orientation fixtures; may shift across moxcms releases).
+
+## test_jpeg_rotation Landscape_4
+tolerance off-by-one
+= crisp-song-b9b6587692:sea  x86_64-avx512  @8ca16e2d  new-baseline
+~ icy-shell-0a1315bbc4:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs crisp-song-b9b6587692:sea (zensim:99.19 (dissim 0.0081), 5.8% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+~ great-hazel-9a995a6132:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs crisp-song-b9b6587692:sea
+
+## test_jpeg_rotation Landscape_5
+tolerance off-by-one
+= firm-pearl-87953b338f:sea  x86_64-avx512  @8ca16e2d  new-baseline
+~ coral-crow-36f0a668d0:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs firm-pearl-87953b338f:sea (zensim:99.24 (dissim 0.0076), 6.1% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+~ stout-dew-ccd28b59bd:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs firm-pearl-87953b338f:sea
+
+## test_jpeg_rotation Landscape_6
+tolerance off-by-one
+= icy-flux-c678a14d96:sea  x86_64-avx512  @8ca16e2d  new-baseline
+~ real-cod-2546dc25cd:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs icy-flux-c678a14d96:sea (zensim:99.23 (dissim 0.0077), 5.1% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+~ round-mast-6b163e2523:sea  x86_64-avx512  @06d31e0f  moxcms-0.9.3 vs icy-flux-c678a14d96:sea
