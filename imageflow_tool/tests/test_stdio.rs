@@ -124,8 +124,13 @@ fn querystring_in_dash_reads_image_from_stdin() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_is_exactly_one_png(&output.stdout);
-    // 2x2 output is smaller than the 8x8 input; a decode of stdin actually happened.
-    assert!(output.stdout.len() < png.len());
+    // Verify PNG IHDR dimensions are 2x2 (decoded stdin 8x8 and resized to 2x2).
+    // Checking file length is brittle because zenpng compresses both solid 8x8
+    // (1-bit indexed) and solid 2x2 (8-bit RGB) to the same 82-byte floor.
+    assert!(output.stdout.len() >= 24, "PNG too short for IHDR");
+    let width = u32::from_be_bytes(output.stdout[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(output.stdout[20..24].try_into().unwrap());
+    assert_eq!((width, height), (2, 2), "expected resized 2x2 PNG from 8x8 stdin input");
 }
 
 #[test]

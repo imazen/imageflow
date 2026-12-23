@@ -219,7 +219,7 @@ fn bench_jpeg_decode(suite: &mut Suite) {
                             &f,
                             NamedDecoders::ZenJpegDecoder,
                             #[cfg(feature = "c-codecs")]
-                            &[NamedDecoders::MozJpegRsDecoder, NamedDecoders::ImageRsJpegDecoder],
+                            &[NamedDecoders::MozJpegRsDecoder],
                             #[cfg(not(feature = "c-codecs"))]
                             &[],
                         )
@@ -263,9 +263,9 @@ fn bench_png_decode(suite: &mut Suite) {
                             &f,
                             NamedDecoders::ZenPngDecoder,
                             #[cfg(feature = "c-codecs")]
-                            &[NamedDecoders::LibPngRsDecoder, NamedDecoders::ImageRsPngDecoder],
+                            &[NamedDecoders::LibPngRsDecoder],
                             #[cfg(not(feature = "c-codecs"))]
-                            &[NamedDecoders::ImageRsPngDecoder],
+                            &[],
                         )
                     })
                 });
@@ -280,32 +280,13 @@ fn bench_png_decode(suite: &mut Suite) {
                             &f,
                             NamedDecoders::LibPngRsDecoder,
                             #[cfg(feature = "zen-codecs")]
-                            &[NamedDecoders::ZenPngDecoder, NamedDecoders::ImageRsPngDecoder],
+                            &[NamedDecoders::ZenPngDecoder],
                             #[cfg(not(feature = "zen-codecs"))]
-                            &[NamedDecoders::ImageRsPngDecoder],
+                            &[],
                         )
                     })
                 });
             }
-
-            // image-rs PNG baseline (always available).
-            let f = fixture.clone();
-            g.bench(format!("image_rs_{w}x{h}"), move |b| {
-                b.iter(|| {
-                    decode_with_config(
-                        &f,
-                        NamedDecoders::ImageRsPngDecoder,
-                        #[cfg(all(feature = "c-codecs", feature = "zen-codecs"))]
-                        &[NamedDecoders::LibPngRsDecoder, NamedDecoders::ZenPngDecoder],
-                        #[cfg(all(feature = "c-codecs", not(feature = "zen-codecs")))]
-                        &[NamedDecoders::LibPngRsDecoder],
-                        #[cfg(all(not(feature = "c-codecs"), feature = "zen-codecs"))]
-                        &[NamedDecoders::ZenPngDecoder],
-                        #[cfg(all(not(feature = "c-codecs"), not(feature = "zen-codecs")))]
-                        &[],
-                    )
-                })
-            });
         }
     });
 }
@@ -361,34 +342,13 @@ fn bench_gif_decode(suite: &mut Suite) {
             let pixels = (w as u64) * (h as u64);
             g.throughput(Throughput::Elements(pixels));
 
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(feature = "gif")]
             {
                 let f = fixture.clone();
                 g.bench(format!("zen_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::ZenGifDecoder,
-                            &[NamedDecoders::GifRsDecoder],
-                        )
-                    })
+                    b.iter(|| decode_with_config(&f, NamedDecoders::ZenGifDecoder, &[]))
                 });
             }
-
-            // gif-rs baseline (always available).
-            let f = fixture.clone();
-            g.bench(format!("gifrs_{w}x{h}"), move |b| {
-                b.iter(|| {
-                    decode_with_config(
-                        &f,
-                        NamedDecoders::GifRsDecoder,
-                        #[cfg(feature = "zen-codecs")]
-                        &[NamedDecoders::ZenGifDecoder],
-                        #[cfg(not(feature = "zen-codecs"))]
-                        &[],
-                    )
-                })
-            });
         }
     });
 }

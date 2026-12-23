@@ -98,7 +98,7 @@ jobs:
       # one is ever added.
       - run: cargo fmt $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | sed 's/^/-p /') -- --check
 
-  # Every crate here declares rust-version = "1.93", and until now nothing
+  # Every crate here declares rust-version = "1.100", and until now nothing
   # checked that the workspace actually builds on it. The MSRV is read from the
   # manifests rather than written here, so the job cannot drift from what the
   # crates claim.
@@ -222,7 +222,7 @@ jobs:
             features: neon
             cross: 'true'
             force-cross: 'false'
-            max-glibc: '2.34'
+            max-glibc: '2.35'
             linux: 'true'
             deb-arch: arm64
 

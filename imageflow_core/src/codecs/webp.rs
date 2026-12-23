@@ -288,13 +288,7 @@ fn input_frame_info(c: &Context, decoder_io_ids: &[i32]) -> (i32, bool) {
         {
             let more = decoder.has_more_frames().unwrap_or(false);
             let mut delay_ms = 100;
-            if let Some(gif) = decoder.as_any().downcast_ref::<super::gif::GifDecoder>()
-                && let Some(frame) = gif.current_frame()
-            {
-                // GIF delays are in centiseconds
-                delay_ms = i32::from(frame.delay) * 10;
-            }
-            #[cfg(feature = "zen-codecs")]
+            #[cfg(any(feature = "bmp", feature = "gif"))]
             if let Some(zd) = decoder.as_any().downcast_ref::<super::zen_decoder::ZenDecoder>()
                 && let Some(d) = zd.last_frame_delay()
             {
@@ -306,19 +300,20 @@ fn input_frame_info(c: &Context, decoder_io_ids: &[i32]) -> (i32, bool) {
     (100, false)
 }
 
-/// Loop count for the animation, from the first GIF input decoder (0 = infinite).
+/// Loop count for the animation, from the first animated input decoder (0 = infinite).
 fn input_loop_count(c: &Context, decoder_io_ids: &[i32]) -> i32 {
+    #[cfg(any(feature = "bmp", feature = "gif"))]
     for io_id in decoder_io_ids {
         if let Ok(mut codec) = c.get_codec(*io_id)
             && let Ok(decoder) = codec.get_decoder()
-            && let Some(gif) = decoder.as_any().downcast_ref::<super::gif::GifDecoder>()
+            && let Some(zd) = decoder.as_any().downcast_ref::<super::zen_decoder::ZenDecoder>()
+            && let Some(lc) = zd.get_loop_count()
         {
-            return match gif.get_repeat() {
-                Some(::gif::Repeat::Finite(n)) => i32::from(n),
-                _ => 0,
-            };
+            return lc.min(i32::MAX as u32) as i32;
         }
     }
+    #[cfg(not(any(feature = "bmp", feature = "gif")))]
+    let _ = (c, decoder_io_ids);
     0
 }
 

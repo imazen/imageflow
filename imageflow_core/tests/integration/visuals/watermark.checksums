@@ -13,7 +13,8 @@ x ripe-marsh-dd75ce382a:sea  x86_64-avx512  @8ca16e2d  superseded
 ## test_watermark_image_on_png shirt_with_webp
 tolerance off-by-one
 x novel-pulse-c8d51eb293:sea  x86_64-avx512  @8ca16e2d  superseded
-= round-ash-978d74b45d:sea  x86_64-avx512  @b2fa14d8  human-verified vs novel-pulse-c8d51eb293:sea (zensim:99.2, max-delta:[1,1,1])
+= hasty-yew-bbea652fee:sea  x86_64-avx512  @813f25f2  human-verified zen-codecs vs round-ash-978d74b45d:sea (zensim:97.7, max-delta:[2,1,1])
+~ round-ash-978d74b45d:sea  x86_64-avx512  @b2fa14d8  c-codecs human-verified vs novel-pulse-c8d51eb293:sea (zensim:99.2, max-delta:[1,1,1])
 
 ## test_watermark_image_small webp_within_90pct
 tolerance zensim:98 (dissim 0.02)

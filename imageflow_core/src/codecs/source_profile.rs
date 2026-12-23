@@ -42,35 +42,34 @@ pub enum SourceProfile {
 
 impl SourceProfile {
     /// Construct from a `png::Info`, applying PNG 3rd Edition precedence:
-    /// cICP > iCCP > sRGB > gAMA+cHRM > assume sRGB
+    /// Construct from a `zenpng::PngInfo`, applying PNG 3rd Edition
+    /// precedence: `cICP > iCCP > sRGB > gAMA+cHRM > sRGB`.
     ///
     /// When `honor_gama_only` is `true`, a PNG with gAMA but no cHRM and a
     /// non-neutral gamma (e.g. 1.0 = linear) will create a `GammaPrimaries`
     /// profile with assumed sRGB primaries — matching Chrome/Firefox behavior.
     /// When `false` (default), gAMA-only PNGs are treated as sRGB (legacy
     /// imageflow behavior, no transform).
-    pub fn from_png_info(info: &png::Info<'_>, honor_gama_only: bool) -> Self {
+    #[cfg(feature = "zen-codecs")]
+    pub fn from_zenpng_info(info: &zenpng::PngInfo, honor_gama_only: bool) -> Self {
         // 1. cICP (highest priority)
-        if let Some(ref cicp) = info.coding_independent_code_points {
-            // CICP sRGB detection: primaries=1 (BT.709), transfer=13 (sRGB)
-            if cicp.color_primaries == 1 && cicp.transfer_function == 13 {
+        if let Some(cicp) = info.cicp {
+            if cicp.color_primaries == 1 && cicp.transfer_characteristics == 13 {
                 return SourceProfile::Srgb;
             }
             return SourceProfile::Cicp {
                 color_primaries: cicp.color_primaries,
-                transfer_characteristics: cicp.transfer_function,
+                transfer_characteristics: cicp.transfer_characteristics,
                 matrix_coefficients: cicp.matrix_coefficients,
-                full_range: cicp.is_video_full_range_image,
+                full_range: cicp.full_range,
             };
         }
 
         // 2. iCCP
         if let Some(ref icc_data) = info.icc_profile {
-            let bytes = icc_data.to_vec();
-            let is_gray = matches!(
-                info.color_type,
-                png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha
-            );
+            let bytes = icc_data.clone();
+            // PNG color types: 0 = Grayscale, 4 = GrayscaleAlpha (3 = Indexed is RGB palette).
+            let is_gray = matches!(info.color_type, 0 | 4);
             return if is_gray {
                 SourceProfile::IccProfileGray(bytes)
             } else {
@@ -79,34 +78,27 @@ impl SourceProfile {
         }
 
         // 3. sRGB chunk
-        if info.srgb.is_some() {
+        if info.srgb_intent.is_some() {
             return SourceProfile::Srgb;
         }
 
         // 4. gAMA (with or without cHRM)
-        // Use gama_chunk/chrm_chunk (raw chunk data) rather than source_gamma/source_chromaticities,
-        // which are only populated by the encoder. The gamma()/chromaticities() methods also check
-        // for sRGB substitution, but we already handled sRGB above.
-        if let Some(gamma) = info.gama_chunk {
-            let gamma_val = gamma.into_value() as f64;
-
-            // Reject degenerate gamma values (0 → division by zero, negative → nonsensical)
+        if let Some(gamma_raw) = info.source_gamma {
+            let gamma_val = gamma_raw as f64 / 100_000.0;
             if gamma_val <= 0.0 || !gamma_val.is_finite() {
                 return SourceProfile::Srgb;
             }
 
-            return if let Some(ref chrm) = info.chrm_chunk {
-                let white_x = chrm.white.0.into_value() as f64;
-                let white_y = chrm.white.1.into_value() as f64;
-                let red_x = chrm.red.0.into_value() as f64;
-                let red_y = chrm.red.1.into_value() as f64;
-                let green_x = chrm.green.0.into_value() as f64;
-                let green_y = chrm.green.1.into_value() as f64;
-                let blue_x = chrm.blue.0.into_value() as f64;
-                let blue_y = chrm.blue.1.into_value() as f64;
+            return if let Some(chrm) = info.chromaticities {
+                let white_x = chrm.white_x as f64 / 100_000.0;
+                let white_y = chrm.white_y as f64 / 100_000.0;
+                let red_x = chrm.red_x as f64 / 100_000.0;
+                let red_y = chrm.red_y as f64 / 100_000.0;
+                let green_x = chrm.green_x as f64 / 100_000.0;
+                let green_y = chrm.green_y as f64 / 100_000.0;
+                let blue_x = chrm.blue_x as f64 / 100_000.0;
+                let blue_y = chrm.blue_y as f64 / 100_000.0;
 
-                // Reject degenerate chromaticities: NaN, infinity, or y=0 (division
-                // by zero in XYZ conversion via X = x*Y/y, Z = (1-x-y)*Y/y)
                 let all_finite = [white_x, white_y, red_x, red_y, green_x, green_y, blue_x, blue_y]
                     .iter()
                     .all(|v| v.is_finite());
@@ -115,10 +107,6 @@ impl SourceProfile {
                     return SourceProfile::Srgb;
                 }
 
-                // If gamma is neutral and primaries match sRGB, this is effectively
-                // sRGB — no transform needed. The pure gamma 2.2 TRC differs from
-                // sRGB TRC (which has a linear toe), so skipping the transform avoids
-                // introducing unnecessary rounding error for dark values.
                 if is_neutral_gamma(gamma_val)
                     && is_srgb_primaries([
                         white_x, white_y, red_x, red_y, green_x, green_y, blue_x, blue_y,
@@ -139,20 +127,9 @@ impl SourceProfile {
                     }
                 }
             } else if honor_gama_only {
-                // gAMA without cHRM: primaries are device-dependent per PNG spec.
-                // Chrome (Skia) and Firefox both treat "neutral" gamma (≈1/2.2, i.e.
-                // sRGB encoding gamma) as sRGB with no transform. Only non-neutral
-                // gamma values (e.g. 1.0 for linear) need an actual transform.
-                //
-                // Neutral gamma check: if gamma * 2.2 is within ±0.05 of 1.0,
-                // the decode exponent is ≈1.0 → no-op. Matches Chrome's threshold
-                // (crbug.com/388025081).
                 if is_neutral_gamma(gamma_val) {
                     SourceProfile::Srgb
                 } else {
-                    // Non-neutral gamma without cHRM: assume sRGB primaries
-                    // (D65 white, BT.709). Critical for gAMA=1.0 (linear) which
-                    // would otherwise display with incorrect brightness.
                     SourceProfile::GammaPrimaries {
                         gamma: gamma_val,
                         white_x: 0.3127,
@@ -166,7 +143,6 @@ impl SourceProfile {
                     }
                 }
             } else {
-                // Legacy behavior: gAMA without cHRM is ignored (treated as sRGB).
                 SourceProfile::Srgb
             };
         }

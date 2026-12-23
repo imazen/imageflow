@@ -215,7 +215,7 @@ impl<'a> Engine<'a> {
 
             if let Some((io_id, commands)) = result_value {
                 for c in commands {
-                    self.c.tell_decoder(io_id, c.to_owned()).unwrap();
+                    self.c.tell_decoder(io_id, c.to_owned()).map_err(|e| e.at(here!()))?;
                 }
             }
         }
@@ -589,36 +589,48 @@ impl<'a> Engine<'a> {
         encodes
     }
 
-    pub fn collect_augmented_encode_results(&mut self, io: &[s::IoObject]) -> Vec<s::EncodeResult> {
-        self.collect_encode_results()
-            .into_iter()
-            .map(|r: s::EncodeResult| {
-                if r.bytes == s::ResultBytes::Elsewhere {
-                    let obj: &s::IoObject = io.iter().find(|obj| obj.io_id == r.io_id).unwrap(); //There's gotta be one
-                    let bytes = match obj.io {
-                        s::IoEnum::Filename(ref str) => {
-                            s::ResultBytes::PhysicalFile(str.to_owned())
-                        }
-                        s::IoEnum::OutputBase64 => {
-                            let bytes = self
-                                .c
-                                .take_output_buffer(r.io_id)
-                                .map_err(|e| e.at(here!()))
-                                .unwrap();
-                            use base64::Engine;
-                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-
-                            s::ResultBytes::Base64(b64)
-                        }
-                        _ => s::ResultBytes::Elsewhere,
-                    };
-                    s::EncodeResult { bytes, ..r }
-                } else {
-                    r
-                }
-            })
-            .collect::<Vec<s::EncodeResult>>()
+    pub fn collect_augmented_encode_results(
+        &mut self,
+        io: &[s::IoObject],
+    ) -> Result<Vec<s::EncodeResult>> {
+        let encodes = self.collect_encode_results();
+        augment_encode_results(self.c, encodes, io)
     }
+}
+
+pub(crate) fn augment_encode_results(
+    c: &mut Context,
+    encodes: Vec<s::EncodeResult>,
+    io: &[s::IoObject],
+) -> Result<Vec<s::EncodeResult>> {
+    encodes
+        .into_iter()
+        .map(|r: s::EncodeResult| {
+            if r.bytes == s::ResultBytes::Elsewhere {
+                let obj: &s::IoObject =
+                    io.iter().find(|obj| obj.io_id == r.io_id).ok_or_else(|| {
+                        nerror!(
+                            ErrorKind::IoIdNotFound,
+                            "Encoded io_id {} missing from job io list",
+                            r.io_id
+                        )
+                    })?;
+                let bytes = match obj.io {
+                    s::IoEnum::Filename(ref str) => s::ResultBytes::PhysicalFile(str.to_owned()),
+                    s::IoEnum::OutputBase64 => {
+                        let bytes = c.take_output_buffer(r.io_id).map_err(|e| e.at(here!()))?;
+                        use base64::Engine;
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                        s::ResultBytes::Base64(b64)
+                    }
+                    _ => s::ResultBytes::Elsewhere,
+                };
+                Ok(s::EncodeResult { bytes, ..r })
+            } else {
+                Ok(r)
+            }
+        })
+        .collect()
 }
 impl<'a> OpCtxMut<'a> {
     pub fn graph_to_str(&mut self) -> Result<String> {

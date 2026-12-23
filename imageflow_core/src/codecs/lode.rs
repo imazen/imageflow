@@ -5,7 +5,6 @@ use crate::io::IoProxy;
 use crate::codecs::NamedEncoders::LodePngEncoder;
 use crate::graphics::bitmaps::BitmapKey;
 use crate::{Context, ErrorKind, FlowError, Result};
-use flate2::Compression;
 use imageflow_types::{Color, PixelFormat};
 use lodepng::{CompressSettings, DecompressSettings};
 use std::cell::RefCell;
@@ -78,7 +77,8 @@ pub fn write_png<T: AsRef<std::path::Path>>(
     path: T,
     window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
 ) -> Result<()> {
-    let file = std::fs::File::create(path).map_err(|e| nerror!(ErrorKind::InvalidOperation))?;
+    let file = std::fs::File::create(path)
+        .map_err(|e| nerror!(ErrorKind::InvalidOperation, "Failed to create PNG file: {}", e))?;
 
     LodepngEncoder::write_png_auto(file, window, None).map_err(|e| e.at(here!()))?;
     Ok(())
@@ -148,14 +148,14 @@ impl LodepngEncoder {
         lode.info_raw_mut().set_bitdepth(8);
 
         if use_highest_compression.unwrap_or(false) {
-            lode.set_custom_zlib(Some(zlib_compressor_9), std::ptr::null());
+            lode.set_custom_zlib(Some(zlib_compressor_high), std::ptr::null());
         } else {
-            lode.set_custom_zlib(Some(zlib_compressor_6), std::ptr::null());
+            lode.set_custom_zlib(Some(zlib_compressor_balanced), std::ptr::null());
         }
 
-        let png = lode.encode(pixels, width, height)?;
+        let png = lode.encode(pixels, width, height).map_err(|e| FlowError::from(e).at(here!()))?;
 
-        writer.write_all(&png).map_err(FlowError::from_encoder)?;
+        writer.write_all(&png).map_err(|e| FlowError::from_encoder(e).at(here!()))?;
         Ok(())
     }
 
@@ -170,8 +170,8 @@ impl LodepngEncoder {
         let mut lode = lodepng::Encoder::new();
 
         for &c in pal {
-            lode.info_raw_mut().palette_add(c)?;
-            lode.info_png_mut().color.palette_add(c)?;
+            lode.info_raw_mut().palette_add(c).map_err(|e| FlowError::from(e).at(here!()))?;
+            lode.info_png_mut().color.palette_add(c).map_err(|e| FlowError::from(e).at(here!()))?;
         }
 
         lode.info_raw_mut().colortype = lodepng::ColorType::PALETTE;
@@ -183,45 +183,39 @@ impl LodepngEncoder {
         lode.set_filter_strategy(lodepng::FilterStrategy::ZERO, false);
 
         if use_highest_compression.unwrap_or(false) {
-            lode.set_custom_zlib(Some(zlib_compressor_9), std::ptr::null());
+            lode.set_custom_zlib(Some(zlib_compressor_high), std::ptr::null());
         } else {
-            lode.set_custom_zlib(Some(zlib_compressor_6), std::ptr::null());
+            lode.set_custom_zlib(Some(zlib_compressor_balanced), std::ptr::null());
         }
 
-        let png = lode.encode(pixels, width, height)?;
+        let png = lode.encode(pixels, width, height).map_err(|e| FlowError::from(e).at(here!()))?;
 
-        writer.write_all(&png).map_err(FlowError::from_encoder)?;
+        writer.write_all(&png).map_err(|e| FlowError::from_encoder(e).at(here!()))?;
         Ok(())
     }
 }
 
-fn zlib_compressor_6(
+fn zlib_compressor_balanced(
     input: &[u8],
     output: &mut dyn std::io::Write,
-    context: &CompressSettings,
+    _context: &CompressSettings,
 ) -> std::result::Result<(), lodepng::Error> {
-    zlib_compressor(input, output, context, 6)
+    zlib_compressor(input, output, zenflate::CompressionLevel::balanced())
 }
-fn zlib_compressor_9(
+fn zlib_compressor_high(
     input: &[u8],
     output: &mut dyn std::io::Write,
-    context: &CompressSettings,
+    _context: &CompressSettings,
 ) -> std::result::Result<(), lodepng::Error> {
-    zlib_compressor(input, output, context, 9)
+    zlib_compressor(input, output, zenflate::CompressionLevel::high())
 }
 fn zlib_compressor(
     input: &[u8],
     output: &mut dyn std::io::Write,
-    context: &CompressSettings,
-    zlib_level: u32,
+    level: zenflate::CompressionLevel,
 ) -> std::result::Result<(), lodepng::Error> {
-    let mut compress =
-        flate2::write::ZlibEncoder::new(output, flate2::Compression::new(zlib_level));
-    if let Err(e) = compress.write_all(input) {
-        return Err(lodepng::Error::new(1008));
-    }
-    if let Err(e) = compress.finish() {
-        return Err(lodepng::Error::new(1009));
-    }
+    let compressed =
+        zenflate::zlib_compress(input, level).map_err(|_| lodepng::Error::new(1008))?;
+    output.write_all(&compressed).map_err(|_| lodepng::Error::new(1009))?;
     Ok(())
 }

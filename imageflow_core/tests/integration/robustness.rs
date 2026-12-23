@@ -592,76 +592,80 @@ fn test_gif_oob_palette_in_pixels() {
 }
 
 // =============================================================================
-// GIF frame buffer sizing (crash repro + the guard it exists for)
+// GIF frame bounds and buffer sizing (zengif strict frame consistency)
 // =============================================================================
 
-// `gif::Reader::buffer_size()` is derived from the *frame's* image descriptor,
-// not from the logical screen descriptor, and the two are unrelated in a crafted
-// file. Sizing the reusable frame buffer as `screen_w * screen_h` and then
-// slicing it to `buffer_size()` therefore panicked on out-of-range slice
-// indices for any frame larger than the screen (fixed in b2808b73). The tests
-// below drive each branch of the replacement: allocate at `required`, grow to
-// `required` when a later frame needs more, and refuse anything over 16 MP.
+// `zengif` enforces strict logical-screen and frame-descriptor bounds checking
+// before allocating any frame decode buffer: a zero-dimension logical screen is
+// rejected at probe time, and any frame whose descriptor exceeds the logical
+// screen is rejected with `frame descriptor is out-of-bounds` before allocation
+// (both for directly decoded frames and for frames skipped/composited on the way
+// to a requested frame).
 
 /// The committed crash repro: a 34-byte GIF87a whose logical screen is 0 x 256
-/// but whose image descriptor declares a 65535 x 65519 frame at (18746, 65535).
-/// 65535 * 65519 = 4,293,787,665 bytes, so the 16 MP cap is what stops it.
+/// and whose image descriptor declares a 65535 x 65519 frame at (18746, 65535).
+/// `zengif` rejects the zero-width logical screen immediately during probe.
 #[test]
 fn test_gif_frame_buffer_oob() {
     let message = expect_gif_error(
         run_gif_crash_repro("gif_frame_buffer_oob.gif"),
-        ErrorKind::SizeLimitExceeded,
+        ErrorKind::GifDecodingError,
     );
     assert!(
-        message.contains("GIF frame buffer_size 4293787665 exceeds 16MP limit"),
+        message.contains("invalid logical screen descriptor"),
         "unexpected error message: {}",
         message
     );
 }
 
-/// A frame larger than the logical screen, well under the 16 MP cap: the buffer
-/// must be allocated at the frame's size, and `Screen::blit` clips to the canvas.
+/// A frame whose descriptor exceeds the logical screen is rejected by `zengif`
+/// before allocating a frame buffer.
 #[test]
-fn test_gif_frame_larger_than_logical_screen_decodes() {
+fn test_gif_frame_larger_than_logical_screen_rejected() {
     let mut gif = craft_gif_header(4, 4, 256);
     craft_gif_frame(&mut gif, 64, 64, Some(&craft_pixels(64, 64)));
     gif.push(0x3B);
 
-    expect_gif_size(run_gif_decode_encode(&gif, None), 4, 4);
+    let message = expect_gif_error(run_gif_decode_encode(&gif, None), ErrorKind::GifDecodingError);
+    assert!(
+        message.contains("frame descriptor is out-of-bounds"),
+        "unexpected error message: {}",
+        message
+    );
 }
 
-/// A small frame followed by a larger one. The buffer is allocated for the first
-/// frame, so the second has to grow it before use.
+/// A small frame followed by a larger frame within the logical screen: frame 0
+/// is composited first, then frame 1 requires a larger decode buffer.
 #[test]
 fn test_gif_frame_buffer_grows_between_frames() {
-    let mut gif = craft_gif_header(4, 4, 256);
+    let mut gif = craft_gif_header(64, 64, 256);
     craft_gif_frame(&mut gif, 4, 4, Some(&craft_pixels(4, 4)));
     craft_gif_frame(&mut gif, 64, 64, Some(&craft_pixels(64, 64)));
     gif.push(0x3B);
 
     // Selecting frame 1 composites frame 0 first, so both frames go through the
-    // buffer: the small one allocates it, the large one must resize it.
-    expect_gif_size(run_gif_decode_encode(&gif, Some(1)), 4, 4);
+    // decoder: the small frame first, then the larger full-screen frame.
+    expect_gif_size(run_gif_decode_encode(&gif, Some(1)), 64, 64);
 }
 
-/// A frame declaring 5000 x 5000 = 25,000,000 bytes, over the 16 MP cap. No
-/// pixel data is needed — the cap is checked before anything is decoded.
+/// A 5000 x 5000 frame declared on a 4 x 4 logical screen (no pixel data):
+/// `zengif` rejects the out-of-bounds descriptor before allocating a buffer.
 #[test]
 fn test_gif_frame_buffer_size_cap_rejects_oversized_frame() {
     let mut gif = craft_gif_header(4, 4, 256);
     craft_gif_frame(&mut gif, 5000, 5000, None);
     gif.push(0x3B);
 
-    let message = expect_gif_error(run_gif_decode_encode(&gif, None), ErrorKind::SizeLimitExceeded);
+    let message = expect_gif_error(run_gif_decode_encode(&gif, None), ErrorKind::GifDecodingError);
     assert!(
-        message.contains("GIF frame buffer_size 25000000 exceeds 16MP limit"),
+        message.contains("frame descriptor is out-of-bounds"),
         "unexpected error message: {}",
         message
     );
 }
 
-/// The cap also has to hold for frames that are only composited on the way to a
-/// requested frame, which is a separate copy of the check.
+/// The bounds check also rejects oversized frames that are skipped/composited on
+/// the way to a later requested frame.
 #[test]
 fn test_gif_frame_buffer_size_cap_applies_to_skipped_frames() {
     let mut gif = craft_gif_header(4, 4, 256);
@@ -670,9 +674,9 @@ fn test_gif_frame_buffer_size_cap_applies_to_skipped_frames() {
     gif.push(0x3B);
 
     let message =
-        expect_gif_error(run_gif_decode_encode(&gif, Some(1)), ErrorKind::SizeLimitExceeded);
+        expect_gif_error(run_gif_decode_encode(&gif, Some(1)), ErrorKind::GifDecodingError);
     assert!(
-        message.contains("GIF frame buffer_size 25000000 exceeds 16MP limit"),
+        message.contains("frame descriptor is out-of-bounds"),
         "unexpected error message: {}",
         message
     );
@@ -747,7 +751,6 @@ fn test_png_icc_lifetime() {
          output, which means the embedded ICC profile was never applied"
     );
 }
-
 // =============================================================================
 // ExecutionSecurity::allow_io_filename (H-1) tests
 // =============================================================================
@@ -823,5 +826,114 @@ fn test_io_filename_allowed_when_explicitly_opted_in() {
     assert!(
         !format!("{err:?}").contains("allow_io_filename"),
         "opted-in Context must pass the Filename gate, got: {err:?}"
+    );
+}
+
+#[test]
+fn test_webp_physical_file_output_is_finalized_and_flushed() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("webp_file_finalize");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out_path = dir.join("out.webp");
+    let _ = std::fs::remove_file(&out_path);
+
+    let mut ctx = create_context();
+    ctx.set_allow_io_filename(true);
+    let job = s::Build001 {
+        builder_config: None,
+        io: vec![s::IoEnum::Filename(out_path.to_string_lossy().into_owned()).into_output(1)],
+        framewise: s::Framewise::Steps(vec![
+            s::Node::CreateCanvas {
+                w: 16,
+                h: 16,
+                format: s::PixelFormat::Bgra32,
+                color: s::Color::Srgb(s::ColorSrgb::Hex("2266AAFF".to_owned())),
+            },
+            s::Node::Encode { io_id: 1, preset: s::EncoderPreset::WebPLossy { quality: 80.0 } },
+        ]),
+    };
+    ctx.build_1(job).expect("WebP encode to physical file must succeed");
+
+    // Must already be finalized and flushed on disk BEFORE ctx is dropped.
+    let bytes = std::fs::read(&out_path).expect("output WebP file must exist");
+    assert!(
+        bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
+        "expected finalized WebP RIFF/WEBP bytes on disk, got {} bytes",
+        bytes.len()
+    );
+    let _ = std::fs::remove_file(&out_path);
+}
+
+#[test]
+fn test_webp_base64_output_is_finalized_without_panic() {
+    let mut ctx = create_context();
+    let job = s::Build001 {
+        builder_config: None,
+        io: vec![s::IoEnum::OutputBase64.into_output(1)],
+        framewise: s::Framewise::Steps(vec![
+            s::Node::CreateCanvas {
+                w: 16,
+                h: 16,
+                format: s::PixelFormat::Bgra32,
+                color: s::Color::Srgb(s::ColorSrgb::Hex("2266AAFF".to_owned())),
+            },
+            s::Node::Encode { io_id: 1, preset: s::EncoderPreset::WebPLossy { quality: 80.0 } },
+        ]),
+    };
+    let payload = ctx.build_1(job).expect("WebP encode to OutputBase64 must succeed");
+    let s::ResponsePayload::BuildResult(res) = payload else {
+        panic!("expected BuildResult");
+    };
+    assert_eq!(res.encodes.len(), 1);
+    let s::ResultBytes::Base64(ref b64) = res.encodes[0].bytes else {
+        panic!("expected Base64 result bytes");
+    };
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).expect("valid base64");
+    assert!(
+        bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
+        "expected finalized WebP bytes from Base64, got {} bytes",
+        bytes.len()
+    );
+}
+
+#[test]
+fn test_animated_gif_corrupt_second_frame_is_not_silently_truncated() {
+    // Valid 2-frame GIF where frame 1 succeeds and frame 2 has an invalid LZW min_code_size (99),
+    // which triggers a decode error during lookahead after frame 1.
+    let mut gif = Vec::new();
+    gif.extend_from_slice(b"GIF89a");
+    gif.extend_from_slice(&2u16.to_le_bytes()); // canvas w=2
+    gif.extend_from_slice(&2u16.to_le_bytes()); // canvas h=2
+    gif.push(0x80); // GCT flag, size=2 entries
+    gif.push(0); // bg
+    gif.push(0); // aspect
+    gif.extend_from_slice(&[0, 0, 0, 255, 255, 255]); // 2-color GCT
+                                                      // Frame 1 GCE
+    gif.extend_from_slice(&[0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00]);
+    // Frame 1 image descriptor (2x2 at 0,0) + valid LZW data (min_code_size=2, 4 pixels of 0)
+    gif.extend_from_slice(&[0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0]);
+    gif.extend_from_slice(&[0x02, 0x02, 0x44, 0x01, 0x00]);
+    // Frame 2 GCE
+    gif.extend_from_slice(&[0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00]);
+    // Frame 2 image descriptor (2x2 at 0,0) + invalid LZW min_code_size=99 (> 8)
+    gif.extend_from_slice(&[0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0]);
+    gif.extend_from_slice(&[99, 0x02, 0x44, 0x01, 0x00]);
+    gif.push(0x3B);
+
+    let mut ctx = create_context();
+    let job = s::Build001 {
+        builder_config: None,
+        io: vec![s::IoEnum::ByteArray(gif).into_input(0), s::IoEnum::OutputBuffer.into_output(1)],
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode { io_id: 1, preset: s::EncoderPreset::Gif },
+        ]),
+    };
+    let err =
+        ctx.build_1(job).expect_err("corrupt frame 2 must not silently succeed as 1-frame GIF");
+    assert_eq!(
+        err.kind,
+        ErrorKind::GifDecodingError,
+        "expected GifDecodingError for corrupt frame 2, got: {err:?}"
     );
 }

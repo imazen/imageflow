@@ -18,9 +18,9 @@ resolver = "2"
 debug = true
 split-debuginfo = "packed"
 strip = true
-lto = true
+lto = "thin"
 # enable on musl: strip = true
-# enable on musl: lto = true
+# enable on musl: lto = "thin"
 
 # RIAPI Tests take 600ms each at 0, 200ms each at 1, 36ms each at 2, 26ms each at 3
 [profile.test]
@@ -29,16 +29,6 @@ opt-level = 2
 [patch.crates-io]
 #  libwebp-sys = { git = "https://github.com/imazen/libwebp-sys" }
 libpng-sys = { git = "https://github.com/imazen/rust-libpng-sys" }
-# zencodec 0.1.24 (AllocPreference + estimate_decode_resources) resolves from
-# crates.io — published 2026-06-21; the temporary local path ref is no longer needed.
-# zenpixels 0.2.14 (published — CMYK plumbing landed) resolves from crates.io;
-# its old main-patch was removed. zenjpeg github main until CMYK8 is published.
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", branch = "main" }
-zenyuv = { git = "https://github.com/imazen/zenjpeg", branch = "main" }
-# Local zenwebp with push_frame stride fix for strided input (imageflow
-# bitmaps are SIMD-aligned with stride > width*bpp).
-zenwebp = { git = "https://github.com/imazen/zenwebp", branch = "main" }
-# zenresize 0.3.0 published to crates.io (fused decode+premultiply, linear-srgb 0.6.11 threshold fix)
 # load_image.git = "https://gitlab.com/lilith6/load_image.git"
 # TODO(rgb-0.8.91): Uncomment when rgb 0.8.91+ is published to crates.io
 # This enables: root-level BGR8/BGRA8/RGB8/RGBA8 exports, Gray_v09 compat type,

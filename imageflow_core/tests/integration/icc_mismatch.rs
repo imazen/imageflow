@@ -30,12 +30,68 @@ fn embed_icc_in_jpeg(jpeg: &[u8], icc: &[u8]) -> Vec<u8> {
     out
 }
 
-fn encode_jpeg(samples: &[u8], color: image::ExtendedColorType) -> Vec<u8> {
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
-        .encode(samples, WIDTH, HEIGHT, color)
+fn encode_jpeg_rgb(samples: &[u8]) -> Vec<u8> {
+    #[cfg(feature = "zen-codecs")]
+    {
+        let config = zenjpeg::encoder::EncoderConfig::ycbcr(
+            90.0,
+            zenjpeg::encoder::ChromaSubsampling::Quarter,
+        );
+        let mut enc = config
+            .encode_from_bytes(WIDTH, HEIGHT, zenjpeg::encoder::PixelLayout::Rgb8Srgb)
+            .unwrap();
+        enc.push_packed(samples, enough::Unstoppable).unwrap();
+        enc.finish().unwrap()
+    }
+    #[cfg(not(feature = "zen-codecs"))]
+    {
+        // Encode via imageflow itself when zenjpeg isn't enabled.
+        let mut ctx = Context::create().unwrap();
+        ctx.add_output_buffer(0).unwrap();
+        let mut bgra = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+        for rgb in samples.as_chunks::<3>().0 {
+            bgra.extend_from_slice(&[rgb[2], rgb[1], rgb[0], 255]);
+        }
+        let png = encode_raw_bgra_png(&bgra, WIDTH, HEIGHT);
+        ctx.add_input_vector(1, png).unwrap();
+        let steps = vec![
+            imageflow_types::Node::Decode { io_id: 1, commands: None },
+            imageflow_types::Node::Encode {
+                io_id: 0,
+                preset: imageflow_types::EncoderPreset::Mozjpeg {
+                    quality: Some(90),
+                    progressive: Some(false),
+                    matte: None,
+                },
+            },
+        ];
+        ctx.execute_1(imageflow_types::Execute001 {
+            job_options: None,
+            graph_recording: None,
+            security: None,
+            framewise: imageflow_types::Framewise::Steps(steps),
+        })
         .unwrap();
-    jpeg
+        ctx.take_output_buffer(0).unwrap()
+    }
+}
+
+#[cfg(feature = "zen-codecs")]
+fn encode_jpeg_gray(samples: &[u8]) -> Vec<u8> {
+    let config = zenjpeg::encoder::EncoderConfig::grayscale(90.0);
+    let mut enc =
+        config.encode_from_bytes(WIDTH, HEIGHT, zenjpeg::encoder::PixelLayout::Gray8Srgb).unwrap();
+    enc.push_packed(samples, enough::Unstoppable).unwrap();
+    enc.finish().unwrap()
+}
+
+#[cfg(not(feature = "zen-codecs"))]
+fn encode_raw_bgra_png(bgra: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(bgra.len());
+    for px in bgra.as_chunks::<4>().0 {
+        rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+    }
+    lodepng::encode32(&rgba, w as usize, h as usize).unwrap()
 }
 
 fn decoded_pixels(bytes: &[u8]) -> Vec<u8> {
@@ -62,12 +118,13 @@ fn cmyk_profile_on_ycbcr_jpeg_is_ignored() {
     let rgb: Vec<u8> = (0..HEIGHT)
         .flat_map(|y| (0..WIDTH).flat_map(move |x| [(x * 4) as u8, (y * 4) as u8, (x + y) as u8]))
         .collect();
-    assert_profile_is_ignored(&encode_jpeg(&rgb, image::ExtendedColorType::Rgb8));
+    assert_profile_is_ignored(&encode_jpeg_rgb(&rgb));
 }
 
+#[cfg(feature = "zen-codecs")]
 #[test]
 fn cmyk_profile_on_grayscale_jpeg_is_ignored() {
     let gray: Vec<u8> =
         (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x * 2 + y * 2) as u8)).collect();
-    assert_profile_is_ignored(&encode_jpeg(&gray, image::ExtendedColorType::L8));
+    assert_profile_is_ignored(&encode_jpeg_gray(&gray));
 }

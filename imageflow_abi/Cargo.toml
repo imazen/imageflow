@@ -5,7 +5,7 @@ authors = ["Lilith River <lilith@imazen.io>"]
 workspace = "../"
 build = "build.rs"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.100"
 exclude = [
     "CLAUDE.md",
     "CONTEXT-HANDOFF.md",
@@ -34,7 +34,6 @@ doctest = false
 libc = "0.2"
 imageflow_core = { path = "../imageflow_core", version = "*"}
 backtrace = "*"
-smallvec="*"
 base64="0.22"
 
 [build-dependencies]

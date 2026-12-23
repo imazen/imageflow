@@ -7,21 +7,34 @@ use crate::{Context, ErrorKind, FlowError, Result};
 use imageflow_types::PixelFormat;
 use std::io::Write;
 
+#[cfg(feature = "zen-codecs")]
+use zc::encode::Fidelity;
 use zc::encode::{DynAnimationFrameEncoder, DynEncoderConfig, EncodeOutput};
-use zc::StopToken;
-// Bare `Stop` / `StopToken` to thread per-call cancellation without qualification noise.
-use enough::Stop;
+use zc::how_far::StopOnly;
+use zc::time::FrameDuration;
+use zc::SharedPulse;
 
 use super::zen_decoder::{
-    build_pool, check_stage_memory, encode_limits_capped, install_pooled, run_pooled, ZenDecoder,
+    build_pool, check_stage_memory, encode_limits_capped, install_pooled, map_codec_error,
+    run_pooled, ZenDecoder,
 };
 
-/// Encoding strategy — native JPEG path for backward compat, zencodec for everything else.
+/// Encoding strategy — native JPEG path for backward compat, quantized PNG via
+/// zenquant+zenpng, zencodec dyn dispatch for everything else.
 enum EncodeMode {
-    /// Zencodec dyn dispatch (WebP, GIF, JXL, etc.)
+    /// Zencodec dyn dispatch (WebP, GIF, JXL, AVIF, lossless PNG, mozjpeg-rs, BMP)
     Zencodec(Box<dyn DynEncoderConfig>),
     /// Native zenjpeg streaming encoder (preserves exact output from old adapter)
+    #[cfg(feature = "zen-codecs")]
     NativeJpeg { config: zenjpeg::encoder::EncoderConfig },
+    /// Lossy quantized PNG via zenquant + zenpng (replaces imagequant + lodepng)
+    #[cfg(feature = "zen-codecs")]
+    ZenPngQuantized {
+        speed: Option<u8>,
+        quality: Option<u8>,
+        minimum_quality: Option<u8>,
+        max_deflate: Option<bool>,
+    },
 }
 
 /// Unified encoder for all zen codec formats.
@@ -42,9 +55,9 @@ pub struct ZenEncoder {
     // Cached max_threads-sized rayon pool, reused across animation frames + finish
     // so the codec's par_iter is bounded without re-spawning a pool per frame.
     thread_pool: Option<rayon::ThreadPool>,
-    // Cancellation token persisted at animation-encoder setup so the final
+    // Cancellation pulse persisted at animation-encoder setup so the final
     // finish() (in into_io, which has no Context) still honors cancellation.
-    stop_token: Option<StopToken>,
+    pulse: Option<SharedPulse>,
 }
 
 impl ZenEncoder {
@@ -65,10 +78,11 @@ impl ZenEncoder {
             preferred_extension,
             preferred_mime_type,
             thread_pool: None,
-            stop_token: None,
+            pulse: None,
         }
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_jpeg(
         c: &Context,
         io: IoProxy,
@@ -123,7 +137,7 @@ impl ZenEncoder {
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
-            stop_token: None,
+            pulse: None,
         })
     }
 
@@ -139,6 +153,7 @@ impl ZenEncoder {
     ///
     /// Quality scale is `Quality::ApproxMozjpeg` since libjpeg-turbo and mozjpeg
     /// share the same ~0–100 quality scale at the quantization-table level.
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_jpeg_libjpeg_turbo_style(
         c: &Context,
         io: IoProxy,
@@ -179,10 +194,11 @@ impl ZenEncoder {
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
-            stop_token: None,
+            pulse: None,
         })
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_webp(
         c: &Context,
         io: IoProxy,
@@ -197,14 +213,13 @@ impl ZenEncoder {
                 "The ZenWebP encoder has been disabled"
             ));
         }
-        use zc::encode::EncoderConfig as _;
         let lossless = lossless.unwrap_or(false);
         let config = if lossless {
             // Lossless "quality" is an effort/compression knob, not perceptual, so a
             // generic (ssim2) quality is meaningless here — keep the native value.
             zenwebp::zencodec::WebpEncoderConfig::lossless().with_quality(quality.unwrap_or(85.0))
         } else if let Some(gq) = generic_quality {
-            zenwebp::zencodec::WebpEncoderConfig::lossy().with_generic_quality(gq)
+            zenwebp::zencodec::WebpEncoderConfig::lossy().with_calibrated_quality(gq)
         } else {
             zenwebp::zencodec::WebpEncoderConfig::lossy().with_quality(quality.unwrap_or(85.0))
         };
@@ -224,6 +239,7 @@ impl ZenEncoder {
         ))
     }
 
+    #[cfg(feature = "gif")]
     pub(crate) fn create_gif(
         c: &Context,
         io: IoProxy,
@@ -246,6 +262,7 @@ impl ZenEncoder {
         ))
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_avif(
         c: &Context,
         io: IoProxy,
@@ -260,7 +277,6 @@ impl ZenEncoder {
                 "The ZenAvif encoder has been disabled"
             ));
         }
-        use zc::encode::EncoderConfig as _;
         let mut config = zenavif::AvifEncoderConfig::new();
         if lossless {
             config = config.with_lossless(true);
@@ -283,6 +299,7 @@ impl ZenEncoder {
         ))
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_mozjpeg_rs(
         c: &Context,
         io: IoProxy,
@@ -300,7 +317,7 @@ impl ZenEncoder {
         let q = quality.unwrap_or(85).min(100);
         let effort = if progressive.unwrap_or(true) { 2 } else { 1 };
         let config = mozjpeg_rs::MozjpegEncoderConfig::new()
-            .with_generic_quality(q as f32)
+            .with_fidelity(Fidelity::codec_quality(q as f32))
             .with_generic_effort(effort);
         // JPEG doesn't support alpha — always apply matte (default white)
         let matte = Some(matte.unwrap_or(imageflow_types::Color::Srgb(
@@ -309,6 +326,7 @@ impl ZenEncoder {
         Ok(Self::new_zencodec(Box::new(config), io, matte, false, "jpg", "image/jpeg"))
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_jxl(
         c: &Context,
         io: IoProxy,
@@ -324,21 +342,18 @@ impl ZenEncoder {
         }
         use zc::encode::EncoderConfig as _;
         let config = if lossless {
-            zenjxl::JxlEncoderConfig::new().with_lossless(true)
+            zenjxl::JxlEncoderConfig::new().with_fidelity(Fidelity::Lossless)
         } else if let Some(gq) = generic_quality {
-            // quality_profile → libjpeg-turbo-scale generic quality (zenjxl
-            // calibrates it to a native quality, then a butteraugli distance,
-            // internally).
-            zenjxl::JxlEncoderConfig::new().with_generic_quality(gq)
+            // quality_profile → calibrated quality via zencodec Fidelity.
+            zenjxl::JxlEncoderConfig::new().with_fidelity(Fidelity::codec_quality(gq))
         } else {
-            // Explicit distance: 0.0-25.0 → quality 0-100 (distance = (100-q) * 0.25)
-            let d = distance.unwrap_or(1.0);
-            let quality = (100.0 - d * 4.0).clamp(0.0, 100.0);
-            zenjxl::JxlEncoderConfig::new().with_generic_quality(quality)
+            let d = distance.unwrap_or(1.0).clamp(0.0, 25.0);
+            zenjxl::JxlEncoderConfig::new().with_distance(d)
         };
         Ok(Self::new_zencodec(Box::new(config), io, None, false, "jxl", "image/jxl"))
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_bmp(
         c: &Context,
         io: IoProxy,
@@ -354,9 +369,20 @@ impl ZenEncoder {
         Ok(Self::new_zencodec(Box::new(config), io, matte, false, "bmp", "image/bmp"))
     }
 
+    #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_png(
         c: &Context,
         io: IoProxy,
+        matte: Option<imageflow_types::Color>,
+    ) -> Result<Self> {
+        Self::create_png_with_deflate(c, io, None, matte)
+    }
+
+    #[cfg(feature = "zen-codecs")]
+    pub(crate) fn create_png_with_deflate(
+        c: &Context,
+        io: IoProxy,
+        max_deflate: Option<bool>,
         matte: Option<imageflow_types::Color>,
     ) -> Result<Self> {
         if !c.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::ZenPngEncoder) {
@@ -365,8 +391,47 @@ impl ZenEncoder {
                 "The ZenPng encoder has been disabled"
             ));
         }
-        let config = zenpng::PngEncoderConfig::new();
+        let mut config = zenpng::PngEncoderConfig::new();
+        if max_deflate == Some(true) {
+            config = config.with_compression(zenpng::Compression::High);
+        }
         Ok(Self::new_zencodec(Box::new(config), io, matte, false, "png", "image/png"))
+    }
+
+    /// Lossy quantized PNG encoder backed by Pure safe-Rust `zenquant` + `zenpng`.
+    ///
+    /// Mirrors `EncoderPreset::Pngquant` semantics:
+    /// - `minimum_quality == None | Some(0)`: always writes an 8-bit palette PNG via `zenquant`.
+    /// - `minimum_quality == Some(min_q > 0)`: checks `zenquant`'s MPE quality metric against the
+    ///   calibrated quality gate and falls back to exact lossless PNG if the quantized result
+    ///   does not meet `min_q`.
+    #[cfg(feature = "zen-codecs")]
+    pub(crate) fn create_png_quantized(
+        c: &Context,
+        io: IoProxy,
+        speed: Option<u8>,
+        quality: Option<u8>,
+        minimum_quality: Option<u8>,
+        max_deflate: Option<bool>,
+        matte: Option<imageflow_types::Color>,
+    ) -> Result<Self> {
+        if !c.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::ZenPngEncoder) {
+            return Err(nerror!(
+                ErrorKind::CodecDisabledError,
+                "The ZenPng encoder has been disabled"
+            ));
+        }
+        Ok(ZenEncoder {
+            mode: EncodeMode::ZenPngQuantized { speed, quality, minimum_quality, max_deflate },
+            io,
+            matte,
+            frame_enc: None,
+            supports_animation: false,
+            preferred_extension: "png",
+            preferred_mime_type: "image/png",
+            thread_pool: None,
+            pulse: None,
+        })
     }
 }
 
@@ -383,6 +448,14 @@ impl ZenEncoder {
     }
 }
 
+#[allow(clippy::infallible_destructuring_match, unreachable_patterns)]
+fn zencodec_config(mode: &EncodeMode) -> &dyn DynEncoderConfig {
+    match mode {
+        EncodeMode::Zencodec(config) => &**config,
+        _ => unreachable!("expected EncodeMode::Zencodec"),
+    }
+}
+
 impl Encoder for ZenEncoder {
     fn write_frame(
         &mut self,
@@ -394,12 +467,14 @@ impl Encoder for ZenEncoder {
         return_if_cancelled!(c);
 
         // Determine encoding path before borrowing any mutable state.
-        // Clone the JPEG config (cheap) or create the DynEncoder (releases borrow on self.mode).
+        // Clone the JPEG / quantized PNG config (cheap) or use DynEncoder.
+        #[cfg(feature = "zen-codecs")]
         let jpeg_config = match &self.mode {
             EncodeMode::NativeJpeg { config } => Some(config.clone()),
-            EncodeMode::Zencodec(_) => None,
+            _ => None,
         };
 
+        #[cfg(feature = "zen-codecs")]
         if let Some(config) = jpeg_config {
             // ── Native JPEG path ──
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
@@ -430,29 +505,37 @@ impl Encoder for ZenEncoder {
 
             let mut encoder =
                 config.encode_from_bytes(w as u32, h as u32, pixel_layout).map_err(|e| {
-                    FlowError::from_codec_error(ErrorKind::ImageEncodingError, "zenjpeg config", &e)
+                    FlowError::from_at_error(
+                        ErrorKind::ImageEncodingError,
+                        "zenjpeg config",
+                        e.inner(),
+                    )
                 })?;
 
             let stop = c.stop();
+            #[track_caller]
+            fn map_zenjpeg_error(ctx_str: &str, e: &zenjpeg::encoder::Error) -> FlowError {
+                let kind = if matches!(e.kind(), zenjpeg::encoder::ErrorKind::Cancelled(_)) {
+                    ErrorKind::OperationCancelled
+                } else {
+                    ErrorKind::ImageEncodingError
+                };
+                FlowError::from_at_error(kind, ctx_str, e.inner())
+            }
             if w * window.pixel_format().bytes() == src_stride {
-                encoder.push_packed(window.get_slice(), stop).map_err(|e| {
-                    FlowError::from_codec_error(ErrorKind::ImageEncodingError, "zenjpeg encode", &e)
-                })?;
+                encoder
+                    .push_packed(window.get_slice(), stop)
+                    .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
             } else {
                 for line in window.scanlines() {
-                    encoder.push_packed(line.row(), stop).map_err(|e| {
-                        FlowError::from_codec_error(
-                            ErrorKind::ImageEncodingError,
-                            "zenjpeg encode",
-                            &e,
-                        )
-                    })?;
+                    encoder
+                        .push_packed(line.row(), stop)
+                        .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
                 }
             }
 
-            let jpeg_bytes = encoder.finish().map_err(|e| {
-                FlowError::from_codec_error(ErrorKind::ImageEncodingError, "zenjpeg finish", &e)
-            })?;
+            let jpeg_bytes =
+                encoder.finish().map_err(|e| map_zenjpeg_error("zenjpeg finish", &e))?;
 
             if self.io.can_swap_output() {
                 self.io.swap_output_vec(jpeg_bytes);
@@ -469,6 +552,83 @@ impl Encoder for ZenEncoder {
                 bytes: ::imageflow_types::ResultBytes::Elsewhere,
                 preferred_extension: "jpg".to_owned(),
                 preferred_mime_type: "image/jpeg".to_owned(),
+            });
+        }
+
+        #[cfg(feature = "zen-codecs")]
+        if let EncodeMode::ZenPngQuantized { speed, quality, minimum_quality, max_deflate } =
+            self.mode
+        {
+            let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
+            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+
+            if let Some(ref matte) = self.matte {
+                bitmap.apply_matte(matte.clone()).map_err(|e| e.at(here!()))?;
+            }
+            bitmap.get_window_u8().unwrap().normalize_unused_alpha().map_err(|e| e.at(here!()))?;
+
+            let mut window = bitmap.get_window_bgra32().unwrap();
+            let (rgba_vec, w, h) = window.to_vec_rgba().map_err(|e| e.at(here!()))?;
+
+            let zq_quality = match speed {
+                Some(1..=2) => zenquant::Quality::Best,
+                Some(7..=10) => zenquant::Quality::Fast,
+                _ => zenquant::Quality::Balanced,
+            };
+            let target_q = quality.unwrap_or(100).min(100);
+            let min_q = minimum_quality.unwrap_or(0).min(target_q);
+
+            let mut quantizer = zenpng::ZenquantQuantizer::new()
+                .with_quality(zq_quality)
+                .with_compute_quality_metric(min_q > 0);
+            if target_q < 100 {
+                // Map 0..100 quality dial to approximate SSIMULACRA2 target for palette sizing.
+                let target_ssim2 = png_quality_to_ssim2(f32::from(target_q));
+                let cfg = quantizer.config().clone().with_target_ssim2(target_ssim2);
+                quantizer = zenpng::ZenquantQuantizer::from_config(cfg)
+                    .with_compute_quality_metric(min_q > 0);
+            }
+
+            let mut encode_config = zenpng::EncodeConfig::default();
+            if max_deflate == Some(true) {
+                encode_config = encode_config.with_compression(zenpng::Compression::High);
+            }
+
+            let stop = c.stop();
+            let img = imgref::Img::new(rgba_vec.as_slice(), w, h);
+            let png_bytes = run_pooled(c.security.max_threads, || {
+                if min_q > 0 {
+                    let gate = zenpng::QualityGate::MaxMpe(png_quality_to_mpe(f32::from(min_q)));
+                    zenpng::encode_auto(img, &encode_config, &quantizer, gate, None, stop, stop)
+                        .map(|r| r.data)
+                } else {
+                    zenpng::encode_indexed(img, &encode_config, &quantizer, None, stop, stop)
+                }
+            })
+            .map_err(|e| {
+                let kind = if matches!(e.error(), zenpng::PngError::Stopped(_)) {
+                    ErrorKind::OperationCancelled
+                } else {
+                    ErrorKind::ImageEncodingError
+                };
+                FlowError::from_at_error(kind, "zenpng quantized encode", &e)
+            })?;
+
+            if self.io.can_swap_output() {
+                self.io.swap_output_vec(png_bytes);
+            } else {
+                self.io
+                    .write_all(&png_bytes)
+                    .map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+            }
+
+            return Ok(EncodeResult {
+                w: w as i32,
+                h: h as i32,
+                io_id: self.io.io_id(),
+                bytes: ::imageflow_types::ResultBytes::Elsewhere,
+                preferred_extension: "png".to_owned(),
+                preferred_mime_type: "image/png".to_owned(),
             });
         }
 
@@ -500,12 +660,9 @@ impl Encoder for ZenEncoder {
         if let (EncodeMode::Zencodec(config), Some(policy)) =
             (&self.mode, c.security.mem_budget_policy.as_ref())
         {
-            let chars = zc::estimate::ImageCharacteristics::new(
-                w,
-                h,
-                zenpixels::PixelDescriptor::BGRA8_SRGB,
-            );
-            let mut env = zc::estimate::ComputeEnvironment::new();
+            let chars =
+                zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelFormat::BGRA8_SRGB);
+            let mut env = zc::estimate::ComputeEnvironment::host();
             if let Some(n) = c.security.max_threads {
                 env = env.with_cores(n as usize);
             }
@@ -523,31 +680,28 @@ impl Encoder for ZenEncoder {
 
         // Create frame encoder on first call for animation-capable formats
         if self.supports_animation && self.frame_enc.is_none() {
-            let config = match &self.mode {
-                EncodeMode::Zencodec(config) => config,
-                _ => unreachable!(),
-            };
+            let config = zencodec_config(&self.mode);
             let mut job = config.dyn_job();
-            job.set_stop(StopToken::new(c.cancellation_token()));
+            let shared_pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
+            job.set_pulse(shared_pulse.clone());
             if let Some(limits) = encode_limits_capped(&c.security, w, h) {
                 job.set_limits(limits);
             }
 
-            // Try to get loop count from decoder and set on the job
+            // Try to get loop count from decoder
             for io_id in decoder_io_ids {
                 if let Ok(mut codec) = c.get_codec(*io_id)
                     && let Ok(decoder) = codec.get_decoder()
                     && let Some(d) = decoder.as_any().downcast_ref::<ZenDecoder>()
+                    && let Some(lc) = d.get_loop_count()
                 {
-                    if let Some(lc) = d.get_loop_count() {
-                        job.set_loop_count(Some(lc));
-                    }
+                    job.set_loop_count(Some(lc));
                     break;
                 }
             }
 
             let frame_enc = job.into_animation_frame_encoder().map_err(|e| {
-                FlowError::from_codec_error(
+                map_codec_error(
                     ErrorKind::ImageEncodingError,
                     &format!("{} frame encoder create", self.preferred_extension),
                     &*e,
@@ -558,9 +712,9 @@ impl Encoder for ZenEncoder {
             // Bound this format's per-frame par_iter to max_threads — spawned once
             // and reused for every push_frame + the final finish().
             self.thread_pool = build_pool(c.security.max_threads);
-            // Persist a cancellation token so finish() (into_io has no Context)
+            // Persist a cancellation pulse so finish() (into_io has no Context)
             // can still honor cancellation, mirroring the per-frame push below.
-            self.stop_token = Some(StopToken::new(c.cancellation_token()));
+            self.pulse = Some(shared_pulse);
         }
 
         // Animation frame path.
@@ -576,22 +730,17 @@ impl Encoder for ZenEncoder {
         //     valid and highly compressible.
         //   - !native_alpha codecs (JPEG) discard alpha entirely; filling is
         //     wasted work.
-        // We don't set AlphaMode::Undefined/Opaque because zen codecs use
-        // exact-descriptor equality (desc == BGRA8_SRGB) and reject variants.
         if let Some(frame_enc) = self.frame_enc.as_mut() {
-            let config = match &self.mode {
-                EncodeMode::Zencodec(config) => config,
-                _ => unreachable!(),
-            };
+            let config = zencodec_config(&self.mode);
             let use_bgra =
-                config.supported_descriptors().contains(&zenpixels::PixelDescriptor::BGRA8_SRGB);
+                config.supported_pixel_formats().contains(&zenpixels::PixelFormat::BGRA8_SRGB);
             let needs_alpha_fill = make_opaque && config.capabilities().native_alpha();
-            let desc = if use_bgra {
+            let fmt = if use_bgra {
                 if needs_alpha_fill {
                     let _ =
                         garb::bytes::fill_alpha_bgra_strided(slice, w as usize, h as usize, stride);
                 }
-                zenpixels::PixelDescriptor::BGRA8_SRGB
+                zenpixels::PixelFormat::BGRA8_SRGB
             } else {
                 let _ = garb::bytes::bgra_to_rgba_inplace_strided(
                     slice, w as usize, h as usize, stride,
@@ -600,7 +749,7 @@ impl Encoder for ZenEncoder {
                     let _ =
                         garb::bytes::fill_alpha_rgba_strided(slice, w as usize, h as usize, stride);
                 }
-                zenpixels::PixelDescriptor::RGBA8_SRGB
+                zenpixels::PixelFormat::RGBA8_SRGB
             };
 
             let mut delay_ms = 100u32;
@@ -608,26 +757,25 @@ impl Encoder for ZenEncoder {
                 if let Ok(mut codec) = c.get_codec(*io_id)
                     && let Ok(decoder) = codec.get_decoder()
                     && let Some(d) = decoder.as_any().downcast_ref::<ZenDecoder>()
+                    && let Some(d) = d.last_frame_delay()
                 {
-                    if let Some(d) = d.last_frame_delay() {
-                        delay_ms = d as u32 * 10;
-                    }
+                    delay_ms = d as u32 * 10;
                     break;
                 }
             }
 
-            let ps = zenpixels::PixelSlice::new(slice, w, h, stride, desc)
-                .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "pixel slice error: {}", e))?;
+            let ps = zenpixels::PixelView::new(slice, w, h, stride, fmt).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
+            })?;
 
-            // Thread the per-call stop: animation frame encoders honor only this
-            // argument, not the job stop, so None would leave animated encode
-            // uncancellable.
+            // Thread the per-call pulse for animated frame cancellation.
             let stop = c.cancellation_token();
             install_pooled(&self.thread_pool, move || {
-                frame_enc.push_frame(ps, delay_ms, Some(&stop as &dyn Stop))
+                let pulse = StopOnly::borrowed(&stop);
+                frame_enc.push_frame(ps, FrameDuration::from_millis(delay_ms), Some(&pulse))
             })
             .map_err(|e| {
-                FlowError::from_codec_error(
+                map_codec_error(
                     ErrorKind::ImageEncodingError,
                     &format!("{} frame encode", self.preferred_extension),
                     &*e,
@@ -644,48 +792,46 @@ impl Encoder for ZenEncoder {
             });
         }
 
-        // Single-frame encode. Same descriptor negotiation and alpha rules as
+        // Single-frame encode. Same format negotiation and alpha rules as
         // the animation path above.
-        let config = match &self.mode {
-            EncodeMode::Zencodec(config) => config,
-            EncodeMode::NativeJpeg { .. } => unreachable!(),
-        };
+        let config = zencodec_config(&self.mode);
         let use_bgra =
-            config.supported_descriptors().contains(&zenpixels::PixelDescriptor::BGRA8_SRGB);
+            config.supported_pixel_formats().contains(&zenpixels::PixelFormat::BGRA8_SRGB);
         let needs_alpha_fill = make_opaque && config.capabilities().native_alpha();
-        let desc = if use_bgra {
+        let fmt = if use_bgra {
             if needs_alpha_fill {
                 let _ = garb::bytes::fill_alpha_bgra_strided(slice, w as usize, h as usize, stride);
             }
-            zenpixels::PixelDescriptor::BGRA8_SRGB
+            zenpixels::PixelFormat::BGRA8_SRGB
         } else {
             let _ =
                 garb::bytes::bgra_to_rgba_inplace_strided(slice, w as usize, h as usize, stride);
             if needs_alpha_fill {
                 let _ = garb::bytes::fill_alpha_rgba_strided(slice, w as usize, h as usize, stride);
             }
-            zenpixels::PixelDescriptor::RGBA8_SRGB
+            zenpixels::PixelFormat::RGBA8_SRGB
         };
 
         let mut job = config.dyn_job();
-        job.set_stop(StopToken::new(c.cancellation_token()));
+        job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
         if let Some(limits) = encode_limits_capped(&c.security, w, h) {
             job.set_limits(limits);
         }
         let encoder = job.into_encoder().map_err(|e| {
-            FlowError::from_codec_error(
+            map_codec_error(
                 ErrorKind::ImageEncodingError,
                 &format!("{} encoder create", self.preferred_extension),
                 &*e,
             )
         })?;
 
-        let ps = zenpixels::PixelSlice::new(slice, w, h, stride, desc)
-            .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "pixel slice error: {}", e))?;
+        let ps = zenpixels::PixelView::new(slice, w, h, stride, fmt).map_err(|e| {
+            FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
+        })?;
         // Bound the encoder's rayon parallelism to the job's max_threads.
         let output =
             run_pooled(c.security.max_threads, move || encoder.encode(ps)).map_err(|e| {
-                FlowError::from_codec_error(
+                map_codec_error(
                     ErrorKind::ImageEncodingError,
                     &format!("{} encode", self.preferred_extension),
                     &*e,
@@ -707,13 +853,13 @@ impl Encoder for ZenEncoder {
     fn into_io(self: Box<Self>) -> Result<IoProxy> {
         if let Some(frame_enc) = self.frame_enc {
             // Persisted at setup (into_io has no Context); honored by codecs that
-            // check the per-call stop during the final flush/encode.
-            let stop = self.stop_token.clone();
+            // check the per-call pulse during the final flush/encode.
+            let pulse = self.pulse.clone();
             let output = install_pooled(&self.thread_pool, move || {
-                frame_enc.finish(stop.as_ref().map(|s| s as &dyn Stop))
+                frame_enc.finish(pulse.as_ref().map(|p| p as &dyn zc::Pulse))
             })
             .map_err(|e| {
-                FlowError::from_codec_error(
+                map_codec_error(
                     ErrorKind::ImageEncodingError,
                     &format!("{} finish", self.preferred_extension),
                     &*e,
@@ -726,4 +872,70 @@ impl Encoder for ZenEncoder {
             Ok(self.io)
         }
     }
+}
+
+/// Calibrated quality (0–100) → MPE threshold matching `zenpng`'s internal calibration.
+#[cfg(feature = "zen-codecs")]
+fn png_quality_to_mpe(quality: f32) -> f32 {
+    const TABLE: [(f32, f32); 14] = [
+        (100.0, 0.000),
+        (99.0, 0.003),
+        (95.0, 0.007),
+        (90.0, 0.011),
+        (85.0, 0.015),
+        (80.0, 0.020),
+        (75.0, 0.026),
+        (70.0, 0.031),
+        (60.0, 0.037),
+        (50.0, 0.044),
+        (40.0, 0.052),
+        (30.0, 0.060),
+        (10.0, 0.085),
+        (0.0, 0.100),
+    ];
+    let q = quality.clamp(0.0, 100.0);
+    if q >= TABLE[0].0 {
+        return TABLE[0].1;
+    }
+    for pair in TABLE.windows(2) {
+        let (q_hi, m_hi) = pair[0];
+        let (q_lo, m_lo) = pair[1];
+        if q >= q_lo {
+            let t = (q_hi - q) / (q_hi - q_lo);
+            return m_hi + t * (m_lo - m_hi);
+        }
+    }
+    TABLE[TABLE.len() - 1].1
+}
+
+/// Calibrated quality (0–100) → approximate SSIMULACRA2 target for `zenquant`.
+#[cfg(feature = "zen-codecs")]
+fn png_quality_to_ssim2(quality: f32) -> f32 {
+    const TABLE: [(f32, f32); 12] = [
+        (0.0, 20.0),
+        (30.0, 59.2),
+        (40.0, 63.9),
+        (50.0, 68.4),
+        (60.0, 72.0),
+        (70.0, 75.3),
+        (75.0, 78.3),
+        (80.0, 81.2),
+        (85.0, 84.3),
+        (90.0, 87.7),
+        (95.0, 91.5),
+        (100.0, 96.5),
+    ];
+    let q = quality.clamp(0.0, 100.0);
+    if q <= TABLE[0].0 {
+        return TABLE[0].1;
+    }
+    for pair in TABLE.windows(2) {
+        let (q_lo, s_lo) = pair[0];
+        let (q_hi, s_hi) = pair[1];
+        if q <= q_hi {
+            let t = (q - q_lo) / (q_hi - q_lo);
+            return s_lo + t * (s_hi - s_lo);
+        }
+    }
+    TABLE[TABLE.len() - 1].1
 }

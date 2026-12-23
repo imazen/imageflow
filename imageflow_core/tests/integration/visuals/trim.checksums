@@ -14,6 +14,7 @@ tolerance zensim:99 (dissim 0.01)
 tolerance zensim:99 (dissim 0.01)
 = short-frog-4f72443cc0:sea  x86_64-avx512  @8ca16e2d  new-baseline
 ~ sheer-grain-9ff014ad22:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs short-frog-4f72443cc0:sea (zensim:97.99 (dissim 0.020), 19.0% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
+~ flat-dawn-e3d420e052:sea  x86_64-avx512  @28f838a1  auto-accepted vs short-frog-4f72443cc0:sea score=97.3 maxΔ=[1,1,1]
 
 ## test_trim_whitespace_with_padding_no_resize gray_bg
 tolerance zensim:99 (dissim 0.01)
