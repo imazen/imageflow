@@ -681,7 +681,7 @@ impl Encoder for ZenEncoder {
             } else {
                 0
             };
-            if let Some(policy) = c.security.mem_budget_policy.as_ref() {
+            if let Some(policy) = c.current_security().mem_budget_policy.as_ref() {
                 let est = zc::estimate::ResourceEstimate::unknown();
                 if let Err((name, limit, actual)) =
                     check_encode_stage_memory(policy, &est, w as u32, h as u32, extra_copy_bytes)
@@ -718,7 +718,7 @@ impl Encoder for ZenEncoder {
                 PixelFormat::Gray8 => zenjpeg::encoder::PixelLayout::Gray8Srgb,
             };
 
-            if c.security.max_threads != Some(1) {
+            if c.current_security().max_threads != Some(1) {
                 config = config.parallel(zenjpeg::encoder::ParallelEncoding::Auto);
             }
 
@@ -738,7 +738,7 @@ impl Encoder for ZenEncoder {
             let row_bytes = w * src_fmt.bytes();
             let packed_ref = private_matted.as_deref();
             let stop = c.cancellation_token();
-            let jpeg_bytes = run_pooled(c.security.max_threads, move || {
+            let jpeg_bytes = run_pooled(c.current_security().max_threads, move || {
                 let mut encoder =
                     config.encode_from_bytes(w as u32, h as u32, pixel_layout).map_err(|e| {
                         FlowError::from_at_error(
@@ -795,7 +795,7 @@ impl Encoder for ZenEncoder {
             let (w, h) = (window.w(), window.h());
             let src_stride = window.info().t_stride() as usize;
 
-            if let Some(policy) = c.security.mem_budget_policy.as_ref() {
+            if let Some(policy) = c.current_security().mem_budget_policy.as_ref() {
                 let est = zc::estimate::ResourceEstimate::unknown();
                 let copy_bytes = predicted_prepare_copy_bytes(
                     w,
@@ -858,7 +858,7 @@ impl Encoder for ZenEncoder {
 
             let stop = c.stop();
             let img = imgref::Img::new(rgba_pixels, w as usize, h as usize);
-            let png_bytes = run_pooled(c.security.max_threads, || {
+            let png_bytes = run_pooled(c.current_security().max_threads, || {
                 if min_q > 0 {
                     let gate = zenpng::QualityGate::MaxMpe(png_quality_to_mpe(f32::from(min_q)));
                     zenpng::encode_auto(img, &encode_config, &quantizer, gate, None, stop, stop)
@@ -906,12 +906,12 @@ impl Encoder for ZenEncoder {
 
         // Pre-flight encode memory gate: codec working-set estimate + source buffer + any private copy.
         if let (EncodeMode::Zencodec(config), Some(policy)) =
-            (&self.mode, c.security.mem_budget_policy.as_ref())
+            (&self.mode, c.current_security().mem_budget_policy.as_ref())
         {
             let chars =
                 zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelFormat::BGRA8_SRGB);
             let mut env = zc::estimate::ComputeEnvironment::host();
-            if let Some(n) = c.security.max_threads {
+            if let Some(n) = c.current_security().max_threads {
                 env = env.with_cores(n as usize);
             }
             let est = config.estimate_encode_resources(&chars, &env);
@@ -945,7 +945,7 @@ impl Encoder for ZenEncoder {
             let mut job = config.dyn_job();
             let shared_pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
             job.set_pulse(shared_pulse.clone());
-            if let Some(limits) = encode_limits_capped(&c.security, w, h) {
+            if let Some(limits) = encode_limits_capped(c.current_security(), w, h) {
                 job.set_limits(limits);
             }
 
@@ -972,7 +972,7 @@ impl Encoder for ZenEncoder {
             self.frame_enc = Some(frame_enc);
             // Bound this format's per-frame par_iter to max_threads — spawned once
             // and reused for every push_frame + the final finish().
-            self.thread_pool = build_pool(c.security.max_threads);
+            self.thread_pool = build_pool(c.current_security().max_threads);
             // Persist a cancellation pulse so finish() (into_io has no Context)
             // can still honor cancellation, mirroring the per-frame push below.
             self.pulse = Some(shared_pulse);
@@ -1066,7 +1066,7 @@ impl Encoder for ZenEncoder {
 
         let mut job = config.dyn_job();
         job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
-        if let Some(limits) = encode_limits_capped(&c.security, w, h) {
+        if let Some(limits) = encode_limits_capped(c.current_security(), w, h) {
             job.set_limits(limits);
         }
         let encoder = job.into_encoder().map_err(|e| {
@@ -1081,8 +1081,8 @@ impl Encoder for ZenEncoder {
             FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
         })?;
         // Bound the encoder's rayon parallelism to the job's max_threads.
-        let output =
-            run_pooled(c.security.max_threads, move || encoder.encode(ps)).map_err(|e| {
+        let output = run_pooled(c.current_security().max_threads, move || encoder.encode(ps))
+            .map_err(|e| {
                 map_codec_error(
                     ErrorKind::ImageEncodingError,
                     &format!("{} encode", self.preferred_extension),

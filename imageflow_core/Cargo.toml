@@ -78,12 +78,12 @@ utoipa = { version = "5.3.1", features = [], optional = true }
 schemars = { version = "1", features = ["derive"], optional = true }
 
 # --- Zen codec dependencies (pure safe-Rust, published crate versions) ---
+zc = { version = "0.2.0", package = "zencodec", features = ["std"] }
 zenjpeg = { version = "0.9.1", features = ["parallel", "zencodec"], optional = true }
 zengif = { version = "0.9.1", optional = true }
 zenwebp = { version = "0.5.2", optional = true }
 zenavif = { version = "0.2.0", features = ["encode"], optional = true }
 zenpixels = { version = "0.6.0", default-features = false, optional = true }
-zc = { version = "0.2.0", package = "zencodec", features = ["std"], optional = true }
 zenpng = { version = "0.2.1", features = ["zencodec"], optional = true }
 zenquant = { version = "0.2.1", optional = true }
 zenjxl = { version = "0.3.0", features = ["zencodec"], optional = true }
@@ -134,9 +134,9 @@ c-codecs = [
 ]
 # Pure safe-Rust BMP (DIB) decoding/encoding via zenbitmaps + the zencodec bridge.
 # On by default (issue #626): user-submitted "JPEG"s are sometimes bitmaps.
-bmp = ["dep:rayon", "dep:zenbitmaps", "dep:zenpixels", "dep:zc"]
+bmp = ["dep:rayon", "dep:zenbitmaps", "dep:zenpixels"]
 # Pure safe-Rust GIF decoding/encoding via zengif + the zencodec bridge.
-gif = ["dep:rayon", "dep:zengif", "dep:zenpixels", "dep:zc"]
+gif = ["dep:rayon", "dep:zengif", "dep:zenpixels"]
 # Pure safe-Rust codecs: zenjpeg, zenpng+zenquant, zenwebp, zengif, zenavif, zenjxl, mozjpeg-rs (no C deps)
 zen-codecs = [
     "bmp",
@@ -151,7 +151,6 @@ zen-codecs = [
     "dep:zenjxl",
     "dep:zenbitmaps",
     "dep:zenpixels",
-    "dep:zc",
     "dep:mozjpeg-rs",
 ]
 # Optional alternative pure-Rust CMS backend (`CmsBackend::Moxcms` and `CmsBackend::Both` comparison).

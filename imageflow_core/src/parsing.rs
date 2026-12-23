@@ -119,7 +119,7 @@ impl IoTranslator {
             // or `None`); only permitted when the trusted host explicitly opted
             // in via `Context::set_allow_io_filename(true)`.
             s::IoEnum::Filename(path) => {
-                if c.security.allow_io_filename != Some(true) {
+                if c.current_security().allow_io_filename != Some(true) {
                     return Err(nerror!(
                         ErrorKind::InvalidArgument,
                         "IoEnum::Filename is disabled by ExecutionSecurity::allow_io_filename. \
