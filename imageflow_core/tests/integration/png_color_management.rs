@@ -218,7 +218,7 @@ fn png3_decoder() -> NamedDecoders {
     {
         NamedDecoders::ZenPngDecoder
     }
-    #[cfg(all(not(feature = "zen-codecs"), feature = "c-codecs"))]
+    #[cfg(all(not(feature = "zen-codecs"), all(feature = "c-codecs", not(feature = "forbid-c"))))]
     {
         NamedDecoders::LibPngRsDecoder
     }
@@ -239,7 +239,7 @@ fn decode_enabled_with_commands(
         "zenpng",
         decode_to_rgba_with_commands(png, NamedDecoders::ZenPngDecoder, commands.clone()),
     ));
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     out.push((
         "libpng",
         decode_to_rgba_with_commands(png, NamedDecoders::LibPngRsDecoder, commands.clone()),

@@ -26,6 +26,10 @@ doc = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+c-codecs = ["imageflow_core/c-codecs"]
+forbid-c = ["imageflow_core/forbid-c"]
+
 [dependencies]
 imageflow_types = { path = "../imageflow_types", version = "*" }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }

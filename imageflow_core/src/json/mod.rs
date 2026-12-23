@@ -13,6 +13,22 @@ pub(crate) fn invoke_with_json_error(
     }
 }
 
+/// Like [`invoke_with_json_error`], but skips allocating a JSON error payload
+/// when the failure is an out-of-memory error (`e.kind.is_oom()`). Used by the
+/// C ABI (`imageflow_context_send_json`) so first-failure OOM never performs a
+/// secondary heap allocation to serialize a JSON error response.
+pub(crate) fn invoke_with_optional_json_error(
+    context: &mut Context,
+    endpoint: &str,
+    json: &[u8],
+) -> (Option<JsonResponse>, Result<()>) {
+    match endpoints::invoke(context, endpoint, json) {
+        Ok(response) => (Some(response), Ok(())),
+        Err(e) if e.kind.is_oom() => (None, Err(e)),
+        Err(e) => (Some(JsonResponse::from_flow_error(&e)), Err(e)),
+    }
+}
+
 pub fn invoke(context: &mut Context, endpoint: &str, json: &[u8]) -> Result<JsonResponse> {
     endpoints::invoke(context, endpoint, json)
 }
@@ -78,7 +94,12 @@ pub struct JsonResponse {
 impl JsonResponse {
     pub fn from_flow_error(err: &FlowError) -> JsonResponse {
         let message = format!("{}", err);
-        JsonResponse::fail_with_message(i64::from(err.category().http_status_code()), &message)
+        let details = err.to_error_details();
+        JsonResponse::fail_with_details(
+            i64::from(err.category().http_status_code()),
+            &message,
+            Some(details),
+        )
     }
 
     pub fn from_panic(err: &Box<dyn std::any::Any>) -> JsonResponse {
@@ -93,8 +114,13 @@ impl JsonResponse {
         }
     }
     pub fn success_with_payload(r: s::ResponsePayload) -> JsonResponse {
-        let r =
-            s::Response001 { success: true, code: 200, message: Some("OK".to_owned()), data: r };
+        let r = s::Response001 {
+            success: true,
+            code: 200,
+            message: Some("OK".to_owned()),
+            data: r,
+            error_details: None,
+        };
         JsonResponse {
             status_code: r.code,
             response_json: Cow::Owned(serde_json::to_vec_pretty(&r).unwrap()),
@@ -167,11 +193,20 @@ impl JsonResponse {
     }
 
     pub fn fail_with_message(code: i64, message: &str) -> JsonResponse {
+        Self::fail_with_details(code, message, None)
+    }
+
+    pub fn fail_with_details(
+        code: i64,
+        message: &str,
+        error_details: Option<s::json_messages::ErrorDetails>,
+    ) -> JsonResponse {
         let r = s::Response001 {
             success: false,
             code,
             message: Some(message.to_owned()),
             data: s::ResponsePayload::None,
+            error_details,
         };
         JsonResponse {
             status_code: r.code,

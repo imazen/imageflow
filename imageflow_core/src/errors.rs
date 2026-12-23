@@ -100,12 +100,13 @@ macro_rules! cancelled {
     };
 }
 
-/// Creates a FlowError of  ::ErrorKind::OperationCancelled with an optional message string
+/// Checks cooperative cancellation or wall-clock timeout on `$context` and
+/// returns the corresponding `FlowError` (`OperationCancelled` or `OperationTimedOut`).
 #[macro_export]
 macro_rules! return_if_cancelled {
     ($context:expr) => {{
-        if $context.stop().should_stop() {
-            return Err(cancelled!());
+        if let Err(reason) = $context.stop().check() {
+            return Err($crate::FlowError::from(reason).at(here!()));
         }
     }};
 }
@@ -170,6 +171,7 @@ pub enum ErrorKind {
     SizeLimitExceeded,
     InvalidBitmapType,
     OperationCancelled,
+    OperationTimedOut,
     Category(ErrorCategory),
 }
 impl CategorizedError for ErrorKind {
@@ -217,6 +219,7 @@ impl CategorizedError for ErrorKind {
                 ErrorCategory::IoError
             }
             ErrorKind::OperationCancelled => ErrorCategory::OperationCancelled,
+            ErrorKind::OperationTimedOut => ErrorCategory::OperationTimedOut,
             ErrorKind::Category(c) => c,
         }
     }
@@ -257,14 +260,16 @@ impl CodeLocation {
 
 /// The most widely-used error type. Preferred for its ability to store stack locations,
 /// map to ErrorCategories easily, and include structured information about the problematic
-/// operation node. 88 bytes, and allocation-free unless (a) a message is used, or (b) more than one
-/// stack location is recorded. No allocations ever occur if ErrorKind::AllocationFailed.
+/// operation node. Stays under 90 bytes, and allocation-free unless (a) a message is used,
+/// (b) more than one stack location is recorded, or (c) structured details are attached.
+/// No allocations ever occur if ErrorKind::AllocationFailed.
 #[derive(Clone, PartialEq)]
 pub struct FlowError {
     pub kind: ErrorKind,
     pub message: String,
     pub at: ::tinyvec::TinyVec<[CodeLocation; 1]>,
     pub node: Option<Box<crate::flow::definitions::NodeDebugInfo>>,
+    pub details: Option<Box<imageflow_types::json_messages::ErrorDetails>>,
 }
 
 impl From<::imageflow_helpers::colors::ParseColorError> for FlowError {
@@ -292,7 +297,7 @@ impl From<::imageflow_helpers::colors::ParseColorError> for FlowError {
     }
 }
 
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 impl From<::imagequant::liq_error> for FlowError {
     fn from(e: ::imagequant::liq_error) -> Self {
         FlowError::without_location(ErrorKind::QuantizationError, format!("pngquant: {}", e))
@@ -318,7 +323,7 @@ impl From<enough::StopReason> for FlowError {
                 FlowError::without_location(ErrorKind::OperationCancelled, String::new())
             }
             enough::StopReason::TimedOut => FlowError::without_location(
-                ErrorKind::OperationCancelled,
+                ErrorKind::OperationTimedOut,
                 "Operation timed out".to_string(),
             ),
             _ => FlowError::without_location(
@@ -341,6 +346,35 @@ impl FlowError {
         } else {
             FlowError::without_location(ErrorKind::EncodingIoError, format!("{:?}", e))
         }
+    }
+
+    pub fn with_details(mut self, details: imageflow_types::json_messages::ErrorDetails) -> Self {
+        if !self.kind.is_oom() {
+            self.details = Some(Box::new(details));
+        }
+        self
+    }
+
+    pub fn with_reason(self, reason: impl Into<String>) -> Self {
+        let mut d = self.to_error_details();
+        d.reason = Some(reason.into());
+        self.with_details(d)
+    }
+
+    pub fn to_error_details(&self) -> imageflow_types::json_messages::ErrorDetails {
+        if let Some(ref details) = self.details {
+            return (**details).clone();
+        }
+        let mut details = imageflow_types::json_messages::ErrorDetails::new(
+            self.category().to_imageflow_category_code(),
+        );
+        details.reason = match self.kind {
+            ErrorKind::OperationTimedOut => Some("timed_out".to_owned()),
+            ErrorKind::OperationCancelled => Some("cancelled".to_owned()),
+            ErrorKind::CodecDisabledError => Some("codec_denied".to_owned()),
+            _ => None,
+        };
+        details
     }
     pub fn from_decoder(e: ::std::io::Error) -> Self {
         if e.kind() == ::std::io::ErrorKind::InvalidInput {
@@ -451,10 +485,15 @@ impl FlowError {
 fn test_stop_reason_to_flow_error() {
     let err: FlowError = enough::StopReason::Cancelled.into();
     assert_eq!(err.kind, ErrorKind::OperationCancelled);
+    assert_eq!(err.category(), ErrorCategory::OperationCancelled);
+    assert_eq!(err.category().http_status_code(), 499);
     assert!(err.message.is_empty());
 
     let err: FlowError = enough::StopReason::TimedOut.into();
-    assert_eq!(err.kind, ErrorKind::OperationCancelled);
+    assert_eq!(err.kind, ErrorKind::OperationTimedOut);
+    assert_eq!(err.category(), ErrorCategory::OperationTimedOut);
+    assert_eq!(err.category().http_status_code(), 504);
+    assert_eq!(err.to_error_details().reason.as_deref(), Some("timed_out"));
     assert!(err.message.contains("timed out"));
 }
 
@@ -631,7 +670,8 @@ mod codec_error_bridge_tests {
         let err_t = mozjpeg_rs::Error::TimedOut;
         let line_2 = line!() + 1;
         let fe_2 = map_codec_error(ErrorKind::ImageEncodingError, "mozjpeg timeout", &err_t);
-        assert_eq!(fe_2.kind, ErrorKind::OperationCancelled);
+        assert_eq!(fe_2.kind, ErrorKind::OperationTimedOut);
+        assert_eq!(fe_2.category(), ErrorCategory::OperationTimedOut);
         assert_eq!(fe_2.at[0].line(), line_2, "distinct call sites must keep distinct lines");
         assert_ne!(fe_1.at[0].line(), fe_2.at[0].line());
     }
@@ -647,7 +687,7 @@ impl ::std::error::Error for FlowError {
 impl FlowError {
     /// Create a FlowError without a recorded stack location
     pub fn without_location(kind: ErrorKind, message: String) -> Self {
-        FlowError { kind, message, at: ::tinyvec::TinyVec::new(), node: None }
+        FlowError { kind, message, at: ::tinyvec::TinyVec::new(), node: None, details: None }
     }
     /// Append the given stack location. Usually invoked as `result.map_err(|e| e.at(here!()))`
     /// Does nothing if the FlowError is AllocationFailed and inline capacity is full.
@@ -836,6 +876,7 @@ pub enum ErrorCategory {
     /// A custom error defined by a third-party plugin
     Custom = 20,
     OperationCancelled = 21,
+    OperationTimedOut = 22,
 }
 
 impl ErrorCategory {
@@ -869,6 +910,7 @@ impl ErrorCategory {
             ErrorCategory::AuthorizationRequired => 401,
             ErrorCategory::Ok => 0,
             ErrorCategory::OperationCancelled => 130,
+            ErrorCategory::OperationTimedOut => 124,
         }
     }
     pub fn http_status_code(&self) -> i32 {
@@ -897,7 +939,7 @@ impl ErrorCategory {
 
             ErrorCategory::UpstreamError => 502,
             ErrorCategory::OutOfMemory => 503,
-            ErrorCategory::UpstreamTimeout => 504,
+            ErrorCategory::UpstreamTimeout | ErrorCategory::OperationTimedOut => 504,
             ErrorCategory::OperationCancelled => 499,
         }
     }
@@ -911,7 +953,9 @@ impl ErrorCategory {
 pub struct OutwardErrorBuffer {
     category: ErrorCategory,
     last_panic: Option<Box<dyn Any>>,
-    last_error: Option<FlowError>,
+    // Boxed to keep `ThreadSafeContext` compact (saves 80 bytes inline on every
+    // healthy context, with zero allocation until an error actually occurs).
+    last_error: Option<Box<FlowError>>,
 }
 impl Default for OutwardErrorBuffer {
     fn default() -> Self {
@@ -936,9 +980,11 @@ impl OutwardErrorBuffer {
     /// Sets the last error (but only if none is set)
     /// We always prefer to keep the earliest error, as it is likely the root problem
     pub fn try_set_error(&mut self, error: FlowError) -> bool {
-        if self.last_error.is_none() {
+        if self.category == ErrorCategory::Ok && self.last_error.is_none() {
             self.category = error.category();
-            self.last_error = Some(error);
+            if !error.kind.is_oom() {
+                self.last_error = Some(Box::new(error));
+            }
             true
         } else {
             false
@@ -952,10 +998,12 @@ impl OutwardErrorBuffer {
         self.category
     }
     pub fn recoverable(&self) -> bool {
-        if let Some(ref e) = self.last_error {
+        if self.category == ErrorCategory::Ok {
+            true
+        } else if let Some(ref e) = self.last_error {
             self.last_panic.is_none() && e.recoverable()
         } else {
-            true
+            false
         }
     }
 
@@ -999,6 +1047,8 @@ impl std::fmt::Display for OutwardErrorBuffer {
         }
         if let Some(ref error) = self.last_error {
             writeln!(f, "{:?}", error)?;
+        } else if self.last_panic.is_none() && self.category != ErrorCategory::Ok {
+            writeln!(f, "Allocation failed (no detail buffer allocated)")?;
         }
         Ok(())
     }
@@ -1201,5 +1251,95 @@ pub mod writing_to_slices {
         let result = a.write_and_write_errors_to_cstring_slice(&mut small, None);
         assert!(!result.is_ok());
         assert_eq!(result.bytes_written(), 4);
+    }
+
+    #[test]
+    fn test_outward_error_buffer_states_and_synthetic_oom() {
+        use super::*;
+
+        // Healthy state
+        let mut buf = OutwardErrorBuffer::new();
+        assert!(!buf.has_error());
+        assert!(buf.recoverable());
+        assert!(buf.get_json_response_for_error().is_none());
+
+        // Synthetic OOM: category-only, no boxed FlowError, non-recoverable, first-error retained
+        assert!(buf.try_set_error(FlowError::without_location(
+            ErrorKind::AllocationFailed,
+            String::new(),
+        )));
+        assert!(buf.has_error());
+        assert_eq!(buf.category(), ErrorCategory::OutOfMemory);
+        assert!(!buf.recoverable());
+        assert!(!buf.try_clear());
+        assert!(buf.get_json_response_for_error().is_none());
+        // Second error does not overwrite earliest OOM.
+        assert!(!buf.try_set_error(FlowError::without_location(
+            ErrorKind::InvalidArgument,
+            "later".to_owned(),
+        )));
+        assert_eq!(buf.category(), ErrorCategory::OutOfMemory);
+        let mut out = [0u8; 128];
+        let res = buf.get_buffer_writer().write_and_write_errors_to_cstring_slice(&mut out, None);
+        assert!(res.is_ok());
+        let text = std::str::from_utf8(&out[..res.bytes_written()]).unwrap();
+        assert!(text.contains("OutOfMemory"), "got: {text}");
+
+        // Ordinary error: produces JSON response with data="none" and error_details.
+        let mut ord = OutwardErrorBuffer::new();
+        assert!(ord.try_set_error(FlowError::without_location(
+            ErrorKind::InvalidArgument,
+            "bad arg".to_owned(),
+        )));
+        assert!(ord.has_error());
+        assert!(!ord.recoverable());
+        let resp = ord.get_json_response_for_error().expect("ordinary error produces JSON");
+        assert_eq!(resp.status_code, 400);
+
+        // Panic-only state: produces 500 JSON response.
+        let mut panicked = OutwardErrorBuffer::new();
+        assert!(panicked.try_set_panic_error(Box::new("boom")));
+        assert!(panicked.has_error());
+        assert!(!panicked.recoverable());
+        let p_resp = panicked.get_json_response_for_error().expect("panic produces JSON");
+        assert_eq!(p_resp.status_code, 500);
+    }
+
+    #[test]
+    fn error_category_discriminants_match_abi_table() {
+        use crate::ErrorCategory;
+        let expected: &[(ErrorCategory, i32)] = &[
+            (ErrorCategory::Ok, 0),
+            (ErrorCategory::OutOfMemory, 1),
+            (ErrorCategory::ArgumentInvalid, 2),
+            (ErrorCategory::InvalidJson, 3),
+            (ErrorCategory::ImageMalformed, 4),
+            (ErrorCategory::ImageTypeNotSupported, 5),
+            (ErrorCategory::NodeArgumentInvalid, 6),
+            (ErrorCategory::GraphInvalid, 7),
+            (ErrorCategory::ActionNotSupported, 8),
+            (ErrorCategory::ActionForbidden, 9),
+            (ErrorCategory::AuthorizationRequired, 10),
+            (ErrorCategory::LicenseError, 11),
+            (ErrorCategory::PrimaryResourceNotFound, 12),
+            (ErrorCategory::SecondaryResourceNotFound, 13),
+            (ErrorCategory::UpstreamTimeout, 14),
+            (ErrorCategory::UpstreamError, 15),
+            (ErrorCategory::IoError, 16),
+            (ErrorCategory::NoSolutionFound, 17),
+            (ErrorCategory::InternalError, 18),
+            (ErrorCategory::Unknown, 19),
+            (ErrorCategory::Custom, 20),
+            (ErrorCategory::OperationCancelled, 21),
+            (ErrorCategory::OperationTimedOut, 22),
+        ];
+        for &(cat, code) in expected {
+            assert_eq!(
+                cat.to_imageflow_category_code(),
+                code,
+                "category code mismatch for {cat:?}"
+            );
+            assert_eq!(cat.to_outward_error_code(), code, "outward code mismatch for {cat:?}");
+        }
     }
 }
