@@ -114,12 +114,21 @@ impl IoTranslator {
                     .map_err(|e| nerror!(ErrorKind::InvalidArgument, "hex: {}", e))?;
                 c.add_copied_input_buffer(io_id, &bytes).map_err(|e| e.at(here!()))
             }
-            // SECURITY: Filename is trusted input only. The caller is responsible
-            // for sanitizing paths before they reach the core. No path traversal
-            // protection is applied here — this is by design, as the CLI user
-            // already has filesystem access and server deployments must validate
-            // paths at the HTTP/API layer before constructing IoEnum::Filename.
-            s::IoEnum::Filename(path) => c.add_file(io_id, dir, &path),
+            // SECURITY: Filename opens any path the process can read or write,
+            // with no path-traversal protection. Denied by default (`Some(false)`
+            // or `None`); only permitted when the trusted host explicitly opted
+            // in via `Context::set_allow_io_filename(true)`.
+            s::IoEnum::Filename(path) => {
+                if c.security.allow_io_filename != Some(true) {
+                    return Err(nerror!(
+                        ErrorKind::InvalidArgument,
+                        "IoEnum::Filename is disabled by ExecutionSecurity::allow_io_filename. \
+                         Use ByteArray, Base64, or OutputBuffer for untrusted jobs, or opt in \
+                         explicitly via Context::set_allow_io_filename(true) for trusted callers."
+                    ));
+                }
+                c.add_file(io_id, dir, &path)
+            }
 
             s::IoEnum::OutputBuffer | s::IoEnum::OutputBase64 => {
                 c.add_output_buffer(io_id).map_err(|e| e.at(here!()))

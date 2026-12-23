@@ -1708,6 +1708,13 @@
       "ExecutionSecurity": {
         "type": "object",
         "properties": {
+          "allow_io_filename": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether `IoEnum::Filename` (filesystem reads/writes from JSON) is permitted.\n\n`IoEnum::Filename` opens any path the imageflow process can read or\nwrite — there is no path-traversal protection by design. Denied by\ndefault (`Some(false)`) in `sane_defaults()` so server frontends\naccepting untrusted JSON cannot accidentally expose arbitrary file\nreads or writes. Trusted CLI callers (such as `imageflow_tool`) opt in\nexplicitly on the `Context` via `Context::set_allow_io_filename(true)`.\n\nJSON jobs may narrow `Some(true)` to `Some(false)`, but can never\nwiden a denied context back to `Some(true)`."
+          },
           "max_decode_size": {
             "oneOf": [
               {

@@ -20,6 +20,9 @@ on:
     types:
       - published
 
+permissions:
+  contents: read
+
 concurrency:
   # There was no `concurrency` block at all, so nothing ever cancelled a
   # superseded run and consecutive pushes stacked two macOS cells apiece into a
@@ -181,6 +184,8 @@ jobs:
           REGRESS_MANIFEST_DIR: ${{ github.workspace }}/.image-cache/manifests
 
   build:
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:

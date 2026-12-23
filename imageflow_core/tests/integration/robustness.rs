@@ -747,3 +747,81 @@ fn test_png_icc_lifetime() {
          output, which means the embedded ICC profile was never applied"
     );
 }
+
+// =============================================================================
+// ExecutionSecurity::allow_io_filename (H-1) tests
+// =============================================================================
+
+#[test]
+fn test_io_filename_denied_by_default_for_input_and_output() {
+    let mut ctx = create_context();
+    let in_job = s::Build001 {
+        builder_config: None,
+        io: vec![
+            s::IoEnum::Filename("/nonexistent/imageflow-denied-input.png".to_owned()).into_input(0),
+            s::IoEnum::OutputBuffer.into_output(1),
+        ],
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode { io_id: 1, preset: s::EncoderPreset::libpng32() },
+        ]),
+    };
+    let err = ctx.build_1(in_job).expect_err("default Context must deny input IoEnum::Filename");
+    assert_eq!(ErrorKind::InvalidArgument, err.kind);
+    assert!(
+        format!("{err:?}").contains("allow_io_filename"),
+        "expected allow_io_filename gate error, got: {err:?}"
+    );
+
+    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("filename_gate");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let out_path = out_dir.join("must_not_be_created.png");
+    let _ = std::fs::remove_file(&out_path);
+
+    let mut ctx2 = create_context();
+    let out_job = s::Build001 {
+        builder_config: None,
+        io: vec![
+            s::IoEnum::ByteArray(vec![
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+                0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+                0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+                0x9C, 0x62, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+                0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            ])
+            .into_input(0),
+            s::IoEnum::Filename(out_path.to_string_lossy().into_owned()).into_output(1),
+        ],
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode { io_id: 1, preset: s::EncoderPreset::libpng32() },
+        ]),
+    };
+    let err2 =
+        ctx2.build_1(out_job).expect_err("default Context must deny output IoEnum::Filename");
+    assert_eq!(ErrorKind::InvalidArgument, err2.kind);
+    assert!(!out_path.exists(), "denied output Filename must not create {:?}", out_path);
+}
+
+#[test]
+fn test_io_filename_allowed_when_explicitly_opted_in() {
+    let mut ctx = create_context();
+    ctx.set_allow_io_filename(true);
+    let in_job = s::Build001 {
+        builder_config: None,
+        io: vec![
+            s::IoEnum::Filename("/nonexistent/imageflow-allowed-input.png".to_owned())
+                .into_input(0),
+            s::IoEnum::OutputBuffer.into_output(1),
+        ],
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode { io_id: 1, preset: s::EncoderPreset::libpng32() },
+        ]),
+    };
+    let err = ctx.build_1(in_job).expect_err("nonexistent file should still fail at IO open");
+    assert!(
+        !format!("{err:?}").contains("allow_io_filename"),
+        "opted-in Context must pass the Filename gate, got: {err:?}"
+    );
+}

@@ -631,7 +631,7 @@ impl Context {
                 self.configure_graph_recording(r);
             }
             if let Some(s) = security {
-                self.configure_security(s);
+                self.apply_job_security(s).map_err(|e| e.at(here!()))?;
             }
         }
 
@@ -659,6 +659,18 @@ impl Context {
         self.graph_recording = r;
     }
 
+    /// Explicitly enable or disable `IoEnum::Filename` filesystem access on this
+    /// trusted `Context`.
+    ///
+    /// `ExecutionSecurity::sane_defaults()` denies `Filename` IO (`Some(false)`).
+    /// Trusted callers with deliberate filesystem access (such as `imageflow_tool`)
+    /// call `set_allow_io_filename(true)` at Context setup. Untrusted JSON jobs
+    /// pass through [`Self::apply_job_security`], which can only narrow a permitted
+    /// context and rejects attempts to widen a denied context.
+    pub fn set_allow_io_filename(&mut self, allow: bool) {
+        self.security.allow_io_filename = Some(allow);
+    }
+
     pub fn configure_security(&mut self, s: s::ExecutionSecurity) {
         if let Some(decode) = s.max_decode_size {
             self.security.max_decode_size = Some(decode);
@@ -678,6 +690,30 @@ impl Context {
         if s.max_total_file_pixels.is_some() {
             self.security.max_total_file_pixels = s.max_total_file_pixels;
         }
+        // Monotonic-deny on allow_io_filename: configure_security can only
+        // tighten to Some(false), never widen back to Some(true). Trusted
+        // callers must use `set_allow_io_filename(true)`.
+        if s.allow_io_filename == Some(false) {
+            self.security.allow_io_filename = Some(false);
+        }
+    }
+
+    /// Apply security settings supplied inside an untrusted JSON job
+    /// (`Build001Config::security` or `Execute001::security`).
+    ///
+    /// Rejects any attempt to widen `allow_io_filename` to `Some(true)` unless
+    /// the `Context` already explicitly permits it (`Some(true)`). Narrowing
+    /// `Some(true) -> Some(false)` is permitted and persists on the `Context`.
+    pub(crate) fn apply_job_security(&mut self, s: s::ExecutionSecurity) -> Result<()> {
+        if s.allow_io_filename == Some(true) && self.security.allow_io_filename != Some(true) {
+            return Err(nerror!(
+                ErrorKind::InvalidArgument,
+                "Job security policy cannot enable allow_io_filename on a Context where \
+                 Filename IO is denied"
+            ));
+        }
+        self.configure_security(s);
+        Ok(())
     }
 
     /// For executing an operation graph (assumes you have already configured the context with IO sources/destinations as needed)
@@ -693,7 +729,7 @@ impl Context {
             self.configure_graph_recording(r);
         }
         if let Some(s) = what.security {
-            self.configure_security(s);
+            self.apply_job_security(s).map_err(|e| e.at(here!()))?;
         }
 
         let decodes = self.get_image_decodes();
@@ -1050,4 +1086,66 @@ fn test_cancellation_token_stop_with_poll_countdown() {
     assert_eq!(token.check(), Ok(()));
     assert_eq!(token.check(), Err(StopReason::Cancelled));
     assert!(token.should_stop());
+}
+
+#[test]
+fn test_default_context_denies_filename_io_and_rejects_job_widening() {
+    use imageflow_types as s;
+
+    let mut ctx = Context::create().unwrap();
+    assert_eq!(Some(false), ctx.security.allow_io_filename);
+
+    // configure_security is monotonic-deny: it must not widen Some(false) -> Some(true).
+    let mut widen = s::ExecutionSecurity::unspecified();
+    widen.allow_io_filename = Some(true);
+    ctx.configure_security(widen.clone());
+    assert_eq!(Some(false), ctx.security.allow_io_filename);
+
+    // A JSON job attempting to widen allow_io_filename must fail with InvalidArgument.
+    let build = s::Build001 {
+        builder_config: Some(s::Build001Config {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(widen),
+            job_options: None,
+        }),
+        io: vec![],
+        framewise: s::Framewise::Steps(vec![]),
+    };
+    let err = ctx.build_1(build).expect_err("widening allow_io_filename must be rejected");
+    assert_eq!(ErrorKind::InvalidArgument, err.kind);
+    assert_eq!(Some(false), ctx.security.allow_io_filename);
+}
+
+#[test]
+fn test_trusted_filename_io_opt_in_can_be_narrowed_monotonically() {
+    use imageflow_types as s;
+
+    let mut ctx = Context::create().unwrap();
+    ctx.set_allow_io_filename(true);
+    assert_eq!(Some(true), ctx.security.allow_io_filename);
+
+    // A job narrowing to Some(false) is accepted and persists.
+    let mut narrow = s::ExecutionSecurity::unspecified();
+    narrow.allow_io_filename = Some(false);
+    let exec = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: Some(narrow),
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![]),
+    };
+    let _ = ctx.execute_1(exec);
+    assert_eq!(Some(false), ctx.security.allow_io_filename);
+
+    // Once narrowed, a subsequent job attempting to widen is rejected.
+    let mut widen = s::ExecutionSecurity::unspecified();
+    widen.allow_io_filename = Some(true);
+    let exec2 = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: Some(widen),
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![]),
+    };
+    let err = ctx.execute_1(exec2).expect_err("subsequent widen must be rejected");
+    assert_eq!(ErrorKind::InvalidArgument, err.kind);
+    assert_eq!(Some(false), ctx.security.allow_io_filename);
 }

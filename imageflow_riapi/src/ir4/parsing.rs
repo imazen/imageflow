@@ -15,6 +15,18 @@ use std::num;
 use std::result;
 use url::Url;
 
+/// SECURITY: Maximum number of comma-separated values accepted from a single
+/// RIAPI list field (`crop`, `s.roundcorners`, `c.gravity`, future `c.focus`,
+/// etc.).
+///
+/// RIAPI values can originate from `Node::CommandString` JSON entries whose
+/// length is bounded only by `ExecutionSecurity::max_json_bytes` (default
+/// 64 MB). Without this cap, `?crop=1,1,1,...` of length N causes an O(N) Vec
+/// allocation (~24 bytes per entry). 512 bounds worst-case allocation to a few
+/// KiB while leaving room for up to 128 flat 4-coordinate focus rectangles
+/// (`c.focus`); fixed-arity fields still enforce their exact length (2 or 4).
+const MAX_RIAPI_LIST_VALUES: usize = 512;
+
 macro_attr! {
 
 
@@ -767,6 +779,7 @@ impl<'a> Parser<'a> {
         self.warning_parse(key, |s| {
             let values = s
                 .split(',')
+                .take(MAX_RIAPI_LIST_VALUES + 1)
                 .map(|v| v.trim().parse::<f64>())
                 .collect::<Vec<std::result::Result<f64, num::ParseFloatError>>>();
             if let Some(Err(e)) = values.iter().find(|v| v.is_err()) {
@@ -798,6 +811,7 @@ impl<'a> Parser<'a> {
             let values = str
                 .trim()
                 .split(',')
+                .take(MAX_RIAPI_LIST_VALUES + 1)
                 .map(|v| v.trim().parse::<f64>().unwrap_or(0f64))
                 .collect::<Vec<f64>>();
             if values.len() == 4 {
@@ -812,6 +826,7 @@ impl<'a> Parser<'a> {
         self.warning_parse(key, |s| {
             let values = s
                 .split(',')
+                .take(MAX_RIAPI_LIST_VALUES + 1)
                 .map(|v| v.trim().parse::<f64>())
                 .collect::<Vec<std::result::Result<f64, num::ParseFloatError>>>();
             if let Some(Err(e)) = values.iter().find(|v| v.is_err()) {
@@ -928,9 +943,12 @@ impl<'a> Parser<'a> {
         text: &str,
         wrong_count_message: &'static str,
     ) -> Result<[f64; N], ParseListError> {
+        const {
+            assert!(N <= MAX_RIAPI_LIST_VALUES);
+        }
         let mut array = [0f64; N];
         let mut i = 0;
-        for s in text.split(',') {
+        for s in text.split(',').take(MAX_RIAPI_LIST_VALUES + 1) {
             match s.trim().parse::<f64>() {
                 Ok(v) => {
                     if i < N {
@@ -1806,4 +1824,21 @@ fn test_tostr(){
     t("avif.speed=2", Instructions { avif_speed: Some(2), ..Default::default() });
 
 
+}
+
+#[test]
+fn test_riapi_list_oom_dos_capped() {
+    let huge_list = vec!["1"; 100_000].join(",");
+    for key in ["crop", "c", "s.roundcorners", "c.gravity"] {
+        let url = Url::parse(&format!("http://localhost/image.jpg?{key}={huge_list}")).unwrap();
+        let (inst, warns) = parse_url(&url);
+        assert!(inst.crop.is_none());
+        assert!(inst.s_round_corners.is_none());
+        assert!(inst.c_gravity.is_none());
+        assert!(
+            !warns.is_empty(),
+            "overlong list for {} should emit a warning rather than allocate unboundedly",
+            key
+        );
+    }
 }
