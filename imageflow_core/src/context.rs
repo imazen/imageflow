@@ -140,6 +140,70 @@ fn intersect_security(
     Ok(out)
 }
 
+fn validate_frame_limit(
+    limit: Option<s::FrameSizeLimit>,
+    field_name: &'static str,
+) -> Result<Option<s::FrameSizeLimit>> {
+    if let Some(l) = limit
+        && (!l.megapixels.is_finite() || l.megapixels < 0.0)
+    {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "{}.megapixels must be finite and non-negative, got {}",
+            field_name,
+            l.megapixels
+        ));
+    }
+    Ok(limit)
+}
+
+/// Apply inline job security over `defaults` when no host `trusted_policy` lock
+/// has been installed on the `Context`.
+///
+/// Preserves ABI 3.0-3.2 compatibility: callers on an unlocked context can
+/// specify higher (or lower) scalar resource limits for a single job without
+/// mutating `Context.security` for subsequent jobs. `allow_io_filename` remains
+/// strictly monotonic-deny so untrusted JSON can never enable filesystem I/O.
+fn override_default_security(
+    defaults: &s::ExecutionSecurity,
+    inline: &s::ExecutionSecurity,
+) -> Result<s::ExecutionSecurity> {
+    if inline.allow_io_filename == Some(true) && defaults.allow_io_filename != Some(true) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Job security policy cannot enable allow_io_filename on a Context where \
+             Filename IO is denied"
+        ));
+    }
+    if inline.max_threads == Some(0) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "ExecutionSecurity.max_threads must be >= 1 when specified"
+        ));
+    }
+    let allow_io_filename = match (defaults.allow_io_filename, inline.allow_io_filename) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), _) => Some(true),
+        (None, None) => None,
+        (None, Some(true)) => unreachable!("rejected above"),
+    };
+    let mut out = s::ExecutionSecurity::unspecified();
+    out.max_decode_size = validate_frame_limit(inline.max_decode_size, "max_decode_size")?
+        .or(defaults.max_decode_size);
+    out.max_frame_size =
+        validate_frame_limit(inline.max_frame_size, "max_frame_size")?.or(defaults.max_frame_size);
+    out.max_encode_size = validate_frame_limit(inline.max_encode_size, "max_encode_size")?
+        .or(defaults.max_encode_size);
+    out.max_input_file_bytes = inline.max_input_file_bytes.or(defaults.max_input_file_bytes);
+    out.max_json_bytes = inline.max_json_bytes.or(defaults.max_json_bytes);
+    out.max_total_file_pixels = inline.max_total_file_pixels.or(defaults.max_total_file_pixels);
+    out.max_threads = inline.max_threads.or(defaults.max_threads);
+    out.mem_budget_policy =
+        inline.mem_budget_policy.clone().or_else(|| defaults.mem_budget_policy.clone());
+    out.allow_io_filename = allow_io_filename;
+    Ok(out)
+}
+
 /// Something of a god object (which is necessary for a reasonable FFI interface).
 ///
 /// Size budget, enforced by `test_context_size` / `test_thread_safe_context_size` /
@@ -750,7 +814,12 @@ impl Context {
                     "Could not finalize encoder; codec was exclusively borrowed by another scope."
                 )
             })?;
-            container.finalize_encoder().map_err(|e| e.at(here!()))?;
+            // Skip slots that failed or were finalized in earlier jobs on this
+            // Context; reading or writing those specific io_ids still returns
+            // their preserved failure/state via `finalize_encoder()`.
+            if container.has_active_encoder() {
+                container.finalize_encoder().map_err(|e| e.at(here!()))?;
+            }
         }
         Ok(())
     }
@@ -895,23 +964,30 @@ impl Context {
 
     /// Compute the effective per-job security without mutating `Context`
     /// defaults or `trusted_policy`.
+    ///
+    /// When a host `trusted_policy` has been installed via `set_trusted_policy`,
+    /// inline limits are monotonically intersected against it (can only narrow).
+    /// Otherwise (unlocked default context), inline scalar limits override
+    /// `self.security` for that single job only so ABI 3.0-3.2 callers can still
+    /// raise default frame/decode ceilings, while `allow_io_filename` remains
+    /// strictly monotonic-deny.
     fn compute_effective_job_security(
         &self,
         inline: s::ExecutionSecurity,
     ) -> Result<s::ExecutionSecurity> {
-        let base = self
-            .policy_state
-            .as_ref()
-            .and_then(|st| st.trusted_policy.as_ref())
-            .unwrap_or(&self.security);
-        intersect_security(base, &inline).map_err(|e| e.at(here!()))
+        if let Some(trusted) = self.policy_state.as_ref().and_then(|st| st.trusted_policy.as_ref())
+        {
+            intersect_security(trusted, &inline).map_err(|e| e.at(here!()))
+        } else {
+            override_default_security(&self.security, &inline).map_err(|e| e.at(here!()))
+        }
     }
 
     /// Execute `f` with `inline` security scoped strictly to this call.
     ///
-    /// Restores the prior `active_job_security` (typically `None`) on both
-    /// `Ok` and `Err` returns, so inline job security never leaks across jobs
-    /// on the same `Context`.
+    /// Restores the prior `active_job_security` (typically `None`) via an RAII
+    /// drop guard on `Ok`, `Err`, and panic unwind so inline job security never
+    /// leaks across jobs on the same `Context`.
     fn with_job_security<T>(
         &mut self,
         inline: Option<s::ExecutionSecurity>,
@@ -928,11 +1004,21 @@ impl Context {
         } else {
             None
         };
-        let result = f(self);
-        if let Some(ref mut state) = self.policy_state {
-            state.active_job_security = prev;
+
+        struct JobSecurityGuard<'a> {
+            ctx: &'a mut Context,
+            prev: Option<s::ExecutionSecurity>,
         }
-        result
+        impl Drop for JobSecurityGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(ref mut state) = self.ctx.policy_state {
+                    state.active_job_security = self.prev.take();
+                }
+            }
+        }
+
+        let guard = JobSecurityGuard { ctx: self, prev };
+        f(guard.ctx)
     }
 
     /// For executing an operation graph (assumes you have already configured the context with IO sources/destinations as needed)
@@ -1409,6 +1495,80 @@ fn test_inline_job_security_does_not_leak_across_jobs() {
     assert_eq!(ctx.current_security().max_decode_size, orig_decode);
     assert_eq!(ctx.current_security().max_input_file_bytes, orig_input);
     assert_eq!(ctx.current_security().max_threads, orig_threads);
+
+    // Without a trusted policy, inline scalar limits can raise sane_defaults()
+    // for a single job (preserving ABI 3.0-3.2 behavior), without leaking to
+    // subsequent jobs and without allowing `allow_io_filename` widening.
+    let mut wide = s::ExecutionSecurity::unspecified();
+    wide.max_frame_size = Some(s::FrameSizeLimit { w: 12_000, h: 12_000, megapixels: 200.0 });
+    let eff = ctx.compute_effective_job_security(wide.clone()).unwrap();
+    assert_eq!(eff.max_frame_size.unwrap().w, 12_000);
+    assert_eq!(ctx.current_security().max_frame_size.unwrap().w, 10_000);
+
+    // Once a trusted policy is installed, the same inline widening is clamped.
+    ctx.set_trusted_policy(s::ExecutionSecurity::sane_defaults()).unwrap();
+    let clamped = ctx.compute_effective_job_security(wide).unwrap();
+    assert_eq!(clamped.max_frame_size.unwrap().w, 10_000);
+
+    // Catching a panic inside `with_job_security` must still restore state via Drop.
+    let mut panic_sec = s::ExecutionSecurity::unspecified();
+    panic_sec.max_input_file_bytes = Some(42);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = ctx.with_job_security::<()>(Some(panic_sec), |inner| {
+            assert_eq!(inner.current_security().max_input_file_bytes, Some(42));
+            panic!("simulated panic inside job");
+        });
+    }));
+    assert!(caught.is_err());
+    assert_eq!(ctx.current_security().max_input_file_bytes, orig_input);
+}
+
+#[cfg(feature = "bmp")]
+#[test]
+fn test_still_image_redecode_does_not_accumulate_total_file_pixels_across_jobs() {
+    use imageflow_types as s;
+
+    // 4x4 24-bit BMP (16 px) decoded twice on the same cached io_id via
+    // `ZenDecoder`'s single-frame path with max_total_file_pixels = 24
+    // (1.5x one frame): both jobs must succeed without accumulating
+    // still-image pixels across jobs.
+    let mut bmp_4x4 = Vec::with_capacity(14 + 40 + 48);
+    bmp_4x4.extend_from_slice(b"BM");
+    bmp_4x4.extend_from_slice(&(102u32).to_le_bytes()); // file size
+    bmp_4x4.extend_from_slice(&0u32.to_le_bytes()); // reserved
+    bmp_4x4.extend_from_slice(&(54u32).to_le_bytes()); // pixel offset
+    bmp_4x4.extend_from_slice(&(40u32).to_le_bytes()); // BITMAPINFOHEADER
+    bmp_4x4.extend_from_slice(&(4i32).to_le_bytes()); // width = 4
+    bmp_4x4.extend_from_slice(&(4i32).to_le_bytes()); // height = 4
+    bmp_4x4.extend_from_slice(&(1u16).to_le_bytes()); // planes
+    bmp_4x4.extend_from_slice(&(24u16).to_le_bytes()); // bpp = 24
+    bmp_4x4.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    bmp_4x4.extend_from_slice(&(48u32).to_le_bytes()); // image size (4 rows * 12 B)
+    bmp_4x4.extend_from_slice(&[0u8; 16]); // ppm + colors
+    bmp_4x4.extend_from_slice(&[0xFFu8; 48]); // 4x4 white BGR pixels
+
+    let mut ctx = Context::create().unwrap();
+    ctx.add_input_vector(0, bmp_4x4).unwrap();
+    ctx.add_output_buffer(1).unwrap();
+    ctx.add_output_buffer(2).unwrap();
+
+    let mut limit_24 = s::ExecutionSecurity::unspecified();
+    limit_24.max_total_file_pixels = Some(24);
+    for out_id in [1, 2] {
+        ctx.execute_1(s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(limit_24.clone()),
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: out_id,
+                    preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+                },
+            ]),
+        })
+        .unwrap_or_else(|e| panic!("re-decode into out_id={out_id} should succeed: {e}"));
+    }
 }
 
 #[test]
@@ -1715,4 +1875,127 @@ fn test_webp_c_decoder_enforces_tighter_per_job_max_input_file_bytes() {
     })
     .expect("subsequent job without tighter cap must succeed");
     assert!(ctx.take_output_buffer(1).unwrap().starts_with(b"\x89PNG"));
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn test_max_total_file_pixels_enforced_across_animated_gif_frames() {
+    use imageflow_types as s;
+
+    // Minimal valid 3-frame 4x4 GIF89a (16 px per frame, 48 cumulative pixels).
+    let mut gif = Vec::new();
+    gif.extend_from_slice(b"GIF89a");
+    gif.extend_from_slice(&4u16.to_le_bytes()); // width = 4
+    gif.extend_from_slice(&4u16.to_le_bytes()); // height = 4
+    gif.push(0x80); // GCT present, 2 entries
+    gif.push(0x00); // bg color index
+    gif.push(0x00); // pixel aspect
+    gif.extend_from_slice(&[0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF]); // 2-entry GCT
+    for _ in 0..3 {
+        // Graphic Control Extension (100 ms delay)
+        gif.extend_from_slice(&[0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00]);
+        // Image Descriptor (1x1 sub-frame at 0,0 on the 4x4 canvas; each
+        // composited output frame is 4x4 = 16 pixels)
+        gif.push(0x2C);
+        gif.extend_from_slice(&0u16.to_le_bytes());
+        gif.extend_from_slice(&0u16.to_le_bytes());
+        gif.extend_from_slice(&1u16.to_le_bytes());
+        gif.extend_from_slice(&1u16.to_le_bytes());
+        gif.push(0x00);
+        gif.extend_from_slice(&[0x02, 0x02, 0x44, 0x01, 0x00]);
+    }
+    gif.push(0x3B);
+
+    // 1. Cap at 32 pixels (2 frames) must reject the 3-frame (48 px) animation.
+    let mut ctx = Context::create().unwrap();
+    ctx.add_input_vector(0, gif.clone()).unwrap();
+    ctx.add_output_buffer(1).unwrap();
+    let mut tight = s::ExecutionSecurity::unspecified();
+    tight.max_total_file_pixels = Some(32);
+    let err = ctx
+        .execute_1(s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(tight),
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode { io_id: 1, preset: s::EncoderPreset::Gif },
+            ]),
+        })
+        .expect_err("3-frame 4x4 GIF (48 px) must fail under max_total_file_pixels=32");
+    assert_eq!(err.kind, ErrorKind::SizeLimitExceeded);
+
+    // 2. Cap at exact boundary (48 pixels) must succeed.
+    let mut ctx_ok = Context::create().unwrap();
+    ctx_ok.add_input_vector(0, gif.clone()).unwrap();
+    ctx_ok.add_output_buffer(1).unwrap();
+    let mut exact = s::ExecutionSecurity::unspecified();
+    exact.max_total_file_pixels = Some(48);
+    ctx_ok
+        .execute_1(s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(exact),
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode { io_id: 1, preset: s::EncoderPreset::Gif },
+            ]),
+        })
+        .expect("3-frame 4x4 GIF (48 px) must succeed at exact max_total_file_pixels=48");
+    assert!(ctx_ok.take_output_buffer(1).unwrap().starts_with(b"GIF8"));
+
+    // 3. Single-frame SelectFrame(0) with cap = 16 pixels must succeed.
+    let mut ctx_one = Context::create().unwrap();
+    ctx_one.add_input_vector(0, gif).unwrap();
+    ctx_one.add_output_buffer(1).unwrap();
+    let mut one_frame = s::ExecutionSecurity::unspecified();
+    one_frame.max_total_file_pixels = Some(16);
+    ctx_one
+        .execute_1(s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(one_frame),
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode {
+                    io_id: 0,
+                    commands: Some(vec![s::DecoderCommand::SelectFrame(0)]),
+                },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+                },
+            ]),
+        })
+        .expect("SelectFrame(0) on 4x4 GIF must succeed under max_total_file_pixels=16");
+    assert!(ctx_one.take_output_buffer(1).unwrap().starts_with(b"\x89PNG"));
+}
+
+#[test]
+fn test_cancelled_context_rejected_on_probe_get_image_info() {
+    let png_bytes: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    // 1. Pre-cancelled before lazy decoder init (`ensure_decoder` gate).
+    let mut ctx = Context::create().unwrap();
+    ctx.add_input_vector(0, png_bytes.clone()).unwrap();
+    ctx.cancellation_token.cancel_internal();
+    let err = ctx
+        .get_unscaled_rotated_image_info(0)
+        .expect_err("cancelled context must fail on get_image_info probe");
+    assert_eq!(err.kind, ErrorKind::OperationCancelled);
+
+    // 2. Cancelled after decoder instantiation (`ensure_info_probed` gate).
+    let mut ctx2 = Context::create().unwrap();
+    ctx2.add_input_vector(0, png_bytes).unwrap();
+    let info = ctx2.get_unscaled_rotated_image_info(0).unwrap();
+    assert_eq!((info.image_width, info.image_height), (1, 1));
+    ctx2.cancellation_token.cancel_internal();
+    let err2 = ctx2
+        .get_unscaled_rotated_image_info(0)
+        .expect_err("cancelled context must also fail on repeated probe");
+    assert_eq!(err2.kind, ErrorKind::OperationCancelled);
 }

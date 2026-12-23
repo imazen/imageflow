@@ -164,6 +164,21 @@ impl NodeDef for DecoderPrimitiveDef {
             "max_decode_size",
         )?;
 
+        if let Some(max_total) = ctx.c.current_security().max_total_file_pixels
+            && let FrameEstimate::Some(info) | FrameEstimate::UpperBound(info) = estimate
+        {
+            let frame_pixels =
+                u64::from(info.w.max(0) as u32).saturating_mul(u64::from(info.h.max(0) as u32));
+            if frame_pixels > max_total {
+                return Err(nerror!(
+                    ErrorKind::SizeLimitExceeded,
+                    "Frame pixel count {} exceeds max_total_file_pixels {}",
+                    frame_pixels,
+                    max_total
+                ));
+            }
+        }
+
         let mut codec = ctx.c.get_codec(io_id).map_err(|e| e.at(here!()))?;
         let decoder = codec.ensure_decoder(ctx.c).map_err(|e| e.at(here!()))?;
 
