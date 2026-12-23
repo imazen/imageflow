@@ -724,10 +724,12 @@ impl Encoder for ZenEncoder {
 
             #[track_caller]
             fn map_zenjpeg_error(ctx_str: &str, e: &zenjpeg::encoder::Error) -> FlowError {
-                let kind = if matches!(e.kind(), zenjpeg::encoder::ErrorKind::Cancelled(_)) {
-                    ErrorKind::OperationCancelled
-                } else {
-                    ErrorKind::ImageEncodingError
+                let kind = match e.kind() {
+                    zenjpeg::encoder::ErrorKind::Cancelled(enough::StopReason::TimedOut) => {
+                        ErrorKind::OperationTimedOut
+                    }
+                    zenjpeg::encoder::ErrorKind::Cancelled(_) => ErrorKind::OperationCancelled,
+                    _ => ErrorKind::ImageEncodingError,
                 };
                 FlowError::from_at_error(kind, ctx_str, e.inner())
             }
@@ -868,10 +870,12 @@ impl Encoder for ZenEncoder {
                 }
             })
             .map_err(|e| {
-                let kind = if matches!(e.error(), zenpng::PngError::Stopped(_)) {
-                    ErrorKind::OperationCancelled
-                } else {
-                    ErrorKind::ImageEncodingError
+                let kind = match e.error() {
+                    zenpng::PngError::Stopped(enough::StopReason::TimedOut) => {
+                        ErrorKind::OperationTimedOut
+                    }
+                    zenpng::PngError::Stopped(_) => ErrorKind::OperationCancelled,
+                    _ => ErrorKind::ImageEncodingError,
                 };
                 FlowError::from_at_error(kind, "zenpng quantized encode", &e)
             })?;

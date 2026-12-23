@@ -34,18 +34,27 @@ version = "1"
 features = ["parallel"]
 
 [features]
+default = ["c-libs"]
+c-libs = [
+    "dep:mozjpeg-sys",
+    "dep:libc",
+    "dep:libz-sys",
+    "dep:libpng-sys",
+    "dep:lcms2-sys",
+]
 coverage = []
+forbid-c = []
 
 [dependencies]
-mozjpeg-sys = {version = "2", features = ["nasm_simd"]}
-libc = "0.2.*"
+mozjpeg-sys = { version = "2", features = ["nasm_simd"], optional = true }
+libc = { version = "0.2.*", optional = true }
 # For build info see
 
-libz-sys = { version = "1.0.18", features = ["static"] }
+libz-sys = { version = "1.0.18", features = ["static"], optional = true }
 
 # For build info see https://github.com/kornelski/rust-libpng-sys/blob/master/Cargo.toml
 # And https://github.com/kornelski/rust-libpng-sys/blob/master/build.rs
-libpng-sys = { version = "1.1.8", features = ["static", "static-libz", "libz-sys"] }
+libpng-sys = { version = "1.1.8", features = ["static", "static-libz", "libz-sys"], optional = true }
 
 # For build info see https://github.com/kornelski/rust-lcms2-sys/blob/master/src/build.rs
-lcms2-sys = { version = "4", features = ["static",  "static-fallback", "parallel"] }
+lcms2-sys = { version = "4", features = ["static", "static-fallback", "parallel"], optional = true }

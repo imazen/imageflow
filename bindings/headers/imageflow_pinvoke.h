@@ -6,7 +6,7 @@
 #define IMAGEFLOW_ABI_VER_MAJOR 3
 
 // Incremented for non-breaking additions
-#define IMAGEFLOW_ABI_VER_MINOR 2
+#define IMAGEFLOW_ABI_VER_MINOR 3
 
 
 typedef signed byte int8_t;
@@ -212,6 +212,8 @@ void imageflow_context_destroy(void *context);
 // * 71 - Out Of Memory condition (malloc/calloc/realloc failed).
 // * 74 - I/O Error
 // * 77 - Action forbidden under imageflow security policy
+// * 124 - Operation timed out (`ErrorCategory::OperationTimedOut`)
+// * 130 - Operation cancelled (`ErrorCategory::OperationCancelled`)
 // * 402 - License error
 // * 401 - Imageflow server authorization required
 // # Safety
@@ -231,10 +233,11 @@ int32_t imageflow_context_error_as_exit_code(void *context);
 // * 402 - License error
 // * 403 - Action forbidden under imageflow security policy
 // * 404 - Primary resource/file not found
+// * 499 - Operation cancelled (`ErrorCategory::OperationCancelled`)
 // * 500 - Secondary resource/file not found, IO error, no solution error, unknown error, custom error, internal error
 // * 502 - Upstream server error
 // * 503 - Out Of Memory condition (malloc/calloc/realloc failed).
-// * 504 - Upstream timeout
+// * 504 - Upstream timeout (`ErrorCategory::UpstreamTimeout`) or operation timed out (`ErrorCategory::OperationTimedOut`)
 // # Safety
 //
 // * `context` must be a valid pointer from `imageflow_context_create`
@@ -242,11 +245,17 @@ int32_t imageflow_context_error_as_exit_code(void *context);
 // * `context` must not have been destroyed
 int32_t imageflow_context_error_as_http_code(void *context);
 
-// Returns the numeric code associated with the error category. 0 means no error.
+// Returns the append-only numeric code associated with the error category. 0 means no error.
 //
-// These will be stabilized after 1.0, once error categories have passed rigorous real-world testing
-// `imageflow_context_error_as_exit_code` and `imageflow_context_error_as_http_status` are suggested in the meantime.
-// Unstable, do not use.
+// Current table: `0` = Ok, `1` = OutOfMemory, `2` = ArgumentInvalid,
+// `3` = InvalidJson, `4` = ImageMalformed, `5` = ImageTypeNotSupported,
+// `6` = NodeArgumentInvalid, `7` = GraphInvalid, `8` = ActionNotSupported,
+// `9` = ActionForbidden, `10` = AuthorizationRequired, `11` = LicenseError,
+// `12` = PrimaryResourceNotFound, `13` = SecondaryResourceNotFound,
+// `14` = UpstreamTimeout, `15` = UpstreamError, `16` = IoError,
+// `17` = NoSolutionFound, `18` = InternalError, `19` = Unknown,
+// `20` = Custom, `21` = OperationCancelled, `22` = OperationTimedOut.
+// Callers should handle unknown future codes gracefully.
 //
 // # Safety
 //
@@ -523,6 +532,7 @@ void imageflow_context_request_cancellation(void *context);
 // * UTF-8 JSON response buffer
 //
 // Returns NULL only if:
+// * An out-of-memory error occurred (category-only error; no JSON response is allocated)
 // * A panic occurred and could not be converted to a JSON error
 // * Invalid arguments were provided
 //

@@ -40,12 +40,19 @@ impl WebPDecoder {
             if let Some(limit) = max_bytes
                 && bytes.len() > limit
             {
+                let details = s::json_messages::ErrorDetails::new(
+                    ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+                )
+                .with_reason("input_bytes_exceeded")
+                .with_direction("decode")
+                .with_limit_actual(limit as u64, bytes.len() as u64);
                 return Err(nerror!(
                     ErrorKind::SizeLimitExceeded,
                     "WebP input is {} bytes, exceeding max_input_file_bytes of {} bytes",
                     bytes.len(),
                     limit
-                ));
+                )
+                .with_details(details));
             }
             return Ok(());
         }
@@ -57,11 +64,18 @@ impl WebPDecoder {
                 .read_to_end(&mut bytes)
                 .map_err(FlowError::from_decoder)?;
             if bytes_read > limit {
+                let details = s::json_messages::ErrorDetails::new(
+                    ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+                )
+                .with_reason("input_bytes_exceeded")
+                .with_direction("decode")
+                .with_limit_actual(limit as u64, bytes_read as u64);
                 return Err(nerror!(
                     ErrorKind::SizeLimitExceeded,
                     "WebP input exceeds max_input_file_bytes of {} bytes",
                     limit
-                ));
+                )
+                .with_details(details));
             }
         } else {
             self.io.read_to_end(&mut bytes).map_err(FlowError::from_decoder)?;

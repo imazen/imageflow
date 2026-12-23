@@ -1386,9 +1386,11 @@ dependencies = [
  "cbindgen",
  "imageflow_core",
  "imageflow_helpers",
+ "imageflow_types",
  "libc",
  "rayon",
  "regex-lite",
+ "serde_json",
 ]
 
 [[package]]

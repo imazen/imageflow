@@ -97,7 +97,7 @@ fn test_decodable_formats_endpoint_reflects_enabled_codecs() {
     let bmp = formats.iter().find(|f| f.format == "bmp").unwrap();
     assert_eq!(bmp.decoders[0].name, "zenbitmaps");
     assert_eq!(bmp.decoders[0].backend, "zen");
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     {
         let jpeg = formats.iter().find(|f| f.format == "jpeg").unwrap();
         assert_eq!(jpeg.decoders[0].name, "mozjpeg");

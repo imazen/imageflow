@@ -1,4 +1,4 @@
-#![cfg_attr(not(feature = "c-codecs"), forbid(unsafe_code))]
+#![cfg_attr(any(not(feature = "c-codecs"), feature = "forbid-c"), forbid(unsafe_code))]
 #![allow(unused_imports)]
 #![allow(dead_code)]
 #![allow(unused_variables)]
@@ -6,7 +6,7 @@
 // Required to force linkage of native C library — the crate has no Rust API,
 // only provides C object files. `extern crate` is needed to prevent the linker
 // from stripping the unused (from Rust's perspective) native library.
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 extern crate imageflow_c_components;
 
 #[macro_use]
@@ -20,6 +20,7 @@ pub mod graphics;
 mod io;
 pub mod json;
 
+pub use crate::codecs::capabilities::{ABI_VER_MAJOR, ABI_VER_MINOR};
 pub use crate::codecs::cms::CmsBackend;
 pub use crate::codecs::{detect_format, NamedDecoders, RECOMMENDED_PEEK_BYTES};
 pub use crate::context::Context;

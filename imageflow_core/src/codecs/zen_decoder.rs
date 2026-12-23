@@ -19,29 +19,55 @@ use zc::ImageFormat as ZenFormat;
 use zc::ImageInfo as ZenImageInfo;
 use zc::SharedPulse;
 
-/// Map a zencodec `BoxedError` to a `FlowError`, preserving `OperationCancelled`
-/// whenever the codec reported `ErrorCategory::Stopped` (cancellation or timeout).
+/// Map a zencodec `BoxedError` to a `FlowError`, preserving `OperationTimedOut`,
+/// `OperationCancelled`, and `SizeLimitExceeded` whenever reported.
 #[track_caller]
 pub(crate) fn map_codec_error(
     default_kind: ErrorKind,
     context: &str,
     e: &(dyn std::error::Error + 'static),
 ) -> FlowError {
-    let kind = if codec_error_is_stopped(e) { ErrorKind::OperationCancelled } else { default_kind };
+    let kind = stopped_error_kind(e)
+        .or_else(|| {
+            use zc::CodecErrorExt;
+            match e.error_category() {
+                Some(zc::ErrorCategory::Resource(zc::errors::ResourceError::Limits(_))) => {
+                    Some(ErrorKind::SizeLimitExceeded)
+                }
+                Some(zc::ErrorCategory::Resource(zc::errors::ResourceError::OutOfMemory)) => {
+                    Some(ErrorKind::AllocationFailed)
+                }
+                _ => None,
+            }
+        })
+        .unwrap_or(default_kind);
     FlowError::from_dyn_codec_error(kind, context, e)
+}
+
+/// Returns `OperationTimedOut` or `OperationCancelled` when `e` represents a
+/// cooperative stop/timeout, else `None`.
+pub(crate) fn stopped_error_kind(e: &(dyn std::error::Error + 'static)) -> Option<ErrorKind> {
+    use zc::CodecErrorExt;
+    #[cfg(feature = "zen-codecs")]
+    if let Some(me) = e.downcast_ref::<mozjpeg_rs::Error>() {
+        return match me {
+            mozjpeg_rs::Error::TimedOut => Some(ErrorKind::OperationTimedOut),
+            mozjpeg_rs::Error::Cancelled => Some(ErrorKind::OperationCancelled),
+            _ => None,
+        };
+    }
+    match e.error_category() {
+        Some(zc::ErrorCategory::Stopped(enough::StopReason::TimedOut)) => {
+            Some(ErrorKind::OperationTimedOut)
+        }
+        Some(zc::ErrorCategory::Stopped(_)) => Some(ErrorKind::OperationCancelled),
+        _ => None,
+    }
 }
 
 /// True when `e` (or a cause in its chain) represents a cancellation or timeout.
 pub(crate) fn codec_error_is_stopped(e: &(dyn std::error::Error + 'static)) -> bool {
-    use zc::CodecErrorExt;
-    #[cfg(feature = "zen-codecs")]
-    if matches!(
-        e.downcast_ref::<mozjpeg_rs::Error>(),
-        Some(mozjpeg_rs::Error::Cancelled | mozjpeg_rs::Error::TimedOut)
-    ) {
-        return true;
-    }
-    matches!(e.error_category(), Some(zc::ErrorCategory::Stopped(_)))
+    stopped_error_kind(e).is_some()
 }
 
 /// True if `info`'s embedded ICC profile declares a color space incompatible
@@ -131,8 +157,6 @@ pub struct ZenDecoder {
     ignore_color_profile_errors: bool,
     honor_gama_chrm: bool,
     honor_gama_only: bool,
-    // Cooperative cancellation token threaded into every decode job
-    pulse: Option<SharedPulse>,
     // Cached max_threads-sized rayon pool, reused across animation frames so the
     // codec's internal par_iter is bounded without re-spawning a pool per frame.
     // Rebuilt lazily whenever the active job's `max_threads` changes.
@@ -288,7 +312,6 @@ impl ZenDecoder {
             ignore_color_profile_errors: false,
             honor_gama_chrm: true,
             honor_gama_only: false,
-            pulse: Some(SharedPulse::new(StopOnly::new(c.cancellation_token()))),
             thread_pool_threads: c.current_security().max_threads,
             thread_pool: build_pool(c.current_security().max_threads),
             format,
@@ -386,12 +409,19 @@ impl ZenDecoder {
             if let Some(limit) = max_bytes
                 && slice.len() > limit
             {
+                let details = s::json_messages::ErrorDetails::new(
+                    ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+                )
+                .with_reason("input_bytes_exceeded")
+                .with_direction("decode")
+                .with_limit_actual(limit as u64, slice.len() as u64);
                 return Err(nerror!(
                     ErrorKind::SizeLimitExceeded,
                     "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
                     slice.len(),
                     limit
-                ));
+                )
+                .with_details(details));
             }
             return Ok(());
         }
@@ -404,11 +434,18 @@ impl ZenDecoder {
                     .read_to_end(&mut bytes)
                     .map_err(FlowError::from_decoder)?;
                 if n > limit {
+                    let details = s::json_messages::ErrorDetails::new(
+                        ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+                    )
+                    .with_reason("input_bytes_exceeded")
+                    .with_direction("decode")
+                    .with_limit_actual(limit as u64, n as u64);
                     return Err(nerror!(
                         ErrorKind::SizeLimitExceeded,
                         "Input stream exceeds max_input_file_bytes of {} bytes",
                         limit
-                    ));
+                    )
+                    .with_details(details));
                 }
             } else {
                 self.io.read_to_end(&mut bytes).map_err(FlowError::from_decoder)?;
@@ -418,12 +455,19 @@ impl ZenDecoder {
             && let Some(ref bytes) = self.data
             && bytes.len() > limit
         {
+            let details = s::json_messages::ErrorDetails::new(
+                ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+            )
+            .with_reason("input_bytes_exceeded")
+            .with_direction("decode")
+            .with_limit_actual(limit as u64, bytes.len() as u64);
             return Err(nerror!(
                 ErrorKind::SizeLimitExceeded,
                 "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
                 bytes.len(),
                 limit
-            ));
+            )
+            .with_details(details));
         }
         Ok(())
     }
@@ -476,9 +520,7 @@ impl ZenDecoder {
             if let Some(limits) = decode_limits_from_security(c.current_security()) {
                 job.set_limits(limits);
             }
-            if let Some(ref pulse) = self.pulse {
-                job.set_pulse(pulse.clone());
-            }
+            job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
             let err_kind = self.decode_error_kind();
             let info = job.probe(data).map_err(|e| {
                 map_codec_error(err_kind, &format!("{} probe", self.format.extension()), &*e)
@@ -591,18 +633,18 @@ impl ZenDecoder {
         }
     }
 
-    /// Create a DynDecodeJob with the given per-job resource limits applied.
+    /// Create a DynDecodeJob with the given per-job resource limits and a fresh
+    /// per-invocation cancellation pulse from `c`.
     fn make_job(
         &self,
+        c: &Context,
         limits: Option<zc::ResourceLimits>,
     ) -> Box<dyn zc::decode::DynDecodeJob<'_> + '_> {
         let mut job = self.config.dyn_job();
         if let Some(limits) = limits {
             job.set_limits(limits);
         }
-        if let Some(ref pulse) = self.pulse {
-            job.set_pulse(pulse.clone());
-        }
+        job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
         job
     }
 }
@@ -1082,7 +1124,7 @@ impl Decoder for ZenDecoder {
                 if let Some(t) = target {
                     self.frame_index = t;
                 }
-                let mut job = self.make_job(effective_limits);
+                let mut job = self.make_job(c, effective_limits);
                 // Use set_start_frame_index to let the codec skip internally
                 if let Some(t) = target {
                     job.set_start_frame_index(t);
@@ -1266,16 +1308,14 @@ impl Decoder for ZenDecoder {
             let mut sink = BitmapRowSink::new(dst, dst_stride);
             let config = &self.config;
             let limits = effective_limits;
-            let pulse = self.pulse.clone();
+            let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
             let preferred_ref = &preferred;
             match run_pooled(c.current_security().max_threads, move || {
                 let mut job = config.dyn_job();
                 if let Some(l) = limits {
                     job.set_limits(l);
                 }
-                if let Some(p) = pulse {
-                    job.set_pulse(p);
-                }
+                job.set_pulse(pulse);
                 if let Some(p) = decode_policy {
                     let _ = job.try_set_policy(p);
                 }
@@ -1314,15 +1354,13 @@ impl Decoder for ZenDecoder {
                 let ext = self.format.extension();
                 let config = &self.config;
                 let limits = effective_limits;
-                let pulse = self.pulse.clone();
+                let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
                 let output = run_pooled(c.current_security().max_threads, move || {
                     let mut job = config.dyn_job();
                     if let Some(l) = limits {
                         job.set_limits(l);
                     }
-                    if let Some(p) = pulse {
-                        job.set_pulse(p);
-                    }
+                    job.set_pulse(pulse);
                     if let Some(p) = decode_policy {
                         let _ = job.try_set_policy(p);
                     }

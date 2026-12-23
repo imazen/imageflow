@@ -46,8 +46,251 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request, malformed image, or policy denial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Operation cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Build failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Operation timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/capabilities": {
+      "post": {
+        "tags": [],
+        "operationId": "get_capabilities",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Static library-baseline capabilities (formats, codecs, presets, RIAPI keys)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonAnswer_CapabilitiesV1Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to query capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/context/capabilities": {
+      "post": {
+        "tags": [],
+        "operationId": "get_context_capabilities",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Context-effective capabilities reflecting EnabledCodecs and trusted security restrictions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonAnswer_ContextCapabilitiesV1Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to query context capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/context/restrict_security": {
+      "post": {
+        "tags": [],
+        "operationId": "restrict_security",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestrictSecurity001"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Effective monotonic security ceiling locked onto the context (scalar limits intersect by min; allowlists intersect; denylists union)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonAnswer_RestrictSecurityV1Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid security input (e.g. allow_io_filename: true when disallowed, max_threads: 0, unknown allow entry, or unknown/mismatched @preset)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to apply security restriction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/estimate": {
+      "post": {
+        "tags": [],
+        "summary": "`v1/estimate` — predict peak memory for decoding `io_id` WITHOUT running,\nmirroring the run-path `MemBudgetPolicy` decode gate\n(`decode_codec working-set + exact w·h·4 frame buffer`). The optional\n`format` request field is accepted and reserved for future encode-side\nestimation, but is currently unused; results reflect decode peak memory only.",
+        "operationId": "estimate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateEncode001"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Decode peak memory estimate computed (encode-side format field reserved)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonAnswer_EncodeEstimate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, malformed image, or policy denial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Operation cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to compute estimate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Operation timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -84,8 +327,38 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request, malformed image, or policy denial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Operation cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Operation timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -122,8 +395,38 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request, malformed image, or policy denial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Operation cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Failed to get image info",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Operation timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -160,8 +463,38 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request, malformed image, or policy denial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Operation cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Failed to get scaled image info",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Operation timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -331,11 +664,21 @@
         "operationId": "get_openapi_schema_json",
         "responses": {
           "200": {
-            "description": "OpenAPI schema retrieved",
+            "description": "OpenAPI schema JSON string wrapped in JsonAnswer",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/JsonAnswer_String"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to load OpenAPI schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
                 }
               }
             }
@@ -520,8 +863,38 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request or decoder policy denial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Operation cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Failed to apply decoder hints",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Operation timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -536,6 +909,26 @@
   },
   "components": {
     "schemas": {
+      "AbiVersion": {
+        "type": "object",
+        "description": "Native C ABI version advertised by `v1/capabilities`.",
+        "required": [
+          "major",
+          "minor"
+        ],
+        "properties": {
+          "major": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "minor": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "AllJsonSchemasV1": {
         "type": "object",
         "required": [
@@ -543,10 +936,26 @@
           "v1/execute",
           "v1/tell_decoder",
           "v1/get_image_info",
-          "v1/get_scaled_image_info"
+          "v1/get_scaled_image_info",
+          "v1/estimate",
+          "v1/capabilities",
+          "v1/context/capabilities",
+          "v1/context/restrict_security"
         ],
         "properties": {
           "v1/build": {
+            "$ref": "#/components/schemas/EndpointSchemaPair"
+          },
+          "v1/capabilities": {
+            "$ref": "#/components/schemas/EndpointSchemaPair"
+          },
+          "v1/context/capabilities": {
+            "$ref": "#/components/schemas/EndpointSchemaPair"
+          },
+          "v1/context/restrict_security": {
+            "$ref": "#/components/schemas/EndpointSchemaPair"
+          },
+          "v1/estimate": {
             "$ref": "#/components/schemas/EndpointSchemaPair"
           },
           "v1/execute": {
@@ -560,6 +969,29 @@
           },
           "v1/tell_decoder": {
             "$ref": "#/components/schemas/EndpointSchemaPair"
+          }
+        }
+      },
+      "AllowDenyList": {
+        "type": "object",
+        "description": "Allow/deny filter list accepting canonical names or `@preset` tokens.\n\n`allow: None` imposes no additional allowlist restriction beyond the upper\nsecurity ceiling; `allow: Some([])` denies all entries. Entries in `deny`\nalways take precedence over `allow` and union monotonically across layers.",
+        "properties": {
+          "allow": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional allowlist of canonical names or `@preset` tokens."
+          },
+          "deny": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Explicit denylist of canonical names or `@preset` tokens (overrides `allow`)."
           }
         }
       },
@@ -773,6 +1205,163 @@
         "properties": {
           "job_result": {
             "$ref": "#/components/schemas/JobResult"
+          }
+        }
+      },
+      "CapabilitiesV1Response": {
+        "type": "object",
+        "description": "Response of `v1/capabilities`: static library-baseline capabilities.\n\nCacheable per runtime build; does not vary with per-context security\nrestrictions. For dynamic per-context state, call `v1/context/capabilities`.",
+        "required": [
+          "scope",
+          "abi_version",
+          "runtime_version",
+          "format_presets",
+          "codec_presets",
+          "formats",
+          "codecs",
+          "querystring_keys"
+        ],
+        "properties": {
+          "abi_version": {
+            "$ref": "#/components/schemas/AbiVersion"
+          },
+          "codec_presets": {
+            "type": "object",
+            "description": "Named `@preset` tokens accepted in `decoders` and `encoders`\n(dynamic wildcard `@all` is also accepted).",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "codecs": {
+            "type": "object",
+            "description": "Capabilities keyed by canonical codec implementation name (`\"zenjpeg\"`, ...).",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CodecCapability"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "format_presets": {
+            "type": "object",
+            "description": "Frozen named `@preset` tokens accepted in `decode_formats` and\n`encode_formats` (dynamic wildcard `@all` is also accepted in both domains).",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "formats": {
+            "type": "object",
+            "description": "Capabilities keyed by canonical lowercase format name (`\"jpeg\"`, `\"avif\"`, ...).",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FormatCapability"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "querystring_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RiapiKeysBackend"
+            },
+            "description": "Understood RIAPI querystring keys per backend."
+          },
+          "runtime_version": {
+            "$ref": "#/components/schemas/VersionInfo"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/LibraryCapabilityScope"
+          }
+        }
+      },
+      "CodecCapability": {
+        "type": "object",
+        "description": "Per-codec implementation capabilities reported by `v1/capabilities` and\n`v1/context/capabilities`, scoped to the queried capability view.",
+        "required": [
+          "decode_formats",
+          "encode_formats",
+          "backend"
+        ],
+        "properties": {
+          "backend": {
+            "type": "string",
+            "description": "Open diagnostic backend label (e.g. `\"zen\"` or `\"v2\"`)."
+          },
+          "decode_formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Canonical lowercase format names this codec can decode in this scope."
+          },
+          "encode_formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Canonical lowercase format names this codec can encode via `v1` output\nselectors in this scope."
+          }
+        }
+      },
+      "CodecRestrictions": {
+        "type": "object",
+        "description": "Monotonic allow/deny restrictions controlling which image formats and codec\nimplementations may execute under this [`ExecutionSecurity`] policy.\n\nFormat lists accept canonical lowercase format names (`jpeg`, `png`, `gif`,\n`webp`, `avif`, `jxl`, `bmp`, ...) plus `@web_classic`, `@web_modern`, and\nthe dynamic wildcard `@all`. Codec lists accept canonical implementation\nnames (`zenjpeg`, `zenpng`, `zenwebp`, `zengif`, `zenavif`, `zenjxl`,\n`zenbitmaps`, `mozjpeg-rs`, `lodepng`, `mozjpeg`, `libpng`, `libwebp`,\n`pngquant`) plus `@all`.\n\nUnknown plain names in `deny` are ignored for forward compatibility (so a\ncaller can deny a newer format/codec against an older binary). Unknown\nnames in `allow`, empty entries, and unknown or domain-mismatched\n`@preset` tokens fail with `400`.",
+        "properties": {
+          "decode_formats": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AllowDenyList",
+                "description": "Allowed/denied input image formats."
+              }
+            ]
+          },
+          "decoders": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AllowDenyList",
+                "description": "Allowed/denied decoder implementations."
+              }
+            ]
+          },
+          "encode_formats": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AllowDenyList",
+                "description": "Allowed/denied output image formats."
+              }
+            ]
+          },
+          "encoders": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AllowDenyList",
+                "description": "Allowed/denied encoder implementations."
+              }
+            ]
           }
         }
       },
@@ -1030,6 +1619,96 @@
           "fit_pad"
         ]
       },
+      "ContextCapabilitiesV1Response": {
+        "type": "object",
+        "description": "Response of `v1/context/capabilities`: effective capabilities for this\nspecific context after applying `EnabledCodecs` and any trusted security\nrestrictions installed via `v1/context/restrict_security`.",
+        "required": [
+          "scope",
+          "abi_version",
+          "runtime_version",
+          "format_presets",
+          "codec_presets",
+          "formats",
+          "codecs",
+          "querystring_keys",
+          "effective_security"
+        ],
+        "properties": {
+          "abi_version": {
+            "$ref": "#/components/schemas/AbiVersion"
+          },
+          "codec_presets": {
+            "type": "object",
+            "description": "Named `@preset` tokens accepted in `decoders` and `encoders`\n(dynamic wildcard `@all` is also accepted).",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "codecs": {
+            "type": "object",
+            "description": "Context-effective capabilities keyed by canonical codec implementation name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CodecCapability"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "effective_security": {
+            "$ref": "#/components/schemas/ExecutionSecurity",
+            "description": "Resolved effective security policy currently active on this context."
+          },
+          "format_presets": {
+            "type": "object",
+            "description": "Frozen named `@preset` tokens accepted in `decode_formats` and\n`encode_formats` (dynamic wildcard `@all` is also accepted in both domains).",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "formats": {
+            "type": "object",
+            "description": "Context-effective capabilities keyed by canonical lowercase format name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FormatCapability"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "querystring_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RiapiKeysBackend"
+            },
+            "description": "Understood RIAPI querystring keys per backend."
+          },
+          "runtime_version": {
+            "$ref": "#/components/schemas/VersionInfo"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ContextCapabilityScope"
+          }
+        }
+      },
+      "ContextCapabilityScope": {
+        "type": "string",
+        "description": "Scope discriminator for `v1/context/capabilities` (context-effective policy).",
+        "enum": [
+          "context"
+        ]
+      },
       "DecodableFormat": {
         "type": "object",
         "description": "An image format the current context can decode, with every enabled\ndecoder for it in preference order (`v1/schema/formats/v1/decodable`).",
@@ -1165,7 +1844,7 @@
       },
       "EncodeEstimate": {
         "type": "object",
-        "description": "Result of `v1/estimate`: the modeled `max(decode_peak, encode_peak) + buffer`\nmemory bounds — `avg` (expected) and `max` (conservative) — the same model\nthe run-path `MemBudgetPolicy` gate enforces.",
+        "description": "Result of `v1/estimate`: the modeled decode-stage peak memory bounds\n(`decode_peak + exact_buffer`) — `avg` (expected) and `max` (conservative),\nmatching the run-path decode `MemBudgetPolicy` gate. Codecs without a\nresource estimator report `0` working-set bytes, so the returned figure\nequals the exact decoded BGRA frame buffer (`width * height * 4`).",
         "required": [
           "width",
           "height",
@@ -1181,13 +1860,13 @@
           "peak_avg_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Expected (avg) peak bytes: `max(decode_est, encode_est) + exact_buffer`.",
+            "description": "Expected (avg) peak bytes: `decode_est + exact_buffer`.",
             "minimum": 0
           },
           "peak_max_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Conservative (max) peak bytes: `max(decode_max, encode_max) + exact_buffer`.",
+            "description": "Conservative (max) peak bytes: `decode_max + exact_buffer`.",
             "minimum": 0
           },
           "width": {
@@ -1653,6 +2332,110 @@
           }
         }
       },
+      "ErrorDataNone": {
+        "type": "string",
+        "description": "Literal `\"none\"` payload emitted on ordinary `v1` error responses (matches\n`ResponsePayload::None` serialized by `Response001`).",
+        "enum": [
+          "none"
+        ]
+      },
+      "ErrorDetails": {
+        "type": "object",
+        "description": "Structured machine-readable details attached to JSON error responses so\ncallers never need to scrape error message strings.\n\n`category_code` uses an append-only numeric table matching the C ABI\n`ErrorCategory` codes (`0` = Ok, `1` = OutOfMemory, `2` = ArgumentInvalid,\n`3` = InvalidJson, `4` = ImageMalformed, `5` = ImageTypeNotSupported,\n`6` = NodeArgumentInvalid, `7` = GraphInvalid, `8` = ActionNotSupported,\n`9` = ActionForbidden, `10` = AuthorizationRequired, `11` = LicenseError,\n`12` = PrimaryResourceNotFound, `13` = SecondaryResourceNotFound,\n`14` = UpstreamTimeout, `15` = UpstreamError, `16` = IoError,\n`17` = NoSolutionFound, `18` = InternalError, `19` = Unknown,\n`20` = Custom, `21` = OperationCancelled, `22` = OperationTimedOut).\nClients should handle unknown future codes gracefully.",
+        "required": [
+          "category_code"
+        ],
+        "properties": {
+          "actual": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Observed value that exceeded `limit`, when applicable (same units as\n`limit`). Capped at `2^53 - 1` (`9007199254740991`).",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "category_code": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Stable append-only C ABI `ErrorCategory` numeric code (e.g. `22` for\n`OperationTimedOut`, `21` for `OperationCancelled`)."
+          },
+          "codec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical codec implementation name involved in the failure, when known."
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pipeline direction involved in the failure (`\"decode\"` or `\"encode\"`),\nwhen known."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical lowercase format name involved in the failure, when known."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Configured limit that was exceeded, when applicable (units depend on\n`reason`; bytes for `\"input_bytes_exceeded\"`). Capped at `2^53 - 1`\n(`9007199254740991`) for exact portability across JS and `int64` clients.",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Open machine-readable sub-reason when applicable (e.g. `\"timed_out\"`,\n`\"cancelled\"`, `\"format_denied\"`, `\"format_unsupported\"`,\n`\"codec_denied\"`, `\"input_bytes_exceeded\"`)."
+          }
+        }
+      },
+      "EstimateEncode001": {
+        "type": "object",
+        "description": "Request for `v1/estimate` — predict the peak decode memory of `io_id`\nwithout decoding pixel data. Mirrors the run-path `MemBudgetPolicy` decode\ngate so callers can budget background work before executing a job.",
+        "required": [
+          "io_id"
+        ],
+        "properties": {
+          "format": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutputImageFormat",
+                "description": "Reserved for future encode-side memory modeling. Currently ignored —\n`v1/estimate` models only the decode stage plus the exact BGRA buffer."
+              }
+            ]
+          },
+          "io_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "security": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionSecurity",
+                "description": "Optional per-call security tightening (monotonically intersected with\ncontext defaults and any trusted security policy)."
+              }
+            ]
+          }
+        }
+      },
       "Execute001": {
         "type": "object",
         "required": [
@@ -1715,6 +2498,17 @@
             ],
             "description": "Whether `IoEnum::Filename` (filesystem reads/writes from JSON) is permitted.\n\n`IoEnum::Filename` opens any path the imageflow process can read or\nwrite — there is no path-traversal protection by design. Denied by\ndefault (`Some(false)`) in `sane_defaults()` so server frontends\naccepting untrusted JSON cannot accidentally expose arbitrary file\nreads or writes. Trusted CLI callers (such as `imageflow_tool`) opt in\nexplicitly on the `Context` via `Context::set_allow_io_filename(true)`.\n\nJSON jobs may narrow `Some(true)` to `Some(false)`, but can never\nwiden a denied context back to `Some(true)`."
           },
+          "codec_restrictions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CodecRestrictions",
+                "description": "Optional monotonic allow/deny restrictions on formats and codec\nimplementations permitted for this context or job."
+              }
+            ]
+          },
           "max_decode_size": {
             "oneOf": [
               {
@@ -1767,8 +2561,8 @@
               "null"
             ],
             "format": "int32",
-            "description": "Maximum threads the job may use. Bounds a rayon pool installed around\neach decode/encode stage. `None` = ambient/global pool.",
-            "minimum": 0
+            "description": "Maximum threads the job may use. Bounds a rayon pool installed around\neach decode/encode stage. `None` = ambient/global pool. Must be `>= 1`\nwhen specified.",
+            "minimum": 1
           },
           "max_total_file_pixels": {
             "type": [
@@ -1819,6 +2613,71 @@
           "n_cubic",
           "n_cubic_sharp"
         ]
+      },
+      "FormatCapability": {
+        "type": "object",
+        "description": "Per-format capabilities reported by `v1/capabilities` and\n`v1/context/capabilities`.",
+        "required": [
+          "display_name",
+          "preferred_extension",
+          "extensions",
+          "preferred_mime_type",
+          "mime_types",
+          "can_decode",
+          "can_encode",
+          "decoders",
+          "encoders"
+        ],
+        "properties": {
+          "can_decode": {
+            "type": "boolean",
+            "description": "True when at least one decoder for this format is available in this scope."
+          },
+          "can_encode": {
+            "type": "boolean",
+            "description": "True when `v1` has a supported output selector for this format and at\nleast one encoder is available in this scope."
+          },
+          "decoders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Available decoder implementation names in decode-selection preference order."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Human-readable label for UI display only."
+          },
+          "encoders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Available `v1`-selectable encoder implementation names (fallback order where\napplicable; named presets such as `mozjpeg` or `lodepng` select their own target)."
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Known lowercase file extensions without leading dot (advisory hints; many-to-many)."
+          },
+          "mime_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Known MIME types (advisory hints; many-to-many)."
+          },
+          "preferred_extension": {
+            "type": "string",
+            "description": "Preferred lowercase file extension without leading dot (also in `extensions`)."
+          },
+          "preferred_mime_type": {
+            "type": "string",
+            "description": "Preferred MIME type (also in `mime_types`)."
+          }
+        }
       },
       "FormatDecoder": {
         "type": "object",
@@ -1931,6 +2790,17 @@
           "io_id": {
             "type": "integer",
             "format": "int32"
+          },
+          "security": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionSecurity",
+                "description": "Optional per-call security tightening (monotonically intersected with\ncontext defaults and any trusted security policy)."
+              }
+            ]
           }
         }
       },
@@ -1948,9 +2818,14 @@
       "GetJsonSchemasV1Response": {
         "type": "object",
         "required": [
-          "schemas"
+          "schemas",
+          "error_schema"
         ],
         "properties": {
+          "error_schema": {
+            "type": "object",
+            "description": "JSON Schema for the `v1` error envelope (`JsonError`, with `data: \"none\"` and optional `error_details`)."
+          },
           "schemas": {
             "$ref": "#/components/schemas/AllJsonSchemasV1"
           }
@@ -2295,6 +3170,276 @@
           }
         }
       },
+      "JsonAnswer_CapabilitiesV1Response": {
+        "type": "object",
+        "required": [
+          "code",
+          "success",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int64",
+            "example": 200
+          },
+          "data": {
+            "type": "object",
+            "description": "Response of `v1/capabilities`: static library-baseline capabilities.\n\nCacheable per runtime build; does not vary with per-context security\nrestrictions. For dynamic per-context state, call `v1/context/capabilities`.",
+            "required": [
+              "scope",
+              "abi_version",
+              "runtime_version",
+              "format_presets",
+              "codec_presets",
+              "formats",
+              "codecs",
+              "querystring_keys"
+            ],
+            "properties": {
+              "abi_version": {
+                "$ref": "#/components/schemas/AbiVersion"
+              },
+              "codec_presets": {
+                "type": "object",
+                "description": "Named `@preset` tokens accepted in `decoders` and `encoders`\n(dynamic wildcard `@all` is also accepted).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "codecs": {
+                "type": "object",
+                "description": "Capabilities keyed by canonical codec implementation name (`\"zenjpeg\"`, ...).",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CodecCapability"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "format_presets": {
+                "type": "object",
+                "description": "Frozen named `@preset` tokens accepted in `decode_formats` and\n`encode_formats` (dynamic wildcard `@all` is also accepted in both domains).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "formats": {
+                "type": "object",
+                "description": "Capabilities keyed by canonical lowercase format name (`\"jpeg\"`, `\"avif\"`, ...).",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/FormatCapability"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "querystring_keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RiapiKeysBackend"
+                },
+                "description": "Understood RIAPI querystring keys per backend."
+              },
+              "runtime_version": {
+                "$ref": "#/components/schemas/VersionInfo"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/LibraryCapabilityScope"
+              }
+            }
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "JsonAnswer_ContextCapabilitiesV1Response": {
+        "type": "object",
+        "required": [
+          "code",
+          "success",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int64",
+            "example": 200
+          },
+          "data": {
+            "type": "object",
+            "description": "Response of `v1/context/capabilities`: effective capabilities for this\nspecific context after applying `EnabledCodecs` and any trusted security\nrestrictions installed via `v1/context/restrict_security`.",
+            "required": [
+              "scope",
+              "abi_version",
+              "runtime_version",
+              "format_presets",
+              "codec_presets",
+              "formats",
+              "codecs",
+              "querystring_keys",
+              "effective_security"
+            ],
+            "properties": {
+              "abi_version": {
+                "$ref": "#/components/schemas/AbiVersion"
+              },
+              "codec_presets": {
+                "type": "object",
+                "description": "Named `@preset` tokens accepted in `decoders` and `encoders`\n(dynamic wildcard `@all` is also accepted).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "codecs": {
+                "type": "object",
+                "description": "Context-effective capabilities keyed by canonical codec implementation name.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CodecCapability"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "effective_security": {
+                "$ref": "#/components/schemas/ExecutionSecurity",
+                "description": "Resolved effective security policy currently active on this context."
+              },
+              "format_presets": {
+                "type": "object",
+                "description": "Frozen named `@preset` tokens accepted in `decode_formats` and\n`encode_formats` (dynamic wildcard `@all` is also accepted in both domains).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "formats": {
+                "type": "object",
+                "description": "Context-effective capabilities keyed by canonical lowercase format name.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/FormatCapability"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "querystring_keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RiapiKeysBackend"
+                },
+                "description": "Understood RIAPI querystring keys per backend."
+              },
+              "runtime_version": {
+                "$ref": "#/components/schemas/VersionInfo"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/ContextCapabilityScope"
+              }
+            }
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "JsonAnswer_EncodeEstimate": {
+        "type": "object",
+        "required": [
+          "code",
+          "success",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int64",
+            "example": 200
+          },
+          "data": {
+            "type": "object",
+            "description": "Result of `v1/estimate`: the modeled decode-stage peak memory bounds\n(`decode_peak + exact_buffer`) — `avg` (expected) and `max` (conservative),\nmatching the run-path decode `MemBudgetPolicy` gate. Codecs without a\nresource estimator report `0` working-set bytes, so the returned figure\nequals the exact decoded BGRA frame buffer (`width * height * 4`).",
+            "required": [
+              "width",
+              "height",
+              "peak_avg_bytes",
+              "peak_max_bytes"
+            ],
+            "properties": {
+              "height": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "peak_avg_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Expected (avg) peak bytes: `decode_est + exact_buffer`.",
+                "minimum": 0
+              },
+              "peak_max_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Conservative (max) peak bytes: `decode_max + exact_buffer`.",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
       "JsonAnswer_ExecuteV1Response": {
         "type": "object",
         "required": [
@@ -2383,9 +3528,14 @@
           "data": {
             "type": "object",
             "required": [
-              "schemas"
+              "schemas",
+              "error_schema"
             ],
             "properties": {
+              "error_schema": {
+                "type": "object",
+                "description": "JSON Schema for the `v1` error envelope (`JsonError`, with `data: \"none\"` and optional `error_details`)."
+              },
               "schemas": {
                 "$ref": "#/components/schemas/AllJsonSchemasV1"
               }
@@ -2666,6 +3816,78 @@
           }
         }
       },
+      "JsonAnswer_RestrictSecurityV1Response": {
+        "type": "object",
+        "required": [
+          "code",
+          "success",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int64",
+            "example": 200
+          },
+          "data": {
+            "type": "object",
+            "description": "Response of `v1/context/restrict_security`: the resolved monotonic\n[`ExecutionSecurity`] ceiling now locked onto the context.",
+            "required": [
+              "effective_security"
+            ],
+            "properties": {
+              "effective_security": {
+                "$ref": "#/components/schemas/ExecutionSecurity"
+              },
+              "unrecognized_deny": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Plain `deny` entries accepted for forward compatibility that did not\nmatch any format, extension alias, or codec known to this build.\nOmitted when empty."
+              }
+            }
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "JsonAnswer_String": {
+        "type": "object",
+        "required": [
+          "code",
+          "success",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int64",
+            "example": 200
+          },
+          "data": {
+            "type": "string"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
       "JsonAnswer_TellDecoderV1Response": {
         "type": "object",
         "required": [
@@ -2734,7 +3956,8 @@
         "type": "object",
         "required": [
           "code",
-          "success"
+          "success",
+          "data"
         ],
         "properties": {
           "code": {
@@ -2743,11 +3966,19 @@
             "example": 500
           },
           "data": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Errors have no data payload"
+            "$ref": "#/components/schemas/ErrorDataNone",
+            "description": "Ordinary `v1` errors serialize the string literal `\"none\"` (matching `ResponsePayload::None`)."
+          },
+          "error_details": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ErrorDetails",
+                "description": "Optional structured error details (`category_code`, machine-readable `reason`, format/codec/direction, limits)."
+              }
+            ]
           },
           "message": {
             "type": [
@@ -2761,6 +3992,13 @@
             "example": false
           }
         }
+      },
+      "LibraryCapabilityScope": {
+        "type": "string",
+        "description": "Scope discriminator for `v1/capabilities` (static library baseline).",
+        "enum": [
+          "library"
+        ]
       },
       "ListDecodableFormatsV1Response": {
         "type": "object",
@@ -4270,6 +5508,16 @@
           "data": {
             "$ref": "#/components/schemas/ResponsePayload"
           },
+          "error_details": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ErrorDetails"
+              }
+            ]
+          },
           "message": {
             "type": [
               "string",
@@ -4367,6 +5615,37 @@
             ]
           }
         ]
+      },
+      "RestrictSecurity001": {
+        "type": "object",
+        "description": "Request for `v1/context/restrict_security`: monotonically install or\nnarrow this context's trusted [`ExecutionSecurity`] ceiling.\n\nSuccessive calls intersect monotonically (scalar limits take `min`,\nallowlists intersect, denylists union) and return `200` with the\nnarrowed `effective_security`. Invalid inputs (such as enabling\n`allow_io_filename` when disallowed, `max_threads == 0`, unknown\n`@preset` tokens, or unknown `allow` names) return `400`.",
+        "required": [
+          "security"
+        ],
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/ExecutionSecurity"
+          }
+        }
+      },
+      "RestrictSecurityV1Response": {
+        "type": "object",
+        "description": "Response of `v1/context/restrict_security`: the resolved monotonic\n[`ExecutionSecurity`] ceiling now locked onto the context.",
+        "required": [
+          "effective_security"
+        ],
+        "properties": {
+          "effective_security": {
+            "$ref": "#/components/schemas/ExecutionSecurity"
+          },
+          "unrecognized_deny": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Plain `deny` entries accepted for forward compatibility that did not\nmatch any format, extension alias, or codec known to this build.\nOmitted when empty."
+          }
+        }
       },
       "ResultBytes": {
         "oneOf": [
