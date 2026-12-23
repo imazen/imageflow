@@ -128,6 +128,11 @@ enum CodecState {
     DecoderPlaceholder(IoProxy),
     Decoder(Box<dyn Decoder>),
     DecoderFailed(Box<FlowError>),
+    /// Transient sentinel installed while moving owned state across a fallible
+    /// or potentially unwinding codec call. If a panic unwinds mid-transition
+    /// and is caught by a Rust caller, subsequent calls observe `InvalidState`
+    /// instead of masquerading as `EncoderTaken`.
+    Transitioning,
 }
 
 #[derive(PartialEq, Copy, Clone, Debug)]
@@ -668,6 +673,11 @@ impl CodecInstanceContainer {
         match self.state {
             CodecState::Decoder(ref mut d) => Ok(&mut **d),
             CodecState::DecoderFailed(ref err) => Err((**err).clone()),
+            CodecState::Transitioning => Err(nerror!(
+                ErrorKind::InvalidState,
+                "Codec {} is in an invalid state after a failed or interrupted transition",
+                self.io_id
+            )),
             _ => Err(nerror!(ErrorKind::InvalidArgument, "Not a decoder")),
         }
     }
@@ -680,7 +690,7 @@ impl CodecInstanceContainer {
     /// `v1/tell_decoder`), after per-job security has been installed.
     pub fn ensure_decoder(&mut self, c: &Context) -> Result<&mut dyn Decoder> {
         if matches!(self.state, CodecState::DecoderPlaceholder(_)) {
-            let mut io = match std::mem::replace(&mut self.state, CodecState::EncoderTaken) {
+            let mut io = match std::mem::replace(&mut self.state, CodecState::Transitioning) {
                 CodecState::DecoderPlaceholder(io) => io,
                 _ => unreachable!(),
             };
@@ -747,6 +757,11 @@ impl CodecInstanceContainer {
         match self.state {
             CodecState::Decoder(ref mut d) => Ok(&mut **d),
             CodecState::DecoderFailed(ref err) => Err((**err).clone()),
+            CodecState::Transitioning => Err(nerror!(
+                ErrorKind::InvalidState,
+                "Codec {} is in an invalid state after a failed or interrupted transition",
+                self.io_id
+            )),
             _ => Err(nerror!(ErrorKind::InvalidArgument, "Not a decoder")),
         }
     }
@@ -780,7 +795,7 @@ impl CodecInstanceContainer {
     ) -> Result<s::EncodeResult> {
         // Pick encoder
         if matches!(self.state, CodecState::EncoderPlaceholder(_)) {
-            let io = match std::mem::replace(&mut self.state, CodecState::EncoderTaken) {
+            let io = match std::mem::replace(&mut self.state, CodecState::Transitioning) {
                 CodecState::EncoderPlaceholder(io) => io,
                 _ => unreachable!(),
             };
@@ -820,6 +835,11 @@ impl CodecInstanceContainer {
                 "Encoder {} wasn't created somehow",
                 self.io_id
             )),
+            CodecState::Transitioning => Err(nerror!(
+                ErrorKind::InvalidState,
+                "Codec {} is in an invalid state after a failed or interrupted transition",
+                self.io_id
+            )),
             CodecState::EncoderReady(_) | CodecState::EncoderLent(_) | CodecState::EncoderTaken => {
                 Err(nerror!(
                     ErrorKind::InvalidState,
@@ -834,7 +854,7 @@ impl CodecInstanceContainer {
 
         if let Some(cached) = still_finished
             && let CodecState::Encoder(encoder) =
-                std::mem::replace(&mut self.state, CodecState::EncoderTaken)
+                std::mem::replace(&mut self.state, CodecState::Transitioning)
         {
             self.state = CodecState::EncoderStillWritten(encoder, Box::new(cached));
         }
@@ -846,8 +866,15 @@ impl CodecInstanceContainer {
     /// This must be called before reading the output buffer, since some encoders
     /// (e.g., GIF, WebP) write trailing data when finalized.
     pub(crate) fn finalize_encoder(&mut self) -> Result<()> {
+        if matches!(self.state, CodecState::Transitioning) {
+            return Err(nerror!(
+                ErrorKind::InvalidState,
+                "Codec {} is in an invalid state after a failed or interrupted transition",
+                self.io_id
+            ));
+        }
         if matches!(self.state, CodecState::Encoder(_) | CodecState::EncoderStillWritten(_, _)) {
-            let encoder = match std::mem::replace(&mut self.state, CodecState::EncoderTaken) {
+            let encoder = match std::mem::replace(&mut self.state, CodecState::Transitioning) {
                 CodecState::Encoder(encoder) | CodecState::EncoderStillWritten(encoder, _) => {
                     encoder
                 }
@@ -879,6 +906,13 @@ impl CodecInstanceContainer {
                 return Err(nerror!(
                     ErrorKind::InvalidArgument,
                     "Output buffer for io_id {} has already been taken",
+                    self.io_id
+                ));
+            }
+            CodecState::Transitioning => {
+                return Err(nerror!(
+                    ErrorKind::InvalidState,
+                    "Codec {} is in an invalid state after a failed or interrupted transition",
                     self.io_id
                 ));
             }
@@ -914,14 +948,23 @@ impl CodecInstanceContainer {
     pub fn output_buffer_raw_parts(&mut self) -> Result<(*const u8, usize)> {
         self.finalize_encoder().map_err(|e| e.at(here!()))?;
         match self.state {
-            CodecState::EncoderPlaceholder(_) | CodecState::EncoderReady(_) => {
-                let io = match std::mem::replace(&mut self.state, CodecState::EncoderTaken) {
+            CodecState::EncoderPlaceholder(ref io) | CodecState::EncoderReady(ref io) => {
+                // Validate that this IoProxy backs a memory buffer before moving
+                // state, so a non-buffer output (e.g. file) is not lost on error.
+                let _ = io.output_buffer_raw_parts().map_err(|e| e.at(here!()))?;
+                let io = match std::mem::replace(&mut self.state, CodecState::Transitioning) {
                     CodecState::EncoderPlaceholder(io) | CodecState::EncoderReady(io) => io,
                     _ => unreachable!(),
                 };
-                let (ptr, len) = io.output_buffer_raw_parts().map_err(|e| e.at(here!()))?;
+                // Install EncoderLent BEFORE deriving the returned pointer so
+                // the IoProxy never moves after the pointer is lent out.
                 self.state = CodecState::EncoderLent(io);
-                Ok((ptr, len))
+                match self.state {
+                    CodecState::EncoderLent(ref io) => {
+                        io.output_buffer_raw_parts().map_err(|e| e.at(here!()))
+                    }
+                    _ => unreachable!(),
+                }
             }
             CodecState::EncoderLent(ref io) => {
                 io.output_buffer_raw_parts().map_err(|e| e.at(here!()))
@@ -929,6 +972,11 @@ impl CodecInstanceContainer {
             CodecState::EncoderTaken => Err(nerror!(
                 ErrorKind::InvalidArgument,
                 "Output buffer for io_id {} has already been taken",
+                self.io_id
+            )),
+            CodecState::Transitioning => Err(nerror!(
+                ErrorKind::InvalidState,
+                "Codec {} is in an invalid state after a failed or interrupted transition",
                 self.io_id
             )),
             CodecState::Encoder(_)
@@ -1045,5 +1093,17 @@ mod enabled_codecs_size_tests {
         assert_eq!(detect_format(&[0xFF, 0x0A]), Some(zc::ImageFormat::Jxl));
         assert_eq!(detect_format(b"RIFF\x00\x00\x00\x00WEB"), None);
         assert_eq!(detect_format(b"RIFF\x00\x00\x00\x00WEBP"), Some(zc::ImageFormat::WebP));
+    }
+
+    #[test]
+    fn transitioning_state_reports_invalid_state_everywhere() {
+        let ctx = Context::create().unwrap();
+        let mut slot = CodecInstanceContainer { io_id: 99, state: CodecState::Transitioning };
+
+        assert_eq!(slot.get_decoder().err().unwrap().kind, ErrorKind::InvalidState);
+        assert_eq!(slot.ensure_decoder(&ctx).err().unwrap().kind, ErrorKind::InvalidState);
+        assert_eq!(slot.finalize_encoder().err().unwrap().kind, ErrorKind::InvalidState);
+        assert_eq!(slot.take_output_buffer().err().unwrap().kind, ErrorKind::InvalidState);
+        assert_eq!(slot.output_buffer_raw_parts().err().unwrap().kind, ErrorKind::InvalidState);
     }
 }

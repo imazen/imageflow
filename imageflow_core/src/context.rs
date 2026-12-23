@@ -1560,3 +1560,159 @@ fn test_lazy_decoder_defers_sniffing_until_execute_with_job_security() {
         assert!(ctx3.take_output_buffer(1).unwrap().starts_with(b"\x89PNG"));
     }
 }
+
+#[test]
+fn test_encoder_lent_pointer_stability_across_codec_growth() {
+    use imageflow_types as s;
+
+    // Minimal 1x1 GIF89a (35 bytes), also exercises AppendOnlySet + ZenGifDecoder under Miri.
+    let gif_bytes: Vec<u8> = vec![
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0xFF, 0xFF, 0xFF, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+        0x02, 0x44, 0x01, 0x00, 0x3B,
+    ];
+
+    let mut ctx = Context::create().unwrap();
+    ctx.add_input_vector(0, gif_bytes.clone()).unwrap();
+    ctx.add_output_buffer(1).unwrap();
+
+    let execute = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: None,
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode {
+                io_id: 1,
+                preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+            },
+        ]),
+    };
+    ctx.execute_1(execute).unwrap();
+
+    // Lend pointer to output 1.
+    let (ptr1, len1) = ctx.get_output_buffer_ptr(1).unwrap();
+    assert!(!ptr1.is_null());
+    assert!(len1 > 8);
+
+    // Grow `ctx.codecs` far past initial capacity (2) to force multiple
+    // backing Vec reallocations in AddRemoveSet while pointer 1 is lent.
+    for id in 10..35 {
+        ctx.add_output_buffer(id).unwrap();
+    }
+    ctx.add_input_vector(2, gif_bytes.clone()).unwrap();
+    ctx.add_input_vector(3, gif_bytes).unwrap();
+
+    // Run another encode job into a different output slot while slot 1 stays lent.
+    let execute2 = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: None,
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 2, commands: None },
+            s::Node::Encode {
+                io_id: 10,
+                preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+            },
+        ]),
+    };
+    ctx.execute_1(execute2).unwrap();
+    assert!(ctx.take_output_buffer(10).unwrap().starts_with(b"\x89PNG"));
+
+    // Taking lent slot 1 or encoding into it again must fail cleanly without invalidating ptr1.
+    assert_eq!(ctx.take_output_buffer(1).err().unwrap().kind, ErrorKind::InvalidArgument);
+    let write_to_lent = s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: None,
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 3, commands: None },
+            s::Node::Encode {
+                io_id: 1,
+                preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+            },
+        ]),
+    };
+    let err = ctx.execute_1(write_to_lent).err().unwrap();
+    assert_eq!(err.kind, ErrorKind::InvalidState);
+    assert!(err.message.contains("already been finalized"), "unexpected error: {}", err.message);
+
+    // Re-querying output 1 pointer must return the exact same address and length.
+    let (ptr2, len2) = ctx.get_output_buffer_ptr(1).unwrap();
+    assert_eq!((ptr2, len2), (ptr1, len1));
+}
+
+#[cfg(feature = "c-codecs")]
+#[test]
+fn test_webp_c_decoder_enforces_tighter_per_job_max_input_file_bytes() {
+    use imageflow_types as s;
+
+    let png_bytes: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    // Generate valid 1x1 lossless WebP bytes via libwebp encoder.
+    let mut enc_ctx = Context::create().unwrap();
+    enc_ctx.add_input_vector(0, png_bytes).unwrap();
+    enc_ctx.add_output_buffer(1).unwrap();
+    enc_ctx
+        .execute_1(s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: None,
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode { io_id: 1, preset: s::EncoderPreset::WebPLossless },
+            ]),
+        })
+        .unwrap();
+    let webp_bytes = enc_ctx.take_output_buffer(1).unwrap();
+    assert!(webp_bytes.len() > 20);
+
+    // Probe under default security (buffers WebP bytes inside WebPDecoder).
+    let mut ctx = Context::create().unwrap();
+    ctx.enabled_codecs.prefer_decoder(crate::codecs::NamedDecoders::WebPDecoder);
+    ctx.add_copied_input_buffer(0, &webp_bytes).unwrap();
+    ctx.add_output_buffer(1).unwrap();
+    let info = ctx.get_unscaled_rotated_image_info(0).unwrap();
+    assert_eq!((info.image_width, info.image_height), (1, 1));
+
+    // Tighter per-job max_input_file_bytes must still reject on the already-probed C WebPDecoder.
+    let mut tighter = s::ExecutionSecurity::unspecified();
+    tighter.max_input_file_bytes = Some(16);
+    let err = ctx
+        .execute_1(s::Execute001 {
+            graph_recording: Some(s::Build001GraphRecording::off()),
+            security: Some(tighter),
+            job_options: None,
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+                },
+            ]),
+        })
+        .expect_err("tighter per-job max_input_file_bytes must apply on C WebPDecoder after probe");
+    assert_eq!(err.kind, ErrorKind::SizeLimitExceeded);
+
+    // Subsequent job without tighter inline cap succeeds (no policy leak).
+    ctx.execute_1(s::Execute001 {
+        graph_recording: Some(s::Build001GraphRecording::off()),
+        security: None,
+        job_options: None,
+        framewise: s::Framewise::Steps(vec![
+            s::Node::Decode { io_id: 0, commands: None },
+            s::Node::Encode {
+                io_id: 1,
+                preset: s::EncoderPreset::Lodepng { maximum_deflate: None },
+            },
+        ]),
+    })
+    .expect("subsequent job without tighter cap must succeed");
+    assert!(ctx.take_output_buffer(1).unwrap().starts_with(b"\x89PNG"));
+}
