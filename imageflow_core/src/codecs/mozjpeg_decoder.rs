@@ -9,7 +9,6 @@ use crate::io::IoProxy;
 use crate::io::IoProxyProxy;
 use ::mozjpeg_sys::*;
 use imageflow_helpers::preludes::from_std::ptr::{null, null_mut, slice_from_raw_parts};
-use imageflow_types::collections::AddRemoveSet;
 use imageflow_types::DecoderCommand::IgnoreColorProfileErrors;
 use imageflow_types::{IoDirection, PixelLayout};
 use mozjpeg_sys::c_void;

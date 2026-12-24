@@ -3,7 +3,6 @@ use crate::internal_prelude::external::std::io::SeekFrom;
 use crate::internal_prelude::external_without_std::io::{BufReader, Cursor};
 use crate::{ffi, FlowError};
 use crate::{Context, ErrorKind, JsonResponse, Result};
-use imageflow_types::collections::AddRemoveSet;
 use imageflow_types::IoDirection;
 use std::rc::Rc;
 use uuid::Uuid;

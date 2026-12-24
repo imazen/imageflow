@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use imageflow_core as fc;
 use imageflow_core::for_other_imageflow_crates::preludes::default::*;
 use imageflow_helpers as hlp;

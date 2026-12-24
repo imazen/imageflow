@@ -20,16 +20,16 @@
 //    }
 //}
 
-#[cfg(not(feature = "mimalloc"))]
+#[cfg(any(not(feature = "mimalloc"), feature = "forbid-unsafe"))]
 use std::alloc::System;
-#[cfg(not(feature = "mimalloc"))]
+#[cfg(any(not(feature = "mimalloc"), feature = "forbid-unsafe"))]
 #[global_allocator]
 static GLOBAL: System = System;
 
-#[cfg(feature = "mimalloc")]
+#[cfg(all(feature = "mimalloc", not(feature = "forbid-unsafe")))]
 use mimalloc::MiMalloc;
 
-#[cfg(feature = "mimalloc")]
+#[cfg(all(feature = "mimalloc", not(feature = "forbid-unsafe")))]
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 

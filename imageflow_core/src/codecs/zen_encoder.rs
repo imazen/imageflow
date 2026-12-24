@@ -1366,9 +1366,9 @@ mod regression_tests {
         ctx_buf.build_inner(build_steps(s::IoEnum::OutputBuffer)).unwrap();
         let buf_png = ctx_buf.take_output_buffer(1).unwrap();
 
-        // Encode the exact same animated GIF -> still PNG to a file under target/
-        let tmp_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/test_still_frame_parity.png");
+        // Encode the exact same animated GIF -> still PNG to a file
+        let tmp_path = std::env::temp_dir()
+            .join(format!("imageflow_still_frame_parity_{}.png", std::process::id()));
         let mut ctx_file = Context::create().unwrap();
         ctx_file.set_allow_io_filename(true);
         ctx_file.add_copied_input_buffer(0, &gif_bytes).unwrap();

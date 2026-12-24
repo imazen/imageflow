@@ -1724,8 +1724,7 @@ fn test_job_with_cancellation_at_every_point() {
             imageflow_context_print_and_exit_if_error(c);
             assert!(res);
 
-            let ctx = { &mut *c };
-            ctx.request_cancellation_after_n_polls(cancel_on_poll);
+            (*c).request_cancellation_after_n_polls(cancel_on_poll);
 
             let method_in = static_char!("v1/execute");
             let json_in = r#"{"framewise":{"steps":[{"decode":{"io_id":0}},{"flip_h":null},{"rotate_90":null},{"resample_2d":{"w":10,"h":10,"hints":{"sharpen_percent":null}}},{"constrain":{ "mode" :"within", "w": 5,"h": 5}},{"encode":{"io_id":1,"preset":{"gif":null}}}]}}"#;
@@ -1735,6 +1734,8 @@ fn test_job_with_cancellation_at_every_point() {
 
             assert!(!response.is_null());
 
+            // Reborrow here: a reference held across the call above would alias `c`.
+            let ctx = &*c;
             let polls_remaining = ctx.request_cancellation_after_n_polls_remaining();
 
             if polls_remaining > 0 {
@@ -1762,7 +1763,7 @@ fn test_job_with_cancellation_at_every_point() {
                     eprintln!(
                         "Expected cancellation, but {} polls reamined, and got error {}",
                         cancel_on_poll,
-                        ctx.outward_error()
+                        (*c).outward_error()
                     );
                     imageflow_context_print_and_exit_if_error(c);
                 }
@@ -1917,7 +1918,7 @@ fn test_abi_lent_output_buffer_ptr_valid_across_context_mutations() {
         let c = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
         assert!(!c.is_null());
 
-        // Minimal 1x1 GIF89a (35 bytes): exercises AppendOnlySet, lazy
+        // Minimal 1x1 GIF89a (35 bytes): exercises the codec slots, lazy
         // DecoderPlaceholder, ZenGifDecoder, Lodepng, and EncoderLent under Miri.
         let gif_bytes: [u8; 35] = [
             0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00,
@@ -1954,7 +1955,7 @@ fn test_abi_lent_output_buffer_ptr_valid_across_context_mutations() {
         let initial_copy = std::slice::from_raw_parts(buf, buf_len).to_vec();
         assert!(initial_copy.starts_with(b"\x89PNG"));
 
-        // Mutate Context by adding 25 more buffers (forcing AddRemoveSet Vec
+        // Mutate Context by adding 25 more buffers (forcing codec slot Vec
         // reallocations) and running another job on unrelated io_ids.
         for id in 10..35 {
             assert!(imageflow_context_add_output_buffer(c, id));

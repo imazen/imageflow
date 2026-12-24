@@ -773,20 +773,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dashmap"
-version = "6.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
-dependencies = [
- "cfg-if",
- "crossbeam-utils",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1126,12 +1112,6 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
-
-[[package]]
-name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
@@ -1418,7 +1398,6 @@ dependencies = [
  "criterion",
  "csv",
  "daggy",
- "dashmap",
  "enough",
  "evalchroma",
  "fs2",
@@ -1483,7 +1462,6 @@ dependencies = [
  "blake2-rfc",
  "chrono",
  "digest",
- "libc",
  "mimalloc",
  "rand 0.10.1",
  "regex-lite",
@@ -1525,16 +1503,13 @@ dependencies = [
 name = "imageflow_tool_lib"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "clap",
  "imageflow_core",
  "imageflow_helpers",
  "imageflow_http_helpers",
  "imageflow_types",
- "libc",
  "serde",
  "serde_json",
- "threadpool",
  "time",
  "utoipa",
  "zip",
@@ -3219,15 +3194,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f60246a4944f24f6e018aa17cdeffb7818b76356965d03b07d6a9886e8962185"
 dependencies = [
  "cfg-if",
-]
-
-[[package]]
-name = "threadpool"
-version = "1.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d050e60b33d41c19108b32cea32164033a9013fe3b46cbd4457559bfbf77afaa"
-dependencies = [
- "num_cpus",
 ]
 
 [[package]]

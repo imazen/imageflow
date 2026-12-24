@@ -134,6 +134,44 @@ jobs:
 
       - run: cargo "+${{ steps.msrv.outputs.version }}" check --workspace --all-targets --locked
 
+  # `forbid-unsafe` swaps out lodepng, append_only_set, mimalloc and every C codec,
+  # so none of the default-feature jobs compile it. The first step checks that the
+  # dependency graph really excludes them; the second runs the same tests on it.
+  forbid-unsafe:
+    runs-on: ubuntu-24.04
+    name: "cargo nextest run (Pure safe-Rust: zen-codecs,forbid-unsafe)"
+    env:
+      SAFE_ARGS: "--locked --no-default-features --features zen-codecs,forbid-unsafe"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: forbid-unsafe
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: "Verify C codecs, lodepng, append_only_set and mimalloc are absent"
+        run: |
+          for p in imageflow_core imageflow_tool_lib imageflow_abi; do
+            cargo tree -p "$p" $SAFE_ARGS -e normal,build --prefix none --target all > "$RUNNER_TEMP/tree.txt"
+            grep -q "^$p " "$RUNNER_TEMP/tree.txt"
+            if grep -E "^(lodepng|append_only_set|mimalloc|libmimalloc-sys|mozjpeg-sys|libpng-sys|libwebp-sys|libz-sys|lcms2-sys|imagequant-sys|imageflow_c_components) " "$RUNNER_TEMP/tree.txt"; then
+              echo "::error::$p pulls in a crate that forbid-unsafe must exclude"
+              exit 1
+            fi
+          done
+
+      - run: cargo nextest run -p imageflow_core -p imageflow_tool_lib -p imageflow_abi $SAFE_ARGS --profile ci
+        env:
+          REGRESS_MANIFEST_DIR: ${{ github.workspace }}/.image-cache/manifests
+
   # Every other job builds --release, so `#[cfg(debug_assertions)]` code has never
   # been compiled — let alone run — on any CI platform. That covers the
   # `request_cancellation_after_n_polls` poll-countdown hook and the two tests that
