@@ -21,8 +21,6 @@ exclude = [
 ]
 
 [dependencies]
-libc = "0.2"
-
 # time
 time = "0.3.47"
 chrono =  "0.4"
@@ -62,4 +60,5 @@ mimalloc = { version = "*", features = ["secure"], optional = true }
 
 [features]
 mimalloc = ["dep:mimalloc"]
+forbid-unsafe = []
 

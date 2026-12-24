@@ -304,6 +304,7 @@ impl From<::imagequant::liq_error> for FlowError {
     }
 }
 
+#[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
 impl From<::lodepng::Error> for FlowError {
     fn from(e: ::lodepng::Error) -> Self {
         let code = ::lodepng::ErrorCode::from(e).0;
@@ -624,6 +625,7 @@ mod codec_error_bridge_tests {
         assert_eq!(fe.at[0].line(), caller_line, "caller line mismatch: {:?}", fe.at);
     }
 
+    #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
     #[test]
     fn lodepng_custom_zenflate_codes_are_descriptive() {
         let fe_compress = FlowError::from(::lodepng::Error::new(1008));
