@@ -288,6 +288,8 @@ pub(crate) fn create_encoder(
                 .ok_or_else(|| {
                     nerror!(ErrorKind::CodecDisabledError, "No lossless PNG encoder is enabled")
                 })?;
+            let normalized_zlib =
+                zlib_compression.and_then(|z| if z < 0 { None } else { Some(z.min(255) as u8) });
             let inner: Box<dyn Encoder> = match picked {
                 #[cfg(feature = "c-codecs")]
                 crate::codecs::NamedEncoders::LibPngRsEncoder => Box::new(
@@ -296,14 +298,21 @@ pub(crate) fn create_encoder(
                         io,
                         depth,
                         matte.clone(),
-                        zlib_compression.map(|z| z.clamp(0, 255) as u8),
+                        normalized_zlib,
                     )
                     .map_err(|e| e.at(here!()))?,
                 ),
                 #[cfg(feature = "zen-codecs")]
                 crate::codecs::NamedEncoders::ZenPngEncoder => Box::new(
-                    crate::codecs::zen_encoder::ZenEncoder::create_png(c, io, matte.clone())
-                        .map_err(|e| e.at(here!()))?,
+                    crate::codecs::zen_encoder::ZenEncoder::create_png_with_options(
+                        c,
+                        io,
+                        depth,
+                        normalized_zlib,
+                        None,
+                        matte.clone(),
+                    )
+                    .map_err(|e| e.at(here!()))?,
                 ),
                 crate::codecs::NamedEncoders::LodePngEncoder => Box::new(
                     crate::codecs::lode::LodepngEncoder::create(c, io, None, matte.clone())
@@ -558,19 +567,23 @@ fn create_encoder_auto(
                         None => None,
                     };
                 let lossless = details.needs_lossless.or(manual_lossless).unwrap_or(false);
-                // Mirror create_webp_auto: encoder_hints.webp.quality > quality_profile > 80.
+                // Mirror create_webp_auto: honor quality_profile + DPR, manual
+                // webp.quality, and details.matte.
+                let profile_hints = details
+                    .quality_profile
+                    .map(|qp| get_quality_hints_with_dpr(&qp, details.quality_profile_dpr));
                 let manual_quality = manual_and_default_hints.and_then(|hints| hints.quality);
                 // No explicit quality hint → drive zenwebp's generic-quality knob
-                // with the profile's libjpeg-turbo-scale quality (zenwebp calibrates
-                // that to a native WebP quality internally); an explicit
+                // with the profile's DPR-adjusted libjpeg-turbo-scale quality (zenwebp
+                // calibrates that to a native WebP quality internally); an explicit
                 // encoder_hints.webp.quality stays a native WebP value. Lossless
                 // ignores quality entirely.
                 let (native_quality, generic_quality) = if lossless {
                     (Some(80.0), None)
                 } else if let Some(q) = manual_quality {
                     (Some(q.clamp(0.0, 100.0)), None)
-                } else if let Some(qp) = details.quality_profile {
-                    (None, Some(zencodec_generic_quality(&qp)))
+                } else if let Some(hints) = profile_hints {
+                    (None, Some(hints.p))
                 } else {
                     (Some(80.0), None)
                 };
@@ -580,7 +593,7 @@ fn create_encoder_auto(
                         io,
                         native_quality,
                         Some(lossless),
-                        None,
+                        details.matte.clone(),
                         generic_quality,
                     )
                     .map_err(|e| e.at(here!()))?,
@@ -805,11 +818,9 @@ fn zencodec_generic_quality(qp: &QualityProfile) -> f32 {
     approximate_quality_profile(Some(*qp))
 }
 
+#[inline]
 fn interpolate_value(ratio: f32, a: f32, b: f32) -> f32 {
-    // panic if b1-a1 is <= 0, or cursor is not between a1 and b1, or b2-a2 is <= 0
-    if b - a <= 0.0 {
-        panic!("Invalid interpolation values");
-    }
+    let ratio = ratio.clamp(0.0, 1.0);
     a + ratio * (b - a)
 }
 fn get_quality_hints_with_dpr(qp: &QualityProfile, dpr: Option<f32>) -> QualityProfileHints {
@@ -860,7 +871,7 @@ fn get_quality_hints(qp: &QualityProfile) -> QualityProfileHints {
                 jpegli: interpolate_value(interpolation_ratio, lower.jpegli, higher.jpegli),
                 webp: interpolate_value(interpolation_ratio, lower.webp, higher.webp),
                 avif: interpolate_value(interpolation_ratio, lower.avif, higher.avif),
-                jxl: interpolate_value(interpolation_ratio, higher.jxl, lower.jxl), // distance is inverse
+                jxl: interpolate_value(interpolation_ratio, lower.jxl, higher.jxl),
                 png: interpolate_value(interpolation_ratio, lower.png as f32, higher.png as f32)
                     .clamp(0.0, 100.0) as u8,
                 png_max: interpolate_value(
@@ -882,27 +893,28 @@ fn get_quality_hints(qp: &QualityProfile) -> QualityProfileHints {
 }
 
 fn get_quality_hints_by_ssim2(ssim2: f32) -> QualityProfileHints {
-    let percent = ssim2.clamp(0.0, 100.0);
+    let target = ssim2.clamp(0.0, 100.0);
     // find next highest value
-    let higher = QUALITY_HINTS.iter().find(|q| q.ssim2 >= percent).unwrap();
-    if higher.ssim2 == percent {
+    let higher = QUALITY_HINTS.iter().find(|q| q.ssim2 >= target).unwrap();
+    if higher.ssim2 == target {
         return *higher;
     }
     let lower =
-        QUALITY_HINTS.iter().rev().find(|q| q.ssim2 < percent).unwrap_or(&ABSOLUTE_LOWEST_HINTS);
-    if lower.ssim2 >= higher.ssim2 || percent < lower.ssim2 || percent > higher.ssim2 {
+        QUALITY_HINTS.iter().rev().find(|q| q.ssim2 < target).unwrap_or(&ABSOLUTE_LOWEST_HINTS);
+    if lower.ssim2 >= higher.ssim2 || target < lower.ssim2 || target > higher.ssim2 {
         panic!("Invalid interpolation values");
     }
-    let interpolation_ratio = (percent - lower.p) / (higher.p - lower.p);
+    let interpolation_ratio = (target - lower.ssim2) / (higher.ssim2 - lower.ssim2);
+    let p = interpolate_value(interpolation_ratio, lower.p, higher.p);
     QualityProfileHints {
-        profile: Some(QualityProfile::Percent(percent)),
-        p: percent,
+        profile: Some(QualityProfile::Percent(p)),
+        p,
         ssim2: interpolate_value(interpolation_ratio, lower.ssim2, higher.ssim2),
         moz: interpolate_value(interpolation_ratio, lower.moz, higher.moz),
         jpegli: interpolate_value(interpolation_ratio, lower.jpegli, higher.jpegli),
         webp: interpolate_value(interpolation_ratio, lower.webp, higher.webp),
         avif: interpolate_value(interpolation_ratio, lower.avif, higher.avif),
-        jxl: interpolate_value(interpolation_ratio, higher.jxl, lower.jxl), // distance is inverse
+        jxl: interpolate_value(interpolation_ratio, lower.jxl, higher.jxl),
         png: interpolate_value(interpolation_ratio, lower.png as f32, higher.png as f32)
             .clamp(0.0, 100.0) as u8,
         png_max: interpolate_value(interpolation_ratio, lower.png_max as f32, higher.png_max as f32)
@@ -1495,5 +1507,25 @@ mod quality_mapping_tests {
         // ever coincide, the units test above has lost its meaning.
         assert_ne!(high, 91.0);
         assert_ne!(low, 20.0);
+    }
+
+    #[test]
+    fn quality_profile_percent_0_through_100_never_panics_and_interpolates_jxl_downward() {
+        let mut prev_jxl = f32::INFINITY;
+        for pct in 0..=100 {
+            let h = get_quality_hints(&QualityProfile::Percent(pct as f32));
+            assert_eq!(h.p, pct as f32);
+            assert!(
+                h.jxl <= prev_jxl + 1e-4,
+                "jxl distance rose at {pct}: {prev_jxl} -> {}",
+                h.jxl
+            );
+            prev_jxl = h.jxl;
+            for dpr in [1.0f32, 2.0, 3.0, 4.0] {
+                let d = get_quality_hints_with_dpr(&QualityProfile::Percent(pct as f32), Some(dpr));
+                assert!(d.p.is_finite() && (0.0..=100.0).contains(&d.p));
+                assert!(d.jxl.is_finite() && d.jxl >= 0.0);
+            }
+        }
     }
 }

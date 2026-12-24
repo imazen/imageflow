@@ -71,11 +71,22 @@ pub trait Encoder {
     ) -> Result<s::EncodeResult>;
 
     fn into_io(self: Box<Self>) -> Result<IoProxy>;
+
+    /// Whether this encoder writes multiple animation frames (e.g., GIF,
+    /// animated WebP). Still-image encoders (JPEG, PNG, AVIF, JXL, BMP) return
+    /// `false`: only frame 0 is encoded and subsequent frames in an animated
+    /// graph are skipped cleanly without overwriting or concatenating bytes.
+    fn supports_animation(&self) -> bool {
+        false
+    }
 }
 
 enum CodecKind {
     EncoderPlaceholder,
     Encoder(Box<dyn Encoder>),
+    /// Single-frame encoder that has already written frame 0; subsequent frames
+    /// in a multi-frame graph return the cached result without modifying output.
+    EncoderStillWritten(Box<dyn Encoder>, Box<s::EncodeResult>),
     EncoderFinished,
     Decoder(Box<dyn Decoder>),
 }
@@ -676,15 +687,22 @@ impl CodecInstanceContainer {
             self.codec = CodecKind::Encoder(encoder);
         };
 
-        match self.codec {
+        let mut still_finished: Option<s::EncodeResult> = None;
+        let write_outcome = match self.codec {
             CodecKind::Encoder(ref mut e) => {
+                let anim = e.supports_animation();
                 match e
                     .write_frame(c, preset, bitmap_key, decoder_io_ids)
                     .map_err(|e| e.at(here!()))
                 {
                     Err(e) => Err(e),
                     Ok(result) => match result.bytes {
-                        s::ResultBytes::Elsewhere => Ok(result),
+                        s::ResultBytes::Elsewhere => {
+                            if !anim {
+                                still_finished = Some(result.clone());
+                            }
+                            Ok(result)
+                        }
                         other => Err(nerror!(
                             ErrorKind::InternalError,
                             "Encoders must return s::ResultBytes::Elsewhere and write to their owned IO. Found {:?}",
@@ -693,6 +711,7 @@ impl CodecInstanceContainer {
                     },
                 }
             }
+            CodecKind::EncoderStillWritten(_, ref cached) => return Ok((**cached).clone()),
             CodecKind::EncoderPlaceholder => Err(nerror!(
                 ErrorKind::InvalidState,
                 "Encoder {} wasn't created somehow",
@@ -704,7 +723,15 @@ impl CodecInstanceContainer {
                 self.io_id
             )),
             CodecKind::Decoder(_) => Err(unimpl!()),
+        };
+
+        if let Some(cached) = still_finished
+            && let CodecKind::Encoder(encoder) =
+                std::mem::replace(&mut self.codec, CodecKind::EncoderFinished)
+        {
+            self.codec = CodecKind::EncoderStillWritten(encoder, Box::new(cached));
         }
+        write_outcome
     }
 
     /// Finalize the encoder (if active), reclaiming the IoProxy into `output_state`.
@@ -712,10 +739,11 @@ impl CodecInstanceContainer {
     /// This must be called before reading the output buffer, since some encoders
     /// (e.g., GIF) write trailing data when finalized.
     pub(crate) fn finalize_encoder(&mut self) -> Result<()> {
-        if matches!(self.codec, CodecKind::Encoder(_))
-            && let CodecKind::Encoder(encoder) =
-                std::mem::replace(&mut self.codec, CodecKind::EncoderFinished)
-        {
+        if matches!(self.codec, CodecKind::Encoder(_) | CodecKind::EncoderStillWritten(_, _)) {
+            let encoder = match std::mem::replace(&mut self.codec, CodecKind::EncoderFinished) {
+                CodecKind::Encoder(encoder) | CodecKind::EncoderStillWritten(encoder, _) => encoder,
+                _ => unreachable!(),
+            };
             let mut io = encoder.into_io().map_err(|e| e.at(here!()))?;
             use std::io::Write;
             io.flush().map_err(|e| FlowError::from_encoder(e).at(here!()))?;
