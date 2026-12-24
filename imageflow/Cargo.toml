@@ -27,11 +27,19 @@ doc = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
+default = ["zen-codecs", "lodepng"]
+zen-codecs = ["imageflow_core/zen-codecs"]
+lodepng = ["imageflow_core/lodepng"]
 c-codecs = ["imageflow_core/c-codecs"]
 forbid-c = ["imageflow_core/forbid-c"]
+forbid-unsafe = [
+    "imageflow_core/forbid-unsafe",
+    "imageflow_types/forbid-unsafe",
+    "imageflow_helpers/forbid-unsafe",
+]
 
 [dependencies]
-imageflow_types = { path = "../imageflow_types", version = "*" }
+imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 imageflow_riapi = { path = "../imageflow_riapi", version = "*" }
-imageflow_core = { path = "../imageflow_core", version = "*" }
+imageflow_core = { path = "../imageflow_core", version = "*", default-features = false }

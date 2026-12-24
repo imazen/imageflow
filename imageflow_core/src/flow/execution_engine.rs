@@ -640,7 +640,6 @@ impl<'a> OpCtxMut<'a> {
     }
 }
 
-use crate::codecs::NamedEncoders::LodePngEncoder;
 use crate::flow::definitions::NodeResult::Frame;
 use petgraph::visit::Walker;
 

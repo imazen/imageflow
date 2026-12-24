@@ -42,15 +42,14 @@ base64 = "0.22"
 hex = "0.4"
 # TODO(rgb-0.8.91): Change back to "0.8.91" when published to crates.io
 rgb = { version = "0.8.53", features = ["bytemuck"] }
-lodepng = { version = "3", default-features = false, features = ["rust_backend"] }
+lodepng = { version = "3", default-features = false, features = ["rust_backend"], optional = true }
 zenflate = "0.6.1"
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
-dashmap = "6.1.0"
 uuid = { version = "1", features = ["v4"] }
 
-imageflow_types = { path = "../imageflow_types", version = "*" }
+imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 imageflow_riapi = { path = "../imageflow_riapi", version = "*" }
 archmage = { version = "0.9.33", features = ["macros"] }
@@ -101,6 +100,7 @@ libz-sys = { version = "1", features = ["static"], optional = true }
 
 [dev-dependencies]
 fs2 = "0.4.3"
+lodepng = { version = "3", default-features = false, features = ["rust_backend"] }
 imageflow_http_helpers = { path = "../imageflow_http_helpers", version = "*" }
 criterion = "0.8"
 rand = "*"
@@ -116,14 +116,19 @@ seahash = "4.1.0"
 zenbench = "0.1.11"
 
 [features]
-default = ["zen-codecs"]
+default = ["zen-codecs", "lodepng"]
 neon = ["libwebp-sys?/neon"]
+# Optional lodepng PNG encoder (backed by zenflate). Enabled by default for
+# backwards-compatible `Lodepng` preset output; overridden off by `forbid-unsafe`
+# (which routes `Lodepng` preset and `helpers::write_png` to Pure safe-Rust `zenpng`).
+lodepng = ["dep:lodepng"]
 # All C library codecs: mozjpeg, libpng, libwebp, and the C components library.
-# Also includes `bmp` and `gif` (pure safe-Rust zenbitmaps/zengif) so
-# c-codecs-only builds retain BMP and GIF support.
+# Also includes `bmp`, `gif` (pure safe-Rust zenbitmaps/zengif) and `lodepng`
+# (used by C pngquant) so c-codecs-only builds remain self-contained.
 c-codecs = [
     "bmp",
     "gif",
+    "lodepng",
     "dep:imageflow_c_components",
     "dep:imagequant",
     "dep:evalchroma",
@@ -158,6 +163,16 @@ zen-codecs = [
 # active so pure-Rust code paths can run under Miri. Cargo features are additive, so
 # omitting `c-codecs` avoids compiling `-sys` crates altogether.
 forbid-c = ["imageflow_c_components?/forbid-c"]
+# Pure safe-Rust mode: implies `forbid-c`, disables `lodepng`, disables `append_only_set`
+# in `imageflow_types`, disables `mimalloc` in `imageflow_helpers`, and keeps
+# `#![forbid(unsafe_code)]` active across every non-FFI workspace crate even under
+# `--all-features`. Use `--no-default-features --features zen-codecs,forbid-unsafe`
+# to omit `lodepng` and C `-sys` crates from the dependency graph altogether.
+forbid-unsafe = [
+    "forbid-c",
+    "imageflow_types/forbid-unsafe",
+    "imageflow_helpers/forbid-unsafe",
+]
 # Optional alternative pure-Rust CMS backend (`CmsBackend::Moxcms` and `CmsBackend::Both` comparison).
 moxcms = ["dep:moxcms"]
 # Feature to enable OpenAPI schema generation capabilities

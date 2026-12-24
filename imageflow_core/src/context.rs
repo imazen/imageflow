@@ -4,7 +4,6 @@ use crate::for_other_imageflow_crates::preludes::external_without_std::*;
 use crate::io::IoProxy;
 use crate::{ErrorKind, FlowError, JsonResponse, Result};
 use enough::{Stop, StopReason};
-use imageflow_types::collections::AddRemoveSet;
 use imageflow_types::IoDirection;
 use std::any::Any;
 #[cfg(debug_assertions)]
@@ -232,7 +231,11 @@ pub struct Context {
     cancellation_token: CancellationToken,
 
     /// Codecs, which in turn connect to I/O instances.
-    pub codecs: AddRemoveSet<CodecInstanceContainer>, // This loans out exclusive mutable references to items, bounding the ownership lifetime to Context
+    /// Each slot is individually boxed so `CodecInstanceContainer` (and any
+    /// lent output buffer pointer inside `CodecState::EncoderLent`) stays at a
+    /// stable heap address across `Vec` reallocations — with zero `unsafe`.
+    #[allow(clippy::vec_box)] // The boxes keep each slot's address stable when the Vec grows.
+    pub(crate) codecs: Vec<Box<RefCell<CodecInstanceContainer>>>,
     /// A list of io_ids already in use
     pub io_id_list: RefCell<Vec<i32>>,
 
@@ -514,7 +517,7 @@ impl Context {
             next_stable_node_id: 0,
             max_calc_flatten_execute_passes: 40,
             graph_recording: s::Build001GraphRecording::off(),
-            codecs: AddRemoveSet::with_capacity(Self::default_codecs_capacity()),
+            codecs: Vec::with_capacity(Self::default_codecs_capacity()),
             io_id_list: RefCell::new(Vec::with_capacity(Self::default_codecs_capacity())),
             cancellation_token: CancellationToken::new(),
             enabled_codecs: EnabledCodecs::default(),
@@ -536,7 +539,7 @@ impl Context {
             next_stable_node_id: 0,
             max_calc_flatten_execute_passes: 40,
             graph_recording: s::Build001GraphRecording::off(),
-            codecs: AddRemoveSet::with_capacity(Self::default_codecs_capacity()),
+            codecs: Vec::with_capacity(Self::default_codecs_capacity()),
             io_id_list: RefCell::new(Vec::with_capacity(Self::default_codecs_capacity())),
             cancellation_token,
             enabled_codecs: EnabledCodecs::default(),
@@ -557,7 +560,7 @@ impl Context {
             next_stable_node_id: 0,
             max_calc_flatten_execute_passes: 40,
             graph_recording: s::Build001GraphRecording::off(),
-            codecs: AddRemoveSet::with_capacity(Self::default_codecs_capacity()),
+            codecs: Vec::with_capacity(Self::default_codecs_capacity()),
             io_id_list: RefCell::new(Vec::with_capacity(Self::default_codecs_capacity())),
             cancellation_token,
             enabled_codecs: EnabledCodecs::default(),
@@ -581,12 +584,12 @@ impl Context {
         .unwrap_or_else(|_| Err(err_oom!())) //err_oom because it doesn't allocate anything.
     }
     pub fn destroy_without_drop(&mut self) -> Result<()> {
-        self.codecs.mut_clear();
+        self.codecs.clear();
         Ok(())
     }
 
     pub fn destroy(mut self) -> Result<()> {
-        self.codecs.mut_clear();
+        self.codecs.clear();
         Ok(())
     }
 
@@ -654,11 +657,11 @@ impl Context {
         self.io_id_list.borrow().contains(&io_id)
     }
 
-    fn add_io(&self, io: IoProxy, io_id: i32, direction: IoDirection) -> Result<()> {
+    fn add_io(&mut self, io: IoProxy, io_id: i32, direction: IoDirection) -> Result<()> {
         let codec_value = CodecInstanceContainer::create(self, io, io_id, direction)
             .map_err(|e| e.at(here!()))?;
         self.io_id_list.borrow_mut().push(io_id);
-        let _codec = self.codecs.add_mut(codec_value);
+        self.codecs.push(Box::new(RefCell::new(codec_value)));
         Ok(())
     }
 
@@ -823,13 +826,16 @@ impl Context {
 
     pub fn get_codec(&self, io_id: i32) -> Result<RefMut<'_, CodecInstanceContainer>> {
         let mut borrow_errors = 0;
-        for item_result in self.codecs.iter_mut() {
-            if let Ok(container) = item_result {
-                if container.io_id == io_id {
-                    return Ok(container);
+        for slot in &self.codecs {
+            match slot.try_borrow_mut() {
+                Ok(container) => {
+                    if container.io_id == io_id {
+                        return Ok(container);
+                    }
                 }
-            } else {
-                borrow_errors += 1;
+                Err(_) => {
+                    borrow_errors += 1;
+                }
             }
         }
         if borrow_errors > 0 {
@@ -847,8 +853,8 @@ impl Context {
     /// trailers (e.g. WebP/GIF/JXL/AVIF animation finish) and `BufWriter<File>`
     /// outputs are written to disk before returning from a job.
     pub(crate) fn finalize_all_encoders(&self) -> Result<()> {
-        for borrow in self.codecs.iter_mut() {
-            let mut container = borrow.map_err(|_| {
+        for slot in &self.codecs {
+            let mut container = slot.try_borrow_mut().map_err(|_| {
                 nerror!(
                     ErrorKind::FailedBorrow,
                     "Could not finalize encoder; codec was exclusively borrowed by another scope."
@@ -1252,11 +1258,14 @@ impl Context {
         let mut num_allocations = 0;
 
         total_bytes += std::mem::size_of::<Context>();
-        // AddRemoveSet<CodecInstanceContainer> with capacity 4
-        // This is typically backed by a Vec, so 1 allocation for the buffer
-        if std::mem::size_of::<CodecInstanceContainer>() * Self::default_codecs_capacity() > 0 {
-            total_bytes +=
-                std::mem::size_of::<CodecInstanceContainer>() * Self::default_codecs_capacity();
+        // Vec<Box<RefCell<CodecInstanceContainer>>> with initial capacity 2:
+        // 1 allocation for the Vec pointer buffer; individual Boxes allocate on demand.
+        if std::mem::size_of::<Box<RefCell<CodecInstanceContainer>>>()
+            * Self::default_codecs_capacity()
+            > 0
+        {
+            total_bytes += std::mem::size_of::<Box<RefCell<CodecInstanceContainer>>>()
+                * Self::default_codecs_capacity();
             num_allocations += 1;
         }
 
@@ -1471,11 +1480,7 @@ fn test_get_ptr_after_encode_then_take_blocked() {
 impl Drop for Context {
     /// Used by abi; should not panic
     fn drop(&mut self) {
-        if let Err(e) = self.codecs.clear() {
-            //TODO: log issue somewhere?
-            eprintln!("Error clearing codecs in Context::drop: {:?}", e);
-        }
-        self.codecs.mut_clear(); // Dangerous, because there's no prohibition on dangling references.
+        self.codecs.clear();
     }
 }
 

@@ -28,24 +28,28 @@ exclude = [
 ]
 
 [dependencies]
-imageflow_core = { path = "../imageflow_core", version = "*" }
-imageflow_types = { path = "../imageflow_types", version = "*" }
-libc = "0.2"
+imageflow_core = { path = "../imageflow_core", version = "*", default-features = false }
+imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 clap = "4"
 time = "0.3.47"
-threadpool = "1"
 serde = "1"
 serde_json = "1"
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 imageflow_http_helpers = { path = "../imageflow_http_helpers", version = "*" }
 zip = { version = "9.0.5", default-features = false }
-bytes = "1"
 utoipa = { version = "5.3.1", features = [], optional = true }
 
 [features]
-default = ["schema-export", "json-schema"]
+default = ["zen-codecs", "lodepng", "schema-export", "json-schema"]
+zen-codecs = ["imageflow_core/zen-codecs"]
+lodepng = ["imageflow_core/lodepng"]
 c-codecs = ["imageflow_core/c-codecs"]
 forbid-c = ["imageflow_core/forbid-c"]
+forbid-unsafe = [
+    "imageflow_core/forbid-unsafe",
+    "imageflow_types/forbid-unsafe",
+    "imageflow_helpers/forbid-unsafe",
+]
 schema-export = ["dep:utoipa", "imageflow_types/schema-export", "imageflow_core/schema-export"]
 json-schema = ["imageflow_types/json-schema", "imageflow_core/json-schema"]
 
