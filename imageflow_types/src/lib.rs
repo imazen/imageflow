@@ -1192,6 +1192,94 @@ impl MemBudgetPolicy {
     }
 }
 
+/// Allow/deny filter list accepting canonical names or `@preset` tokens.
+///
+/// `allow: None` imposes no additional allowlist restriction beyond the upper
+/// security ceiling; `allow: Some([])` denies all entries. Entries in `deny`
+/// always take precedence over `allow` and union monotonically across layers.
+#[non_exhaustive]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+pub struct AllowDenyList {
+    /// Optional allowlist of canonical names or `@preset` tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Vec<String>>,
+    /// Explicit denylist of canonical names or `@preset` tokens (overrides `allow`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny: Vec<String>,
+}
+
+impl AllowDenyList {
+    pub fn allow_only<I, S>(items: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self { allow: Some(items.into_iter().map(Into::into).collect()), deny: Vec::new() }
+    }
+
+    pub fn deny_only<I, S>(items: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self { allow: None, deny: items.into_iter().map(Into::into).collect() }
+    }
+
+    pub fn allow_and_deny<I1, S1, I2, S2>(allow: I1, deny: I2) -> Self
+    where
+        I1: IntoIterator<Item = S1>,
+        S1: Into<String>,
+        I2: IntoIterator<Item = S2>,
+        S2: Into<String>,
+    {
+        Self {
+            allow: Some(allow.into_iter().map(Into::into).collect()),
+            deny: deny.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Monotonic allow/deny restrictions controlling which image formats and codec
+/// implementations may execute under this [`ExecutionSecurity`] policy.
+///
+/// Format lists accept canonical lowercase format names (`jpeg`, `png`, `gif`,
+/// `webp`, `avif`, `jxl`, `bmp`, ...) plus `@web_classic`, `@web_modern`, and
+/// the dynamic wildcard `@all`. Codec lists accept canonical implementation
+/// names (`zenjpeg`, `zenpng`, `zenwebp`, `zengif`, `zenavif`, `zenjxl`,
+/// `zenbitmaps`, `mozjpeg-rs`, `lodepng`, `mozjpeg`, `libpng`, `libwebp`,
+/// `pngquant`) plus `@all`.
+///
+/// Unknown plain names in `deny` are ignored for forward compatibility (so a
+/// caller can deny a newer format/codec against an older binary). Unknown
+/// names in `allow`, empty entries, and unknown or domain-mismatched
+/// `@preset` tokens fail with `400`.
+#[non_exhaustive]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+pub struct CodecRestrictions {
+    /// Allowed/denied input image formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decode_formats: Option<AllowDenyList>,
+    /// Allowed/denied output image formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encode_formats: Option<AllowDenyList>,
+    /// Allowed/denied decoder implementations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoders: Option<AllowDenyList>,
+    /// Allowed/denied encoder implementations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoders: Option<AllowDenyList>,
+}
+
+impl CodecRestrictions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 #[non_exhaustive]
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
@@ -1214,8 +1302,11 @@ pub struct ExecutionSecurity {
     #[serde(default)]
     pub max_total_file_pixels: Option<u64>,
     /// Maximum threads the job may use. Bounds a rayon pool installed around
-    /// each decode/encode stage. `None` = ambient/global pool.
+    /// each decode/encode stage. `None` = ambient/global pool. Must be `>= 1`
+    /// when specified.
     #[serde(default)]
+    #[cfg_attr(feature = "schema-export", schema(minimum = 1))]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 1)))]
     pub max_threads: Option<u32>,
     // Boxed to stay inside the `Context` stack budget: `ExecutionSecurity` is stored
     // inline in `imageflow_core::Context`, which is asserted at `< 400` bytes (and
@@ -1227,6 +1318,11 @@ pub struct ExecutionSecurity {
     /// Optional memory-budget assertions (estimate-gated and/or tracked).
     #[serde(default)]
     pub mem_budget_policy: Option<Box<MemBudgetPolicy>>,
+    // Boxed for the same `Context` stack-size budget as `mem_budget_policy`.
+    /// Optional monotonic allow/deny restrictions on formats and codec
+    /// implementations permitted for this context or job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec_restrictions: Option<Box<CodecRestrictions>>,
     /// Whether `IoEnum::Filename` (filesystem reads/writes from JSON) is permitted.
     ///
     /// `IoEnum::Filename` opens any path the imageflow process can read or
@@ -1255,6 +1351,7 @@ impl ExecutionSecurity {
             max_total_file_pixels: Some(400_000_000),
             max_threads: None,
             mem_budget_policy: None,
+            codec_restrictions: None,
             allow_io_filename: Some(false),
         }
     }
@@ -1268,6 +1365,7 @@ impl ExecutionSecurity {
             max_total_file_pixels: None,
             max_threads: None,
             mem_budget_policy: None,
+            codec_restrictions: None,
             allow_io_filename: None,
         }
     }
@@ -1838,6 +1936,10 @@ impl Execute001 {
 #[cfg_attr(feature = "schema-export", derive(ToSchema))]
 pub struct GetImageInfo001 {
     pub io_id: i32,
+    /// Optional per-call security tightening (monotonically intersected with
+    /// context defaults and any trusted security policy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<ExecutionSecurity>,
 }
 
 // Define a reusable empty request struct
@@ -1856,37 +1958,53 @@ pub struct ValidateQueryString {
 }
 
 impl GetImageInfo001 {
+    pub fn new(io_id: i32) -> GetImageInfo001 {
+        GetImageInfo001 { io_id, security: None }
+    }
+
     pub fn example_get_image_info() -> GetImageInfo001 {
-        GetImageInfo001 { io_id: 0 }
+        GetImageInfo001 { io_id: 0, security: None }
     }
 }
 
-/// Request for `v1/estimate` — predict the peak memory (and eventually time) of
-/// decoding `io_id` and optionally encoding it to `format`, WITHOUT running.
-/// Mirrors the run-path memory gate so callers can budget background work.
+/// Request for `v1/estimate` — predict the peak decode memory of `io_id`
+/// without decoding pixel data. Mirrors the run-path `MemBudgetPolicy` decode
+/// gate so callers can budget background work before executing a job.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema-export", derive(ToSchema))]
 pub struct EstimateEncode001 {
     pub io_id: i32,
-    /// Target output format to estimate the encode side for. `None` estimates
-    /// only the decode side.
+    /// Reserved for future encode-side memory modeling. Currently ignored —
+    /// `v1/estimate` models only the decode stage plus the exact BGRA buffer.
     #[serde(default)]
     pub format: Option<OutputImageFormat>,
+    /// Optional per-call security tightening (monotonically intersected with
+    /// context defaults and any trusted security policy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<ExecutionSecurity>,
 }
 
-/// Result of `v1/estimate`: the modeled `max(decode_peak, encode_peak) + buffer`
-/// memory bounds — `avg` (expected) and `max` (conservative) — the same model
-/// the run-path `MemBudgetPolicy` gate enforces.
+impl EstimateEncode001 {
+    pub fn new(io_id: i32, format: Option<OutputImageFormat>) -> Self {
+        Self { io_id, format, security: None }
+    }
+}
+
+/// Result of `v1/estimate`: the modeled decode-stage peak memory bounds
+/// (`decode_peak + exact_buffer`) — `avg` (expected) and `max` (conservative),
+/// matching the run-path decode `MemBudgetPolicy` gate. Codecs without a
+/// resource estimator report `0` working-set bytes, so the returned figure
+/// equals the exact decoded BGRA frame buffer (`width * height * 4`).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema-export", derive(ToSchema))]
 pub struct EncodeEstimate {
     pub width: u32,
     pub height: u32,
-    /// Expected (avg) peak bytes: `max(decode_est, encode_est) + exact_buffer`.
+    /// Expected (avg) peak bytes: `decode_est + exact_buffer`.
     pub peak_avg_bytes: u64,
-    /// Conservative (max) peak bytes: `max(decode_max, encode_max) + exact_buffer`.
+    /// Conservative (max) peak bytes: `decode_max + exact_buffer`.
     pub peak_max_bytes: u64,
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -2283,6 +2401,354 @@ pub mod json_messages {
         pub format: String,
         pub decoders: Vec<FormatDecoder>,
     }
+
+    /// Maximum integer value guaranteed exact in IEEE-754 double-precision JSON
+    /// (`2^53 - 1`, `Number.MAX_SAFE_INTEGER`) and signed 64-bit OpenAPI `int64`
+    /// bindings.
+    pub const MAX_SAFE_JSON_INT: u64 = 9_007_199_254_740_991;
+
+    /// Structured machine-readable details attached to JSON error responses so
+    /// callers never need to scrape error message strings.
+    ///
+    /// `category_code` uses an append-only numeric table matching the C ABI
+    /// `ErrorCategory` codes (`0` = Ok, `1` = OutOfMemory, `2` = ArgumentInvalid,
+    /// `3` = InvalidJson, `4` = ImageMalformed, `5` = ImageTypeNotSupported,
+    /// `6` = NodeArgumentInvalid, `7` = GraphInvalid, `8` = ActionNotSupported,
+    /// `9` = ActionForbidden, `10` = AuthorizationRequired, `11` = LicenseError,
+    /// `12` = PrimaryResourceNotFound, `13` = SecondaryResourceNotFound,
+    /// `14` = UpstreamTimeout, `15` = UpstreamError, `16` = IoError,
+    /// `17` = NoSolutionFound, `18` = InternalError, `19` = Unknown,
+    /// `20` = Custom, `21` = OperationCancelled, `22` = OperationTimedOut).
+    /// Clients should handle unknown future codes gracefully.
+    #[non_exhaustive]
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct ErrorDetails {
+        /// Stable append-only C ABI `ErrorCategory` numeric code (e.g. `22` for
+        /// `OperationTimedOut`, `21` for `OperationCancelled`).
+        pub category_code: i32,
+        /// Open machine-readable sub-reason when applicable (e.g. `"timed_out"`,
+        /// `"cancelled"`, `"format_denied"`, `"format_unsupported"`,
+        /// `"codec_denied"`, `"input_bytes_exceeded"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<String>,
+        /// Canonical lowercase format name involved in the failure, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub format: Option<String>,
+        /// Canonical codec implementation name involved in the failure, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub codec: Option<String>,
+        /// Pipeline direction involved in the failure (`"decode"` or `"encode"`),
+        /// when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub direction: Option<String>,
+        /// Configured limit that was exceeded, when applicable (units depend on
+        /// `reason`; bytes for `"input_bytes_exceeded"`). Capped at `2^53 - 1`
+        /// (`9007199254740991`) for exact portability across JS and `int64` clients.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            feature = "schema-export",
+            schema(value_type = Option<i64>, minimum = 0, maximum = 9007199254740991i64)
+        )]
+        #[cfg_attr(
+            feature = "json-schema",
+            schemars(with = "Option<i64>", range(min = 0, max = 9007199254740991i64))
+        )]
+        pub limit: Option<u64>,
+        /// Observed value that exceeded `limit`, when applicable (same units as
+        /// `limit`). Capped at `2^53 - 1` (`9007199254740991`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            feature = "schema-export",
+            schema(value_type = Option<i64>, minimum = 0, maximum = 9007199254740991i64)
+        )]
+        #[cfg_attr(
+            feature = "json-schema",
+            schemars(with = "Option<i64>", range(min = 0, max = 9007199254740991i64))
+        )]
+        pub actual: Option<u64>,
+    }
+
+    impl ErrorDetails {
+        pub fn new(category_code: i32) -> Self {
+            Self {
+                category_code,
+                reason: None,
+                format: None,
+                codec: None,
+                direction: None,
+                limit: None,
+                actual: None,
+            }
+        }
+
+        pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+            self.reason = Some(reason.into());
+            self
+        }
+
+        pub fn with_format(mut self, format: impl Into<String>) -> Self {
+            self.format = Some(format.into());
+            self
+        }
+
+        pub fn with_codec(mut self, codec: impl Into<String>) -> Self {
+            self.codec = Some(codec.into());
+            self
+        }
+
+        pub fn with_direction(mut self, direction: impl Into<String>) -> Self {
+            self.direction = Some(direction.into());
+            self
+        }
+
+        pub fn with_limit_actual(mut self, limit: u64, actual: u64) -> Self {
+            self.limit = Some(limit.min(MAX_SAFE_JSON_INT));
+            self.actual = Some(actual.min(MAX_SAFE_JSON_INT));
+            self
+        }
+    }
+
+    /// Native C ABI version advertised by `v1/capabilities`.
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct AbiVersion {
+        pub major: u32,
+        pub minor: u32,
+    }
+
+    /// Scope discriminator for `v1/capabilities` (static library baseline).
+    #[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    #[serde(rename_all = "snake_case")]
+    pub enum LibraryCapabilityScope {
+        Library,
+    }
+
+    /// Scope discriminator for `v1/context/capabilities` (context-effective policy).
+    #[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    #[serde(rename_all = "snake_case")]
+    pub enum ContextCapabilityScope {
+        Context,
+    }
+
+    /// Per-format capabilities reported by `v1/capabilities` and
+    /// `v1/context/capabilities`.
+    #[non_exhaustive]
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct FormatCapability {
+        /// Human-readable label for UI display only.
+        pub display_name: String,
+        /// Preferred lowercase file extension without leading dot (also in `extensions`).
+        pub preferred_extension: String,
+        /// Known lowercase file extensions without leading dot (advisory hints; many-to-many).
+        pub extensions: Vec<String>,
+        /// Preferred MIME type (also in `mime_types`).
+        pub preferred_mime_type: String,
+        /// Known MIME types (advisory hints; many-to-many).
+        pub mime_types: Vec<String>,
+        /// True when at least one decoder for this format is available in this scope.
+        pub can_decode: bool,
+        /// True when `v1` has a supported output selector for this format and at
+        /// least one encoder is available in this scope.
+        pub can_encode: bool,
+        /// Available decoder implementation names in decode-selection preference order.
+        pub decoders: Vec<String>,
+        /// Available `v1`-selectable encoder implementation names (fallback order where
+        /// applicable; named presets such as `mozjpeg` or `lodepng` select their own target).
+        pub encoders: Vec<String>,
+    }
+
+    impl FormatCapability {
+        pub fn new(
+            display_name: String,
+            preferred_extension: String,
+            extensions: Vec<String>,
+            preferred_mime_type: String,
+            mime_types: Vec<String>,
+            decoders: Vec<String>,
+            encoders: Vec<String>,
+        ) -> Self {
+            let can_decode = !decoders.is_empty();
+            let can_encode = !encoders.is_empty();
+            Self {
+                display_name,
+                preferred_extension,
+                extensions,
+                preferred_mime_type,
+                mime_types,
+                can_decode,
+                can_encode,
+                decoders,
+                encoders,
+            }
+        }
+    }
+
+    /// Per-codec implementation capabilities reported by `v1/capabilities` and
+    /// `v1/context/capabilities`, scoped to the queried capability view.
+    #[non_exhaustive]
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct CodecCapability {
+        /// Canonical lowercase format names this codec can decode in this scope.
+        pub decode_formats: Vec<String>,
+        /// Canonical lowercase format names this codec can encode via `v1` output
+        /// selectors in this scope.
+        pub encode_formats: Vec<String>,
+        /// Open diagnostic backend label (e.g. `"zen"` or `"v2"`).
+        pub backend: String,
+    }
+
+    impl CodecCapability {
+        pub fn new(
+            decode_formats: Vec<String>,
+            encode_formats: Vec<String>,
+            backend: String,
+        ) -> Self {
+            Self { decode_formats, encode_formats, backend }
+        }
+    }
+
+    /// Response of `v1/capabilities`: static library-baseline capabilities.
+    ///
+    /// Cacheable per runtime build; does not vary with per-context security
+    /// restrictions. For dynamic per-context state, call `v1/context/capabilities`.
+    #[non_exhaustive]
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct CapabilitiesV1Response {
+        pub scope: LibraryCapabilityScope,
+        pub abi_version: AbiVersion,
+        pub runtime_version: super::VersionInfo,
+        /// Frozen named `@preset` tokens accepted in `decode_formats` and
+        /// `encode_formats` (dynamic wildcard `@all` is also accepted in both domains).
+        pub format_presets: std::collections::BTreeMap<String, Vec<String>>,
+        /// Named `@preset` tokens accepted in `decoders` and `encoders`
+        /// (dynamic wildcard `@all` is also accepted).
+        pub codec_presets: std::collections::BTreeMap<String, Vec<String>>,
+        /// Capabilities keyed by canonical lowercase format name (`"jpeg"`, `"avif"`, ...).
+        pub formats: std::collections::BTreeMap<String, FormatCapability>,
+        /// Capabilities keyed by canonical codec implementation name (`"zenjpeg"`, ...).
+        pub codecs: std::collections::BTreeMap<String, CodecCapability>,
+        /// Understood RIAPI querystring keys per backend.
+        pub querystring_keys: Vec<RiapiKeysBackend>,
+    }
+
+    impl CapabilitiesV1Response {
+        #[allow(clippy::too_many_arguments)]
+        pub fn new(
+            abi_version: AbiVersion,
+            runtime_version: super::VersionInfo,
+            format_presets: std::collections::BTreeMap<String, Vec<String>>,
+            codec_presets: std::collections::BTreeMap<String, Vec<String>>,
+            formats: std::collections::BTreeMap<String, FormatCapability>,
+            codecs: std::collections::BTreeMap<String, CodecCapability>,
+            querystring_keys: Vec<RiapiKeysBackend>,
+        ) -> Self {
+            Self {
+                scope: LibraryCapabilityScope::Library,
+                abi_version,
+                runtime_version,
+                format_presets,
+                codec_presets,
+                formats,
+                codecs,
+                querystring_keys,
+            }
+        }
+    }
+
+    /// Response of `v1/context/capabilities`: effective capabilities for this
+    /// specific context after applying `EnabledCodecs` and any trusted security
+    /// restrictions installed via `v1/context/restrict_security`.
+    #[non_exhaustive]
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct ContextCapabilitiesV1Response {
+        pub scope: ContextCapabilityScope,
+        pub abi_version: AbiVersion,
+        pub runtime_version: super::VersionInfo,
+        /// Frozen named `@preset` tokens accepted in `decode_formats` and
+        /// `encode_formats` (dynamic wildcard `@all` is also accepted in both domains).
+        pub format_presets: std::collections::BTreeMap<String, Vec<String>>,
+        /// Named `@preset` tokens accepted in `decoders` and `encoders`
+        /// (dynamic wildcard `@all` is also accepted).
+        pub codec_presets: std::collections::BTreeMap<String, Vec<String>>,
+        /// Context-effective capabilities keyed by canonical lowercase format name.
+        pub formats: std::collections::BTreeMap<String, FormatCapability>,
+        /// Context-effective capabilities keyed by canonical codec implementation name.
+        pub codecs: std::collections::BTreeMap<String, CodecCapability>,
+        /// Understood RIAPI querystring keys per backend.
+        pub querystring_keys: Vec<RiapiKeysBackend>,
+        /// Resolved effective security policy currently active on this context.
+        pub effective_security: super::ExecutionSecurity,
+    }
+
+    impl ContextCapabilitiesV1Response {
+        #[allow(clippy::too_many_arguments)]
+        pub fn new(
+            abi_version: AbiVersion,
+            runtime_version: super::VersionInfo,
+            format_presets: std::collections::BTreeMap<String, Vec<String>>,
+            codec_presets: std::collections::BTreeMap<String, Vec<String>>,
+            formats: std::collections::BTreeMap<String, FormatCapability>,
+            codecs: std::collections::BTreeMap<String, CodecCapability>,
+            querystring_keys: Vec<RiapiKeysBackend>,
+            effective_security: super::ExecutionSecurity,
+        ) -> Self {
+            Self {
+                scope: ContextCapabilityScope::Context,
+                abi_version,
+                runtime_version,
+                format_presets,
+                codec_presets,
+                formats,
+                codecs,
+                querystring_keys,
+                effective_security,
+            }
+        }
+    }
+
+    /// Request for `v1/context/restrict_security`: monotonically install or
+    /// narrow this context's trusted [`ExecutionSecurity`] ceiling.
+    ///
+    /// Successive calls intersect monotonically (scalar limits take `min`,
+    /// allowlists intersect, denylists union) and return `200` with the
+    /// narrowed `effective_security`. Invalid inputs (such as enabling
+    /// `allow_io_filename` when disallowed, `max_threads == 0`, unknown
+    /// `@preset` tokens, or unknown `allow` names) return `400`.
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct RestrictSecurity001 {
+        pub security: super::ExecutionSecurity,
+    }
+
+    /// Response of `v1/context/restrict_security`: the resolved monotonic
+    /// [`ExecutionSecurity`] ceiling now locked onto the context.
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+    #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+    #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+    pub struct RestrictSecurityV1Response {
+        pub effective_security: super::ExecutionSecurity,
+        /// Plain `deny` entries accepted for forward compatibility that did not
+        /// match any format, extension alias, or codec known to this build.
+        /// Omitted when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub unrecognized_deny: Vec<String>,
+    }
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
@@ -2292,6 +2758,8 @@ pub struct Response001 {
     pub success: bool,
     pub message: Option<String>,
     pub data: ResponsePayload,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_details: Option<json_messages::ErrorDetails>,
 }
 
 impl Response001 {
@@ -2301,10 +2769,17 @@ impl Response001 {
             success: false,
             message: Some("Invalid internal state".to_owned()),
             data: ResponsePayload::None,
+            error_details: None,
         }
     }
     pub fn example_ok() -> Response001 {
-        Response001 { code: 200, success: true, message: None, data: ResponsePayload::None }
+        Response001 {
+            code: 200,
+            success: true,
+            message: None,
+            data: ResponsePayload::None,
+            error_details: None,
+        }
     }
 
     pub fn example_job_result_encoded(
@@ -2335,6 +2810,7 @@ impl Response001 {
                 }],
                 performance: Some(BuildPerformance { frames: vec![frame_perf] }),
             }),
+            error_details: None,
         }
     }
 
@@ -2354,6 +2830,7 @@ impl Response001 {
                 preferred_extension: "png".to_owned(),
                 lossless: true,
             }),
+            error_details: None,
         }
     }
 }

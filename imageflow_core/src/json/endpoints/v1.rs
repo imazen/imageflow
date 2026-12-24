@@ -23,10 +23,20 @@ use schemars::{schema_for, JsonSchema};
 use utoipa::{Modify, OpenApi, ToSchema};
 
 pub fn invoke(context: &mut Context, method: &str, json: &[u8]) -> Result<JsonResponse> {
+    let max_json = context.current_security().max_json_bytes;
+    if let Some(max) = max_json
+        && json.len() > max
+    {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "JSON payload is {} bytes, exceeding maximum of {} bytes",
+            json.len(),
+            max
+        ));
+    }
     if let Some(response) = try_invoke_static(method, json)? {
         return Ok(response);
     }
-    let max_json = context.current_security().max_json_bytes;
     match method {
         "v1/build" | "v0.1/build" => {
             let input = parse_json_with_limit::<s::Build001>(json, max_json)?;
@@ -54,8 +64,19 @@ pub fn invoke(context: &mut Context, method: &str, json: &[u8]) -> Result<JsonRe
             Ok(JsonResponse::ok(output))
         }
         "v1/schema/formats/v1/decodable" => {
-            let _input = parse_json::<s::EmptyRequest>(json)?;
+            let _input = parse_json_with_limit::<s::EmptyRequest>(json, max_json)?;
             let output = list_decodable_formats(context)?;
+            Ok(JsonResponse::ok(output))
+        }
+        "v1/context/restrict_security" => {
+            let input =
+                parse_json_with_limit::<s::json_messages::RestrictSecurity001>(json, max_json)?;
+            let output = restrict_security(context, input)?;
+            Ok(JsonResponse::ok(output))
+        }
+        "v1/context/capabilities" => {
+            let _input = parse_json_with_limit::<s::EmptyRequest>(json, max_json)?;
+            let output = get_context_capabilities(context)?;
             Ok(JsonResponse::ok(output))
         }
         "v1/execute" | "v0.1/execute" => {
@@ -96,6 +117,11 @@ pub fn try_invoke_static(method: &str, json: &[u8]) -> Result<Option<JsonRespons
         "v1/get_version_info" => {
             let input = parse_json::<s::EmptyRequest>(json)?;
             let output = get_version_info()?;
+            Ok(Some(JsonResponse::ok(output)))
+        }
+        "v1/capabilities" => {
+            let _input = parse_json::<s::EmptyRequest>(json)?;
+            let output = get_capabilities()?;
             Ok(Some(JsonResponse::ok(output)))
         }
         "v1/schema/list-schema-endpoints" => {
@@ -143,8 +169,19 @@ pub struct JsonAnswer<T> {
     pub data: T, // Specific payload for the endpoint
 }
 
+/// Literal `"none"` payload emitted on ordinary `v1` error responses (matches
+/// `ResponsePayload::None` serialized by `Response001`).
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorDataNone {
+    None,
+}
+
 // Specific wrapper for error JSON responses (matches Response001 structure)
 #[cfg_attr(feature = "schema-export", derive(ToSchema))]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonError {
     #[cfg_attr(feature = "schema-export", schema(example = 500))]
@@ -153,9 +190,11 @@ pub struct JsonError {
     pub success: bool,
     #[cfg_attr(feature = "schema-export", schema(example = "Detailed error message"))]
     pub message: Option<String>,
-    /// Errors have no data payload
-    #[cfg_attr(feature = "schema-export", schema(nullable = true, value_type = Option<Object>))]
-    pub data: Option<serde_json::Value>, // Use Option<Value> which serializes to null
+    /// Ordinary `v1` errors serialize the string literal `"none"` (matching `ResponsePayload::None`).
+    pub data: ErrorDataNone,
+    /// Optional structured error details (`category_code`, machine-readable `reason`, format/codec/direction, limits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_details: Option<json_messages::ErrorDetails>,
 }
 
 // --- Specific Success Response Structs ---
@@ -273,6 +312,14 @@ pub struct AllJsonSchemasV1 {
     pub get_image_info: EndpointSchemaPair,
     #[serde(rename = "v1/get_scaled_image_info")]
     pub get_scaled_image_info: EndpointSchemaPair,
+    #[serde(rename = "v1/estimate")]
+    pub estimate: EndpointSchemaPair,
+    #[serde(rename = "v1/capabilities")]
+    pub capabilities: EndpointSchemaPair,
+    #[serde(rename = "v1/context/capabilities")]
+    pub context_capabilities: EndpointSchemaPair,
+    #[serde(rename = "v1/context/restrict_security")]
+    pub restrict_security: EndpointSchemaPair,
 }
 
 #[cfg(feature = "json-schema")]
@@ -281,6 +328,9 @@ pub struct AllJsonSchemasV1 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GetJsonSchemasV1Response {
     pub schemas: AllJsonSchemasV1,
+    /// JSON Schema for the `v1` error envelope (`JsonError`, with `data: "none"` and optional `error_details`).
+    #[cfg_attr(feature = "schema-export", schema(value_type = Object))]
+    pub error_schema: schemars::Schema,
 }
 
 // --- Handler Functions ---
@@ -291,7 +341,10 @@ pub struct GetJsonSchemasV1Response {
     request_body = Build001,
     responses(
         (status = 200, description = "Build successful", body = JsonAnswer<BuildV1Response>),
-        (status = 500, description = "Build failed", body = JsonError)
+        (status = 400, description = "Invalid request, malformed image, or policy denial", body = JsonError),
+        (status = 499, description = "Operation cancelled", body = JsonError),
+        (status = 500, description = "Build failed", body = JsonError),
+        (status = 504, description = "Operation timed out", body = JsonError)
     )
 ))]
 pub(super) fn build(context: &mut Context, parsed: Build001) -> Result<BuildV1Response> {
@@ -305,61 +358,75 @@ pub(super) fn build(context: &mut Context, parsed: Build001) -> Result<BuildV1Re
     request_body = GetImageInfo001,
     responses(
         (status = 200, description = "Image info retrieved", body = JsonAnswer<GetImageInfoV1Response>),
-        (status = 500, description = "Failed to get image info", body = JsonError)
+        (status = 400, description = "Invalid request, malformed image, or policy denial", body = JsonError),
+        (status = 499, description = "Operation cancelled", body = JsonError),
+        (status = 500, description = "Failed to get image info", body = JsonError),
+        (status = 504, description = "Operation timed out", body = JsonError)
     )
 ))]
 pub(super) fn get_image_info(
     context: &mut Context,
     data: GetImageInfo001,
 ) -> Result<GetImageInfoV1Response> {
-    let image_info =
-        context.get_unscaled_rotated_image_info(data.io_id).map_err(|e| e.at(here!()))?;
+    let io_id = data.io_id;
+    let image_info = context
+        .with_job_security(data.security, move |ctx| ctx.get_unscaled_rotated_image_info(io_id))
+        .map_err(|e| e.at(here!()))?;
     Ok(GetImageInfoV1Response { image_info })
 }
 
-/// `v1/estimate` — predict peak memory for decoding `io_id` (and, later, encoding
-/// to `format`) WITHOUT running, mirroring the run-path `MemBudgetPolicy` gate:
-/// `peak = max(decode_codec, encode_codec) working-set + exact w·h·4 frame buffer`.
-/// The decode codec working-set is wired here via the already-probed input
-/// decoder; the encode-side (`format`) working-set layers on with the #728
-/// per-format dry-run config builder. Codec working-sets are 0 until zencodec
-/// ships `estimate_*_resources` (all return `unknown()` today), so the exact
-/// frame buffer is the complete estimate for now.
+/// `v1/estimate` — predict peak memory for decoding `io_id` WITHOUT running,
+/// mirroring the run-path `MemBudgetPolicy` decode gate
+/// (`decode_codec working-set + exact w·h·4 frame buffer`). The optional
+/// `format` request field is accepted and reserved for future encode-side
+/// estimation, but is currently unused; results reflect decode peak memory only.
+#[cfg_attr(feature = "schema-export", utoipa::path(
+    post,
+    path = "/v1/estimate",
+    request_body = EstimateEncode001,
+    responses(
+        (status = 200, description = "Decode peak memory estimate computed (encode-side format field reserved)", body = JsonAnswer<EncodeEstimate>),
+        (status = 400, description = "Invalid request, malformed image, or policy denial", body = JsonError),
+        (status = 499, description = "Operation cancelled", body = JsonError),
+        (status = 500, description = "Failed to compute estimate", body = JsonError),
+        (status = 504, description = "Operation timed out", body = JsonError)
+    )
+))]
 pub(super) fn estimate(context: &mut Context, data: EstimateEncode001) -> Result<EncodeEstimate> {
-    let info = context.get_unscaled_rotated_image_info(data.io_id).map_err(|e| e.at(here!()))?;
-    let w = info.image_width.max(0) as u32;
-    let h = info.image_height.max(0) as u32;
-    let buffer = (w as u64).saturating_mul(h as u64).saturating_mul(4);
-    // Codec working-set = max(decode_codec, encode_codec); 0 until zencodec ships
-    // estimate_*_resources. Decode side is wired (via the probed input decoder);
-    // the encode side (`data.format`) layers on with the #728 per-format dry-run
-    // config builder.
-    #[cfg(any(feature = "bmp", feature = "gif"))]
-    let (codec_avg, codec_max): (u64, u64) = {
-        if let Ok(mut codec) = context.get_codec(data.io_id)
-            && let Ok(decoder) = codec.ensure_decoder(context)
-            && let Some(zd) =
-                decoder.as_any().downcast_ref::<crate::codecs::zen_decoder::ZenDecoder>()
-        {
-            let mut env = zc::estimate::ComputeEnvironment::host();
-            if let Some(n) = context.current_security().max_threads {
-                env = env.with_cores(n as usize);
+    let io_id = data.io_id;
+    let format = data.format;
+    context.with_job_security(data.security, move |ctx| {
+        let info = ctx.get_unscaled_rotated_image_info(io_id).map_err(|e| e.at(here!()))?;
+        let w = info.image_width.max(0) as u32;
+        let h = info.image_height.max(0) as u32;
+        let buffer = (w as u64).saturating_mul(h as u64).saturating_mul(4);
+        #[cfg(any(feature = "bmp", feature = "gif"))]
+        let (codec_avg, codec_max): (u64, u64) = {
+            if let Ok(mut codec) = ctx.get_codec(io_id)
+                && let Ok(decoder) = codec.ensure_decoder(ctx)
+                && let Some(zd) =
+                    decoder.as_any().downcast_ref::<crate::codecs::zen_decoder::ZenDecoder>()
+            {
+                let mut env = zc::estimate::ComputeEnvironment::host();
+                if let Some(n) = ctx.current_security().max_threads {
+                    env = env.with_cores(n as usize);
+                }
+                let est = zd.estimate_decode(&env, w, h);
+                let avg = est.peak_memory_bytes_est().unwrap_or(0);
+                (avg, est.peak_memory_bytes_max().unwrap_or(avg))
+            } else {
+                (0, 0)
             }
-            let est = zd.estimate_decode(&env, w, h);
-            let avg = est.peak_memory_bytes_est().unwrap_or(0);
-            (avg, est.peak_memory_bytes_max().unwrap_or(avg))
-        } else {
-            (0, 0)
-        }
-    };
-    #[cfg(not(any(feature = "bmp", feature = "gif")))]
-    let (codec_avg, codec_max): (u64, u64) = (0, 0);
-    let _ = &data.format;
-    Ok(EncodeEstimate {
-        width: w,
-        height: h,
-        peak_avg_bytes: codec_avg.saturating_add(buffer),
-        peak_max_bytes: codec_max.saturating_add(buffer),
+        };
+        #[cfg(not(any(feature = "bmp", feature = "gif")))]
+        let (codec_avg, codec_max): (u64, u64) = (0, 0);
+        let _ = &format;
+        Ok(EncodeEstimate {
+            width: w,
+            height: h,
+            peak_avg_bytes: codec_avg.saturating_add(buffer),
+            peak_max_bytes: codec_max.saturating_add(buffer),
+        })
     })
 }
 
@@ -369,15 +436,20 @@ pub(super) fn estimate(context: &mut Context, data: EstimateEncode001) -> Result
     request_body = GetImageInfo001,
     responses(
         (status = 200, description = "Scaled image info retrieved", body = JsonAnswer<GetScaledImageInfoV1Response>),
-        (status = 500, description = "Failed to get scaled image info", body = JsonError)
+        (status = 400, description = "Invalid request, malformed image, or policy denial", body = JsonError),
+        (status = 499, description = "Operation cancelled", body = JsonError),
+        (status = 500, description = "Failed to get scaled image info", body = JsonError),
+        (status = 504, description = "Operation timed out", body = JsonError)
     )
 ))]
 pub(super) fn get_scaled_image_info(
     context: &mut Context,
     data: GetImageInfo001,
 ) -> Result<GetScaledImageInfoV1Response> {
-    let image_info =
-        context.get_scaled_rotated_image_info(data.io_id).map_err(|e| e.at(here!()))?;
+    let io_id = data.io_id;
+    let image_info = context
+        .with_job_security(data.security, move |ctx| ctx.get_scaled_rotated_image_info(io_id))
+        .map_err(|e| e.at(here!()))?;
     Ok(GetScaledImageInfoV1Response { image_info })
 }
 
@@ -387,7 +459,10 @@ pub(super) fn get_scaled_image_info(
     request_body = TellDecoder001,
     responses(
         (status = 200, description = "Decoder hints applied", body = JsonAnswer<TellDecoderV1Response>), // No data payload
-        (status = 500, description = "Failed to apply decoder hints", body = JsonError)
+        (status = 400, description = "Invalid request or decoder policy denial", body = JsonError),
+        (status = 499, description = "Operation cancelled", body = JsonError),
+        (status = 500, description = "Failed to apply decoder hints", body = JsonError),
+        (status = 504, description = "Operation timed out", body = JsonError)
     )
 ))]
 pub(super) fn tell_decoder(
@@ -404,7 +479,10 @@ pub(super) fn tell_decoder(
     request_body = Execute001,
     responses(
         (status = 200, description = "Execution successful", body = JsonAnswer<ExecuteV1Response>),
-        (status = 500, description = "Execution failed", body = JsonError)
+        (status = 400, description = "Invalid request, malformed image, or policy denial", body = JsonError),
+        (status = 499, description = "Operation cancelled", body = JsonError),
+        (status = 500, description = "Execution failed", body = JsonError),
+        (status = 504, description = "Operation timed out", body = JsonError)
     )
 ))]
 pub(super) fn execute(context: &mut Context, parsed: Execute001) -> Result<ExecuteV1Response> {
@@ -483,7 +561,64 @@ pub(super) fn list_riapi_keys_by_backend() -> Result<ListRiapiKeysByBackendV1Res
     )
 ))]
 pub(super) fn list_decodable_formats(context: &Context) -> Result<ListDecodableFormatsV1Response> {
-    Ok(ListDecodableFormatsV1Response { formats: context.enabled_codecs.decodable_formats() })
+    Ok(ListDecodableFormatsV1Response { formats: context.effective_codecs().decodable_formats() })
+}
+
+#[cfg_attr(feature = "schema-export", utoipa::path(
+    post,
+    path = "/v1/capabilities",
+    request_body = EmptyRequest,
+    responses(
+        (status = 200, description = "Static library-baseline capabilities (formats, codecs, presets, RIAPI keys)", body = JsonAnswer<json_messages::CapabilitiesV1Response>),
+        (status = 400, description = "Invalid request JSON", body = JsonError),
+        (status = 500, description = "Failed to query capabilities", body = JsonError)
+    )
+))]
+pub(super) fn get_capabilities() -> Result<json_messages::CapabilitiesV1Response> {
+    crate::codecs::capabilities::build_library_capabilities()
+}
+
+#[cfg_attr(feature = "schema-export", utoipa::path(
+    post,
+    path = "/v1/context/capabilities",
+    request_body = EmptyRequest,
+    responses(
+        (status = 200, description = "Context-effective capabilities reflecting EnabledCodecs and trusted security restrictions", body = JsonAnswer<json_messages::ContextCapabilitiesV1Response>),
+        (status = 400, description = "Invalid request JSON", body = JsonError),
+        (status = 500, description = "Failed to query context capabilities", body = JsonError)
+    )
+))]
+pub(super) fn get_context_capabilities(
+    context: &Context,
+) -> Result<json_messages::ContextCapabilitiesV1Response> {
+    crate::codecs::capabilities::build_context_capabilities(context)
+}
+
+#[cfg_attr(feature = "schema-export", utoipa::path(
+    post,
+    path = "/v1/context/restrict_security",
+    request_body = json_messages::RestrictSecurity001,
+    responses(
+        (status = 200, description = "Effective monotonic security ceiling locked onto the context (scalar limits intersect by min; allowlists intersect; denylists union)", body = JsonAnswer<json_messages::RestrictSecurityV1Response>),
+        (status = 400, description = "Invalid security input (e.g. allow_io_filename: true when disallowed, max_threads: 0, unknown allow entry, or unknown/mismatched @preset)", body = JsonError),
+        (status = 500, description = "Failed to apply security restriction", body = JsonError)
+    )
+))]
+pub(super) fn restrict_security(
+    context: &mut Context,
+    data: json_messages::RestrictSecurity001,
+) -> Result<json_messages::RestrictSecurityV1Response> {
+    let unrecognized_deny = data
+        .security
+        .codec_restrictions
+        .as_deref()
+        .map(crate::codecs::capabilities::collect_unrecognized_deny_tokens)
+        .unwrap_or_default();
+    context.set_trusted_policy(data.security).map_err(|e| e.at(here!()))?;
+    Ok(json_messages::RestrictSecurityV1Response {
+        effective_security: context.current_security().clone(),
+        unrecognized_deny,
+    })
 }
 
 #[cfg_attr(feature = "schema-export", utoipa::path(
@@ -511,9 +646,13 @@ pub(super) fn validate_riapi_query_string(
         build,
         get_image_info,
         get_scaled_image_info,
+        estimate,
         tell_decoder,
         execute,
         get_version_info,
+        get_capabilities,
+        get_context_capabilities,
+        restrict_security,
         get_riapi_schema,
         list_riapi_keys,
         validate_riapi_query_string,
@@ -530,9 +669,19 @@ pub(super) fn validate_riapi_query_string(
             JsonAnswer<BuildV1Response>, BuildV1Response,
             JsonAnswer<GetImageInfoV1Response>, GetImageInfoV1Response,
             JsonAnswer<GetScaledImageInfoV1Response>, GetScaledImageInfoV1Response,
+            JsonAnswer<EncodeEstimate>, EncodeEstimate, EstimateEncode001,
             JsonAnswer<TellDecoderV1Response>, TellDecoderV1Response,
             JsonAnswer<ExecuteV1Response>, ExecuteV1Response,
             JsonAnswer<GetVersionInfoV1Response>, GetVersionInfoV1Response,
+            JsonAnswer<json_messages::CapabilitiesV1Response>, json_messages::CapabilitiesV1Response,
+            JsonAnswer<json_messages::ContextCapabilitiesV1Response>, json_messages::ContextCapabilitiesV1Response,
+            json_messages::AbiVersion, json_messages::LibraryCapabilityScope, json_messages::ContextCapabilityScope,
+            json_messages::FormatCapability, json_messages::CodecCapability,
+            JsonAnswer<json_messages::RestrictSecurityV1Response>, json_messages::RestrictSecurityV1Response,
+            json_messages::RestrictSecurity001,
+            json_messages::ErrorDetails,
+            ErrorDataNone,
+            JsonAnswer<String>,
             JsonAnswer<GetRiapiSchemaV1Response>, GetRiapiSchemaV1Response,
             JsonAnswer<ListRiapiKeysV1Response>, ListRiapiKeysV1Response,
             JsonAnswer<ValidateRiapiQueryStringV1Response>, ValidateRiapiQueryStringV1Response,
@@ -556,6 +705,7 @@ pub(super) fn validate_riapi_query_string(
             json_messages::QueryStringSchemaExample, json_messages::QueryStringSchemaKeyGroup, json_messages::QueryStringSchemaMarkdownPage,
             json_messages::QueryStringValidationResults, json_messages::QueryStringValidationIssue, json_messages::QueryStringValidationIssueKind,
             Build001, Build001Config, Build001GraphRecording, ExecutionSecurity, FrameSizeLimit,
+            MemBudgetPolicy, CodecRestrictions, AllowDenyList, JobOptions,
             IoObject, IoDirection, IoEnum,
             Framewise, Graph, Node, Edge, EdgeKind,
             Constraint, ConstraintMode, ConstraintGravity, Color, ColorSrgb,
@@ -854,7 +1004,8 @@ fn test_get_version_info() {
     get,
     path = "/v1/schema/openapi/latest/get",
     responses(
-        (status = 200, description = "OpenAPI schema retrieved", body = String)
+        (status = 200, description = "OpenAPI schema JSON string wrapped in JsonAnswer", body = JsonAnswer<String>),
+        (status = 500, description = "Failed to load OpenAPI schema", body = JsonError)
     )
 ))]
 pub fn get_openapi_schema_json() -> Result<String> {
@@ -919,6 +1070,22 @@ pub(super) fn get_json_schemas_v1() -> Result<GetJsonSchemasV1Response> {
             input_schema: schema_for!(s::GetImageInfo001),
             output_schema: schema_for!(GetScaledImageInfoV1Response),
         },
+        estimate: EndpointSchemaPair {
+            input_schema: schema_for!(s::EstimateEncode001),
+            output_schema: schema_for!(s::EncodeEstimate),
+        },
+        capabilities: EndpointSchemaPair {
+            input_schema: schema_for!(s::EmptyRequest),
+            output_schema: schema_for!(s::json_messages::CapabilitiesV1Response),
+        },
+        context_capabilities: EndpointSchemaPair {
+            input_schema: schema_for!(s::EmptyRequest),
+            output_schema: schema_for!(s::json_messages::ContextCapabilitiesV1Response),
+        },
+        restrict_security: EndpointSchemaPair {
+            input_schema: schema_for!(s::json_messages::RestrictSecurity001),
+            output_schema: schema_for!(s::json_messages::RestrictSecurityV1Response),
+        },
     };
-    Ok(GetJsonSchemasV1Response { schemas })
+    Ok(GetJsonSchemasV1Response { schemas, error_schema: schema_for!(JsonError) })
 }

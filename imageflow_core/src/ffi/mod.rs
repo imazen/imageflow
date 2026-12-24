@@ -48,8 +48,8 @@ pub enum BitmapCompositingMode {
 
 // --- Everything below requires C codec libraries ---
 
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod c_interop;
 
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 pub use c_interop::*;
