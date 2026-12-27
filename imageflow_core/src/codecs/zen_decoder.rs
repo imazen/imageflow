@@ -119,6 +119,8 @@ pub struct ZenDecoder {
     // Persistent frame decoder for animation
     frame_dec: Option<Box<dyn DynAnimationFrameDecoder>>,
     frame_index: u32,
+    // Cumulative decoded pixels accounted across frames for max_total_file_pixels
+    decoded_pixels_total: u64,
     // Peeked next frame (used for has_more_frames detection)
     peeked_frame: Option<OwnedAnimationFrame>,
     // Animation metadata from last decoded frame (`Some(ms)` after decoding an animation frame).
@@ -129,12 +131,12 @@ pub struct ZenDecoder {
     ignore_color_profile_errors: bool,
     honor_gama_chrm: bool,
     honor_gama_only: bool,
-    // Resource limits for decode jobs
-    resource_limits: Option<zc::ResourceLimits>,
     // Cooperative cancellation token threaded into every decode job
     pulse: Option<SharedPulse>,
     // Cached max_threads-sized rayon pool, reused across animation frames so the
     // codec's internal par_iter is bounded without re-spawning a pool per frame.
+    // Rebuilt lazily whenever the active job's `max_threads` changes.
+    thread_pool_threads: Option<u32>,
     thread_pool: Option<rayon::ThreadPool>,
     // Image format (provides extension, mime type, animation support)
     format: ZenFormat,
@@ -278,6 +280,7 @@ impl ZenDecoder {
             cached_info: None,
             frame_dec: None,
             frame_index: 0,
+            decoded_pixels_total: 0,
             peeked_frame: None,
             last_delay_ms: None,
             loop_count: None,
@@ -285,12 +288,22 @@ impl ZenDecoder {
             ignore_color_profile_errors: false,
             honor_gama_chrm: true,
             honor_gama_only: false,
-            resource_limits: decode_limits_from_security(&c.security),
             pulse: Some(SharedPulse::new(StopOnly::new(c.cancellation_token()))),
-            thread_pool: build_pool(c.security.max_threads),
+            thread_pool_threads: c.current_security().max_threads,
+            thread_pool: build_pool(c.current_security().max_threads),
             format,
             has_more: None,
             target_frame: None,
+        }
+    }
+
+    /// Rebuild the cached rayon pool if the active job's `max_threads` changed
+    /// since the decoder was constructed (e.g. a later job on a cached decoder
+    /// tightened `max_threads`).
+    fn refresh_thread_pool(&mut self, max_threads: Option<u32>) {
+        if self.thread_pool_threads != max_threads {
+            self.thread_pool = build_pool(max_threads);
+            self.thread_pool_threads = max_threads;
         }
     }
 
@@ -364,17 +377,53 @@ impl ZenDecoder {
     }
 
     /// Ensure input bytes are available, either from a memory-backed IoProxy
-    /// (zero-copy) or by buffering a file-backed IoProxy into self.data.
-    fn ensure_data_available(&mut self) -> Result<()> {
+    /// (zero-copy) or by buffering a file-backed IoProxy into self.data, while
+    /// enforcing the active job's `max_input_file_bytes`.
+    fn ensure_data_available(&mut self, c: &Context) -> Result<()> {
+        let max_bytes = c.current_security().max_input_file_bytes;
         // Memory-backed: bytes are already accessible via try_peek_all()
-        if self.io.try_peek_all().is_some() {
+        if let Some(slice) = self.io.try_peek_all() {
+            if let Some(limit) = max_bytes
+                && slice.len() > limit
+            {
+                return Err(nerror!(
+                    ErrorKind::SizeLimitExceeded,
+                    "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
+                    slice.len(),
+                    limit
+                ));
+            }
             return Ok(());
         }
-        // File-backed: read into self.data
+        // File-backed: read into self.data (bounded when max_input_file_bytes is set)
         if self.data.is_none() {
             let mut bytes = Vec::with_capacity(8192);
-            self.io.read_to_end(&mut bytes).map_err(FlowError::from_decoder)?;
+            if let Some(limit) = max_bytes {
+                let n = std::io::Read::by_ref(&mut self.io)
+                    .take((limit as u64).saturating_add(1))
+                    .read_to_end(&mut bytes)
+                    .map_err(FlowError::from_decoder)?;
+                if n > limit {
+                    return Err(nerror!(
+                        ErrorKind::SizeLimitExceeded,
+                        "Input stream exceeds max_input_file_bytes of {} bytes",
+                        limit
+                    ));
+                }
+            } else {
+                self.io.read_to_end(&mut bytes).map_err(FlowError::from_decoder)?;
+            }
             self.data = Some(bytes);
+        } else if let Some(limit) = max_bytes
+            && let Some(ref bytes) = self.data
+            && bytes.len() > limit
+        {
+            return Err(nerror!(
+                ErrorKind::SizeLimitExceeded,
+                "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
+                bytes.len(),
+                limit
+            ));
         }
         Ok(())
     }
@@ -401,13 +450,31 @@ impl ZenDecoder {
         }
     }
 
-    fn ensure_info_probed(&mut self) -> Result<()> {
-        self.ensure_data_available()?;
+    /// Enforce `max_total_file_pixels` inside Imageflow itself (independent of
+    /// whether the underlying codec honors `ResourceLimits::max_total_pixels`).
+    fn check_total_file_pixels(&self, c: &Context, next_frame_pixels: u64) -> Result<u64> {
+        let projected = self.decoded_pixels_total.saturating_add(next_frame_pixels);
+        if let Some(limit) = c.current_security().max_total_file_pixels
+            && projected > limit
+        {
+            return Err(nerror!(
+                ErrorKind::SizeLimitExceeded,
+                "Cumulative decoded pixels ({}) exceeds max_total_file_pixels ({})",
+                projected,
+                limit
+            ));
+        }
+        Ok(projected)
+    }
+
+    fn ensure_info_probed(&mut self, c: &Context) -> Result<()> {
+        return_if_cancelled!(c);
+        self.ensure_data_available(c)?;
         if self.cached_info.is_none() {
             let data = self.data_slice();
             let mut job = self.config.dyn_job();
-            if let Some(ref limits) = self.resource_limits {
-                job.set_limits(*limits);
+            if let Some(limits) = decode_limits_from_security(c.current_security()) {
+                job.set_limits(limits);
             }
             if let Some(ref pulse) = self.pulse {
                 job.set_pulse(pulse.clone());
@@ -524,11 +591,14 @@ impl ZenDecoder {
         }
     }
 
-    /// Create a DynDecodeJob with resource limits applied.
-    fn make_job(&self) -> Box<dyn zc::decode::DynDecodeJob<'_> + '_> {
+    /// Create a DynDecodeJob with the given per-job resource limits applied.
+    fn make_job(
+        &self,
+        limits: Option<zc::ResourceLimits>,
+    ) -> Box<dyn zc::decode::DynDecodeJob<'_> + '_> {
         let mut job = self.config.dyn_job();
-        if let Some(ref limits) = self.resource_limits {
-            job.set_limits(*limits);
+        if let Some(limits) = limits {
+            job.set_limits(limits);
         }
         if let Some(ref pulse) = self.pulse {
             job.set_pulse(pulse.clone());
@@ -866,8 +936,8 @@ impl Decoder for ZenDecoder {
         Ok(())
     }
 
-    fn get_unscaled_image_info(&mut self, _c: &Context) -> Result<s::ImageInfo> {
-        self.ensure_info_probed()?;
+    fn get_unscaled_image_info(&mut self, c: &Context) -> Result<s::ImageInfo> {
+        self.ensure_info_probed(c)?;
         let info = self.cached_info.as_ref().unwrap();
         Ok(s::ImageInfo {
             frame_decodes_into: if info.has_alpha {
@@ -891,11 +961,11 @@ impl Decoder for ZenDecoder {
         self.get_unscaled_image_info(c)
     }
 
-    fn get_exif_rotation_flag(&mut self, _c: &Context) -> Result<Option<i32>> {
+    fn get_exif_rotation_flag(&mut self, c: &Context) -> Result<Option<i32>> {
         if !has_exif_orientation(self.format) {
             return Ok(None);
         }
-        self.ensure_info_probed()?;
+        self.ensure_info_probed(c)?;
         let info = self.cached_info.as_ref().unwrap();
         if !info.orientation.is_identity() {
             return Ok(Some(info.orientation.to_exif() as i32));
@@ -935,8 +1005,8 @@ impl Decoder for ZenDecoder {
 
     fn read_frame(&mut self, c: &Context) -> Result<BitmapKey> {
         return_if_cancelled!(c);
-        self.ensure_data_available()?;
-        self.ensure_info_probed()?;
+        self.ensure_data_available(c)?;
+        self.ensure_info_probed(c)?;
 
         // ── Zencodec path (all formats via push_decode) ──
         let info = self.cached_info.as_ref().unwrap().clone();
@@ -944,15 +1014,16 @@ impl Decoder for ZenDecoder {
         let has_alpha = info.has_alpha;
 
         let err_kind = self.decode_error_kind();
+        let mut effective_limits = decode_limits_from_security(c.current_security());
         // Pre-flight decode memory gate: codec working-set estimate + decoded buffer.
-        if let Some(policy) = c.security.mem_budget_policy.as_ref() {
+        if let Some(policy) = c.current_security().mem_budget_policy.as_ref() {
             let chars = zc::estimate::ImageCharacteristics::new(
                 info.width,
                 info.height,
                 zenpixels::PixelFormat::BGRA8_SRGB,
             );
             let mut env = zc::estimate::ComputeEnvironment::host();
-            if let Some(n) = c.security.max_threads {
+            if let Some(n) = c.current_security().max_threads {
                 env = env.with_cores(n as usize);
             }
             let est = self.config.estimate_decode_resources(&chars, &env);
@@ -973,7 +1044,7 @@ impl Decoder for ZenDecoder {
                 let buffer =
                     (info.width as u64).saturating_mul(info.height as u64).saturating_mul(4);
                 let codec_cap = ceiling.saturating_sub(buffer).max(1);
-                let limits = self.resource_limits.get_or_insert_with(zc::ResourceLimits::default);
+                let limits = effective_limits.get_or_insert_with(zc::ResourceLimits::default);
                 limits.max_memory_bytes =
                     Some(limits.max_memory_bytes.map_or(codec_cap, |m| m.min(codec_cap)));
             }
@@ -990,7 +1061,20 @@ impl Decoder for ZenDecoder {
         // Animation path: use persistent full-frame decoder
         let is_animated = matches!(info.sequence, zc::ImageSequence::Animation { .. });
         if always_use_frame_decoder(self.format) || is_animated || self.frame_dec.is_some() {
+            self.refresh_thread_pool(c.current_security().max_threads);
             if self.frame_dec.is_none() {
+                // Upfront O(1) check when header declares frame_count and the
+                // caller is decoding the whole animation (not a single SelectFrame).
+                if self.target_frame.is_none()
+                    && let zc::ImageSequence::Animation { frame_count: Some(fc), .. } =
+                        info.sequence
+                {
+                    let declared_total = u64::from(fc)
+                        .saturating_mul(u64::from(info.width))
+                        .saturating_mul(u64::from(info.height));
+                    self.check_total_file_pixels(c, declared_total)?;
+                }
+
                 // Animation decoder needs ownership; use Cow::Owned.
                 // For memory-backed IoProxy this copies; for file-backed it takes the buffer.
                 let data = self.take_data_owned();
@@ -998,7 +1082,7 @@ impl Decoder for ZenDecoder {
                 if let Some(t) = target {
                     self.frame_index = t;
                 }
-                let mut job = self.make_job();
+                let mut job = self.make_job(effective_limits);
                 // Use set_start_frame_index to let the codec skip internally
                 if let Some(t) = target {
                     job.set_start_frame_index(t);
@@ -1016,14 +1100,17 @@ impl Decoder for ZenDecoder {
                 self.frame_dec = Some(frame_dec);
             }
 
-            let frame_dec = self.frame_dec.as_mut().unwrap();
-
             // Get next frame from peeked buffer or from decoder
             let frame = if let Some(f) = self.peeked_frame.take() {
                 Some(f)
             } else {
+                // Reject before rendering when the next canvas frame alone would
+                // already exceed max_total_file_pixels.
+                let expected_px = u64::from(info.width).saturating_mul(u64::from(info.height));
+                self.check_total_file_pixels(c, expected_px)?;
                 // Thread the per-call pulse: the animation frame decoders for
                 // GIF/WebP/AVIF honor this argument for per-frame cancellation.
+                let frame_dec = self.frame_dec.as_mut().unwrap();
                 let stop = c.cancellation_token();
                 install_pooled(&self.thread_pool, move || {
                     let pulse = StopOnly::borrowed(&stop);
@@ -1035,12 +1122,14 @@ impl Decoder for ZenDecoder {
             let frame = frame
                 .ok_or_else(|| nerror!(ErrorKind::InvalidOperation, "No more frames available"))?;
 
-            self.last_delay_ms = Some(frame.duration().ticks_at(1000).unwrap_or(0) as u32);
-            self.frame_index += 1;
-
             let ps = frame.pixels();
             let w = ps.width();
             let h = ps.height();
+            let frame_px = u64::from(w).saturating_mul(u64::from(h));
+            self.decoded_pixels_total = self.check_total_file_pixels(c, frame_px)?;
+
+            self.last_delay_ms = Some(frame.duration().ticks_at(1000).unwrap_or(0) as u32);
+            self.frame_index += 1;
 
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
             let bitmap_key = bitmaps
@@ -1091,6 +1180,13 @@ impl Decoder for ZenDecoder {
                     frame_dec.render_next_frame_owned(Some(&pulse))
                 }) {
                     Ok(Some(next)) => {
+                        // Enforce cumulative max_total_file_pixels immediately when
+                        // a subsequent frame exists, stopping animation bombs before
+                        // allocating another bitmap or decoding further frames while
+                        // preserving exact-boundary animations where lookahead is None.
+                        let next_px = u64::from(next.pixels().width())
+                            .saturating_mul(u64::from(next.pixels().height()));
+                        self.check_total_file_pixels(c, next_px)?;
                         self.peeked_frame = Some(next);
                         self.has_more = Some(true);
                     }
@@ -1117,9 +1213,22 @@ impl Decoder for ZenDecoder {
         // ── Single-frame path ──
         // Try push_decode with BitmapRowSink. If begin() rejects the format
         // (non-U8), fall back to into_decoder which does format negotiation.
-        let data = self.data_slice();
+        // Check `frame_px` per-decode without accumulating across jobs on a
+        // cached still decoder (animation accumulation stays in the branch above).
         let w = info.width;
         let h = info.height;
+        let frame_px = u64::from(w).saturating_mul(u64::from(h));
+        if let Some(limit) = c.current_security().max_total_file_pixels
+            && frame_px > limit
+        {
+            return Err(nerror!(
+                ErrorKind::SizeLimitExceeded,
+                "Frame pixel count ({}) exceeds max_total_file_pixels ({})",
+                frame_px,
+                limit
+            ));
+        }
+        let data = self.data_slice();
 
         let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
         let bitmap_key = bitmaps
@@ -1155,11 +1264,23 @@ impl Decoder for ZenDecoder {
             let dst = window.slice_mut();
 
             let mut sink = BitmapRowSink::new(dst, dst_stride);
-            let mut job = self.make_job();
-            if let Some(p) = decode_policy {
-                let _ = job.try_set_policy(p);
-            }
-            match job.push_decode(Cow::Borrowed(data), &mut sink, &preferred) {
+            let config = &self.config;
+            let limits = effective_limits;
+            let pulse = self.pulse.clone();
+            let preferred_ref = &preferred;
+            match run_pooled(c.current_security().max_threads, move || {
+                let mut job = config.dyn_job();
+                if let Some(l) = limits {
+                    job.set_limits(l);
+                }
+                if let Some(p) = pulse {
+                    job.set_pulse(p);
+                }
+                if let Some(p) = decode_policy {
+                    let _ = job.try_set_policy(p);
+                }
+                job.push_decode(Cow::Borrowed(data), &mut sink, preferred_ref)
+            }) {
                 Ok(_) => PushOutcome::Done,
                 Err(e) if codec_error_is_stopped(&*e) => {
                     return Err(map_codec_error(
@@ -1192,9 +1313,9 @@ impl Decoder for ZenDecoder {
                 // decode to max_threads.
                 let ext = self.format.extension();
                 let config = &self.config;
-                let limits = self.resource_limits;
+                let limits = effective_limits;
                 let pulse = self.pulse.clone();
-                let output = run_pooled(c.security.max_threads, move || {
+                let output = run_pooled(c.current_security().max_threads, move || {
                     let mut job = config.dyn_job();
                     if let Some(l) = limits {
                         job.set_limits(l);

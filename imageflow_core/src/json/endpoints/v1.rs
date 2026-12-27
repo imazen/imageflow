@@ -26,7 +26,7 @@ pub fn invoke(context: &mut Context, method: &str, json: &[u8]) -> Result<JsonRe
     if let Some(response) = try_invoke_static(method, json)? {
         return Ok(response);
     }
-    let max_json = context.security.max_json_bytes;
+    let max_json = context.current_security().max_json_bytes;
     match method {
         "v1/build" | "v0.1/build" => {
             let input = parse_json_with_limit::<s::Build001>(json, max_json)?;
@@ -337,12 +337,12 @@ pub(super) fn estimate(context: &mut Context, data: EstimateEncode001) -> Result
     #[cfg(any(feature = "bmp", feature = "gif"))]
     let (codec_avg, codec_max): (u64, u64) = {
         if let Ok(mut codec) = context.get_codec(data.io_id)
-            && let Ok(decoder) = codec.get_decoder()
+            && let Ok(decoder) = codec.ensure_decoder(context)
             && let Some(zd) =
                 decoder.as_any().downcast_ref::<crate::codecs::zen_decoder::ZenDecoder>()
         {
             let mut env = zc::estimate::ComputeEnvironment::host();
-            if let Some(n) = context.security.max_threads {
+            if let Some(n) = context.current_security().max_threads {
                 env = env.with_cores(n as usize);
             }
             let est = zd.estimate_decode(&env, w, h);

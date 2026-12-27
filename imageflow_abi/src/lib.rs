@@ -1897,6 +1897,86 @@ fn test_poisoned_context_refuses_concurrent_send_json() {
 }
 
 #[test]
+fn test_abi_lent_output_buffer_ptr_valid_across_context_mutations() {
+    unsafe {
+        let c = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
+        assert!(!c.is_null());
+
+        // Minimal 1x1 GIF89a (35 bytes): exercises AppendOnlySet, lazy
+        // DecoderPlaceholder, ZenGifDecoder, Lodepng, and EncoderLent under Miri.
+        let gif_bytes: [u8; 35] = [
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+            0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
+        ];
+
+        assert!(imageflow_context_add_input_buffer(
+            c,
+            0,
+            gif_bytes.as_ptr(),
+            gif_bytes.len(),
+            Lifetime::OutlivesContext,
+        ));
+        assert!(imageflow_context_add_output_buffer(c, 1));
+
+        let method_in = static_char!("v1/execute");
+        let json_in = r#"{"framewise":{"steps":[{"decode":{"io_id":0}},{"encode":{"io_id":1,"preset":{"lodepng":{}}}}]}}"#;
+        let response = imageflow_context_send_json(c, method_in, json_in.as_ptr(), json_in.len());
+        assert!(!response.is_null());
+        assert!(!imageflow_context_has_error(c));
+
+        let mut buf: *const u8 = ptr::null();
+        let mut buf_len: usize = 0;
+        assert!(imageflow_context_get_output_buffer_by_id(
+            c,
+            1,
+            &mut buf as *mut *const u8,
+            &mut buf_len as *mut usize,
+        ));
+        assert!(!buf.is_null());
+        assert!(buf_len > 8);
+
+        let initial_copy = std::slice::from_raw_parts(buf, buf_len).to_vec();
+        assert!(initial_copy.starts_with(b"\x89PNG"));
+
+        // Mutate Context by adding 25 more buffers (forcing AddRemoveSet Vec
+        // reallocations) and running another job on unrelated io_ids.
+        for id in 10..35 {
+            assert!(imageflow_context_add_output_buffer(c, id));
+        }
+        assert!(imageflow_context_add_input_buffer(
+            c,
+            2,
+            gif_bytes.as_ptr(),
+            gif_bytes.len(),
+            Lifetime::OutlivesContext,
+        ));
+        let json_in2 = r#"{"framewise":{"steps":[{"decode":{"io_id":2}},{"encode":{"io_id":10,"preset":{"lodepng":{}}}}]}}"#;
+        let response2 =
+            imageflow_context_send_json(c, method_in, json_in2.as_ptr(), json_in2.len());
+        assert!(!response2.is_null());
+        assert!(!imageflow_context_has_error(c));
+
+        // Original lent pointer must still be dereferenceable and unchanged,
+        // and re-querying must return the identical (ptr, len).
+        let after_mutations = std::slice::from_raw_parts(buf, buf_len);
+        assert_eq!(after_mutations, initial_copy.as_slice());
+
+        let mut buf2: *const u8 = ptr::null();
+        let mut buf_len2: usize = 0;
+        assert!(imageflow_context_get_output_buffer_by_id(
+            c,
+            1,
+            &mut buf2 as *mut *const u8,
+            &mut buf_len2 as *mut usize,
+        ));
+        assert_eq!((buf2, buf_len2), (buf, buf_len));
+
+        imageflow_context_destroy(c);
+    }
+}
+
+#[test]
 fn test_file_macro_for_this_build() {
     assert!(file!().starts_with(env!("CARGO_PKG_NAME")))
 }
