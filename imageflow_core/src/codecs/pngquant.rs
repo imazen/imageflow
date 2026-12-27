@@ -47,6 +47,12 @@ impl PngquantEncoder {
                 "The PNGQuant encoder has been disabled"
             ));
         }
+        if !c.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::LodePngEncoder) {
+            return Err(nerror!(
+                ErrorKind::CodecDisabledError,
+                "The PNGQuant encoder requires the LodePNG encoder, which has been disabled"
+            ));
+        }
         let mut liq = imagequant::new();
         if let Some(speed) = speed {
             liq.set_speed(speed.clamp(1, 10).into()).unwrap();

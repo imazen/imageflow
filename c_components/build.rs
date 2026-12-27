@@ -2,6 +2,14 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_FORBID_C");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_C_LIBS");
+    if env::var_os("CARGO_FEATURE_FORBID_C").is_some()
+        || env::var_os("CARGO_FEATURE_C_LIBS").is_none()
+    {
+        return;
+    }
+
     // Step 1: Initialize cc build and gather environment variables
     // Goal: Prepare the build, including detecting target architectures and CPU types.
     let mut cc = cc::Build::new();

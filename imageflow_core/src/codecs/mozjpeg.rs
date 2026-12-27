@@ -66,6 +66,12 @@ impl MozjpegEncoder {
         matte: Option<Color>,
         io: IoProxy,
     ) -> Result<Self> {
+        if !c.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::MozJpegEncoder) {
+            return Err(nerror!(
+                ErrorKind::CodecDisabledError,
+                "The MozJpeg encoder has been disabled"
+            ));
+        }
         Ok(MozjpegEncoder {
             io,
             quality: Some(u8::min(100, quality.unwrap_or(DEFAULT_QUALITY))),

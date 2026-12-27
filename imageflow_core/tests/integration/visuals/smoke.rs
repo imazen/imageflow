@@ -142,7 +142,7 @@ fn smoke_test_png_ir4() {
 
 #[test]
 #[cfg_attr(
-    not(feature = "c-codecs"),
+    any(not(feature = "c-codecs"), feature = "forbid-c"),
     ignore = "zenjpeg is more tolerant of truncated input than mozjpeg — this \
               particular corrupt.jpg decodes successfully on zen-only, so \
               the test's decoder-must-reject assertion only holds with c-codecs. \

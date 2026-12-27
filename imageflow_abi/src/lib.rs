@@ -562,11 +562,17 @@ pub unsafe extern "C" fn imageflow_context_error_try_clear(
     context!(context).outward_error_mut().try_clear()
 }
 
-/// Returns the numeric code associated with the error category. 0 means no error.
+/// Returns the append-only numeric code associated with the error category. 0 means no error.
 ///
-/// These will be stabilized after 1.0, once error categories have passed rigorous real-world testing
-/// `imageflow_context_error_as_exit_code` and `imageflow_context_error_as_http_status` are suggested in the meantime.
-/// Unstable, do not use.
+/// Current table: `0` = Ok, `1` = OutOfMemory, `2` = ArgumentInvalid,
+/// `3` = InvalidJson, `4` = ImageMalformed, `5` = ImageTypeNotSupported,
+/// `6` = NodeArgumentInvalid, `7` = GraphInvalid, `8` = ActionNotSupported,
+/// `9` = ActionForbidden, `10` = AuthorizationRequired, `11` = LicenseError,
+/// `12` = PrimaryResourceNotFound, `13` = SecondaryResourceNotFound,
+/// `14` = UpstreamTimeout, `15` = UpstreamError, `16` = IoError,
+/// `17` = NoSolutionFound, `18` = InternalError, `19` = Unknown,
+/// `20` = Custom, `21` = OperationCancelled, `22` = OperationTimedOut.
+/// Callers should handle unknown future codes gracefully.
 ///
 /// # Safety
 ///
@@ -591,6 +597,8 @@ pub unsafe extern "C" fn imageflow_context_error_code(context: *mut ThreadSafeCo
 /// * 71 - Out Of Memory condition (malloc/calloc/realloc failed).
 /// * 74 - I/O Error
 /// * 77 - Action forbidden under imageflow security policy
+/// * 124 - Operation timed out (`ErrorCategory::OperationTimedOut`)
+/// * 130 - Operation cancelled (`ErrorCategory::OperationCancelled`)
 /// * 402 - License error
 /// * 401 - Imageflow server authorization required
 /// # Safety
@@ -615,10 +623,11 @@ pub unsafe extern "C" fn imageflow_context_error_as_exit_code(
 /// * 402 - License error
 /// * 403 - Action forbidden under imageflow security policy
 /// * 404 - Primary resource/file not found
+/// * 499 - Operation cancelled (`ErrorCategory::OperationCancelled`)
 /// * 500 - Secondary resource/file not found, IO error, no solution error, unknown error, custom error, internal error
 /// * 502 - Upstream server error
 /// * 503 - Out Of Memory condition (malloc/calloc/realloc failed).
-/// * 504 - Upstream timeout
+/// * 504 - Upstream timeout (`ErrorCategory::UpstreamTimeout`) or operation timed out (`ErrorCategory::OperationTimedOut`)
 /// # Safety
 ///
 /// * `context` must be a valid pointer from `imageflow_context_create`
@@ -893,6 +902,7 @@ pub unsafe extern "C" fn imageflow_context_request_cancellation(context: *mut Th
 /// * UTF-8 JSON response buffer
 ///
 /// Returns NULL only if:
+/// * An out-of-memory error occurred (category-only error; no JSON response is allocated)
 /// * A panic occurred and could not be converted to a JSON error
 /// * Invalid arguments were provided
 ///
@@ -940,7 +950,9 @@ pub unsafe extern "C" fn imageflow_context_send_json(
         if let Some(json_error) = json_error {
             return create_abi_json_response(c, &json_error.response_json, json_error.status_code);
         }
-        panic!("Internal error: error flag set but no error object available")
+        // Category-only error (e.g., OOM stored without allocating a boxed FlowError):
+        // return NULL cleanly rather than panicking or allocating a JSON response.
+        return ptr::null();
     }
     if method.is_null() {
         c.outward_error_mut()
@@ -989,8 +1001,8 @@ pub unsafe extern "C" fn imageflow_context_send_json(
         // Segfault early
         let _ = (json_bytes.first(), json_bytes.last());
 
-        let (json, call_result) = inner_context_guard.message(method_str, json_bytes);
-        Some((Some(json), call_result))
+        let (json, call_result) = inner_context_guard.message_optional_json(method_str, json_bytes);
+        Some((json, call_result))
     }));
 
     match panic_result {
@@ -1007,8 +1019,11 @@ pub unsafe extern "C" fn imageflow_context_send_json(
             create_abi_json_response(c, &json.response_json, json.status_code)
         }
         Ok(Some((json, Err(e)))) => {
+            let is_oom = e.kind.is_oom();
             c.outward_error_mut().try_set_error(e);
-            if let Some(json) = json {
+            if is_oom {
+                ptr::null_mut()
+            } else if let Some(json) = json {
                 create_abi_json_response(c, &json.response_json, json.status_code)
             } else {
                 ptr::null_mut()
@@ -1971,6 +1986,235 @@ fn test_abi_lent_output_buffer_ptr_valid_across_context_mutations() {
             &mut buf_len2 as *mut usize,
         ));
         assert_eq!((buf2, buf_len2), (buf, buf_len));
+
+        imageflow_context_destroy(c);
+    }
+}
+
+const _: () = {
+    assert!(IMAGEFLOW_ABI_VER_MAJOR == c::ABI_VER_MAJOR);
+    assert!(IMAGEFLOW_ABI_VER_MINOR == c::ABI_VER_MINOR);
+};
+
+#[test]
+fn test_abi_capabilities_and_context_security_policy() {
+    unsafe {
+        // ABI 3.3 is backward-compatible with 3.2 callers and rejects future 3.4 callers.
+        assert!(imageflow_abi_compatible(3, 2));
+        assert!(imageflow_abi_compatible(3, 3));
+        assert!(!imageflow_abi_compatible(3, 4));
+        assert!(imageflow_context_create(3, 4).is_null());
+
+        let c_compat = imageflow_context_create(3, 2);
+        assert!(!c_compat.is_null());
+        imageflow_context_destroy(c_compat);
+
+        let c = imageflow_context_create(3, 3);
+        assert!(!c.is_null());
+
+        // Static `v1/capabilities` via FFI
+        let cap_method = static_char!("v1/capabilities");
+        let empty = b"{}";
+        let cap_resp = imageflow_context_send_json(c, cap_method, empty.as_ptr(), empty.len());
+        assert!(!cap_resp.is_null());
+        assert!(!imageflow_context_has_error(c));
+        let mut status: i64 = 0;
+        let mut json_ptr: *const u8 = ptr::null();
+        let mut json_len: usize = 0;
+        assert!(imageflow_json_response_read(
+            c,
+            cap_resp,
+            &mut status,
+            &mut json_ptr,
+            &mut json_len,
+        ));
+        assert_eq!(status, 200);
+        let cap_slice = std::slice::from_raw_parts(json_ptr, json_len);
+        let cap_typed: c::json::JsonAnswer<imageflow_types::json_messages::CapabilitiesV1Response> =
+            serde_json::from_slice(cap_slice).unwrap();
+        assert_eq!(
+            cap_typed.data.scope,
+            imageflow_types::json_messages::LibraryCapabilityScope::Library
+        );
+        assert_eq!(cap_typed.data.abi_version.major, 3);
+        assert_eq!(cap_typed.data.abi_version.minor, 3);
+        if let Some(bmp) = cap_typed.data.formats.get("bmp") {
+            assert!(!bmp.can_encode);
+        }
+        let cap_json: serde_json::Value = serde_json::from_slice(cap_slice).unwrap();
+        assert!(cap_json["data"].get("effective_security").is_none());
+
+        // Lock context to JPEG-only via `v1/context/restrict_security`
+        let set_method = static_char!("v1/context/restrict_security");
+        let set_body =
+            br#"{"security":{"codec_restrictions":{"decode_formats":{"allow":["jpeg"]}}}}"#;
+        let set_resp =
+            imageflow_context_send_json(c, set_method, set_body.as_ptr(), set_body.len());
+        assert!(!set_resp.is_null());
+        assert!(!imageflow_context_has_error(c));
+        assert!(imageflow_json_response_read(
+            c,
+            set_resp,
+            &mut status,
+            &mut json_ptr,
+            &mut json_len,
+        ));
+        assert_eq!(status, 200);
+        let set_typed: c::json::JsonAnswer<
+            imageflow_types::json_messages::RestrictSecurityV1Response,
+        > = serde_json::from_slice(std::slice::from_raw_parts(json_ptr, json_len)).unwrap();
+        assert!(set_typed.data.effective_security.codec_restrictions.is_some());
+
+        // Context capabilities reflect JPEG-only decode while library baseline stays invariant
+        let ctx_cap_method = static_char!("v1/context/capabilities");
+        let ctx_cap_resp =
+            imageflow_context_send_json(c, ctx_cap_method, empty.as_ptr(), empty.len());
+        assert!(!ctx_cap_resp.is_null());
+        assert!(imageflow_json_response_read(
+            c,
+            ctx_cap_resp,
+            &mut status,
+            &mut json_ptr,
+            &mut json_len,
+        ));
+        assert_eq!(status, 200);
+        let ctx_cap_typed: c::json::JsonAnswer<
+            imageflow_types::json_messages::ContextCapabilitiesV1Response,
+        > = serde_json::from_slice(std::slice::from_raw_parts(json_ptr, json_len)).unwrap();
+        assert_eq!(
+            ctx_cap_typed.data.scope,
+            imageflow_types::json_messages::ContextCapabilityScope::Context
+        );
+        assert!(ctx_cap_typed.data.formats["jpeg"].can_decode);
+        assert!(!ctx_cap_typed.data.formats["gif"].can_decode);
+
+        // Attach a 1x1 GIF and verify `v1/get_image_info` denies it with structured `error_details`
+        let gif_bytes: &[u8] = &[
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0xFF,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+            0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
+        ];
+        assert!(imageflow_context_add_input_buffer(
+            c,
+            0,
+            gif_bytes.as_ptr(),
+            gif_bytes.len(),
+            Lifetime::OutlivesContext,
+        ));
+        let info_method = static_char!("v1/get_image_info");
+        let info_body = br#"{"io_id":0}"#;
+        let info_resp =
+            imageflow_context_send_json(c, info_method, info_body.as_ptr(), info_body.len());
+        assert!(!info_resp.is_null());
+        assert!(imageflow_context_has_error(c));
+        assert_eq!(imageflow_context_error_code(c), 4);
+        assert_eq!(imageflow_context_error_as_http_code(c), 400);
+        assert_eq!(imageflow_context_error_as_exit_code(c), 65);
+        assert!(imageflow_json_response_read(
+            c,
+            info_resp,
+            &mut status,
+            &mut json_ptr,
+            &mut json_len,
+        ));
+        assert_eq!(status, 400);
+        let err_slice = std::slice::from_raw_parts(json_ptr, json_len);
+        let err_typed: imageflow_types::Response001 = serde_json::from_slice(err_slice).unwrap();
+        assert_eq!(err_typed.data, imageflow_types::ResponsePayload::None);
+        let details = err_typed.error_details.expect("error_details populated");
+        assert_eq!(details.category_code, 4);
+        assert_eq!(details.reason.as_deref(), Some("format_denied"));
+        assert_eq!(details.format.as_deref(), Some("gif"));
+        assert_eq!(details.direction.as_deref(), Some("decode"));
+        let err_json: serde_json::Value = serde_json::from_slice(err_slice).unwrap();
+        assert_eq!(err_json["data"], "none");
+        assert!(err_json["error_details"].get("kind").is_none());
+        assert!(err_json["error_details"].get("category").is_none());
+
+        imageflow_context_destroy(c);
+    }
+}
+
+#[test]
+fn test_abi_category_only_oom_returns_null_without_panicking() {
+    unsafe {
+        let c = imageflow_context_create(3, 3);
+        assert!(!c.is_null());
+
+        // Inject a synthetic OOM directly into the outward error buffer (category-only,
+        // no boxed FlowError allocated) and verify all ABI getters + send_json handle it
+        // cleanly without panicking.
+        let ctx_ref = &mut *c;
+        assert!(ctx_ref.outward_error_mut().try_set_error(c::FlowError::without_location(
+            c::ErrorKind::AllocationFailed,
+            String::new(),
+        )));
+
+        assert!(imageflow_context_has_error(c));
+        assert!(!imageflow_context_error_recoverable(c));
+        assert!(!imageflow_context_error_try_clear(c));
+        assert_eq!(imageflow_context_error_code(c), 1);
+        assert_eq!(imageflow_context_error_as_http_code(c), 503);
+        assert_eq!(imageflow_context_error_as_exit_code(c), 71);
+
+        let mut msg_buf = [0u8; 256];
+        let mut written: usize = 0;
+        assert!(imageflow_context_error_write_to_buffer(
+            c,
+            msg_buf.as_mut_ptr() as *mut libc::c_char,
+            msg_buf.len(),
+            &mut written,
+        ));
+        assert!(written > 0);
+        let msg = str::from_utf8(&msg_buf[..written]).unwrap();
+        assert!(msg.contains("OutOfMemory"), "unexpected OOM diagnostic: {msg}");
+
+        // Calling send_json on an OOM-errored context must return NULL, not panic.
+        let cap_method = static_char!("v1/capabilities");
+        let empty = b"{}";
+        let resp = imageflow_context_send_json(c, cap_method, empty.as_ptr(), empty.len());
+        assert!(resp.is_null());
+        assert_eq!(imageflow_context_error_code(c), 1);
+
+        imageflow_context_destroy(c);
+    }
+}
+
+#[test]
+fn test_abi_unlocked_inline_limit_raise_then_host_lock_clamps() {
+    unsafe {
+        let c = imageflow_context_create(3, 3);
+        assert!(!c.is_null());
+
+        let method = static_char!("v1/build");
+        // Inline `max_frame_size` / `max_encode_size` raising the default 10,000px
+        // ceiling to 12,000px must work on an unlocked context (ABI 3.0–3.2
+        // backwards compatibility).
+        let raise_req = br#"{"builder_config":{"security":{"max_frame_size":{"w":12000,"h":12000,"megapixels":144.0},"max_encode_size":{"w":12000,"h":12000,"megapixels":144.0}}},"io":[{"io_id":1,"direction":"out","io":"output_buffer"}],"framewise":{"steps":[{"create_canvas":{"w":10001,"h":1,"format":"bgra_32","color":{"srgb":{"hex":"ff0000ff"}}}},{"encode":{"io_id":1,"preset":{"lodepng":{}}}}]}}"#;
+        let resp = imageflow_context_send_json(c, method, raise_req.as_ptr(), raise_req.len());
+        assert!(!resp.is_null());
+        assert!(
+            !imageflow_context_has_error(c),
+            "unlocked context must permit inline raise above sane_defaults"
+        );
+
+        // Lock the context via `v1/context/restrict_security`.
+        let lock_method = static_char!("v1/context/restrict_security");
+        let lock_req = br#"{"security":{"max_frame_size":{"w":10000,"h":10000,"megapixels":100.0},"max_encode_size":{"w":10000,"h":10000,"megapixels":100.0}}}"#;
+        let lock_resp =
+            imageflow_context_send_json(c, lock_method, lock_req.as_ptr(), lock_req.len());
+        assert!(!lock_resp.is_null());
+        assert!(!imageflow_context_has_error(c));
+
+        // Now the same inline attempt to raise above the host-locked 10,000px
+        // ceiling must be clamped and rejected!
+        let raise_req2 = br#"{"builder_config":{"security":{"max_frame_size":{"w":12000,"h":12000,"megapixels":144.0},"max_encode_size":{"w":12000,"h":12000,"megapixels":144.0}}},"io":[{"io_id":2,"direction":"out","io":"output_buffer"}],"framewise":{"steps":[{"create_canvas":{"w":10001,"h":1,"format":"bgra_32","color":{"srgb":{"hex":"ff0000ff"}}}},{"encode":{"io_id":2,"preset":{"lodepng":{}}}}]}}"#;
+        let resp2 = imageflow_context_send_json(c, method, raise_req2.as_ptr(), raise_req2.len());
+        assert!(!resp2.is_null());
+        assert!(
+            imageflow_context_has_error(c),
+            "host-locked context must reject inline attempt to exceed trusted ceiling"
+        );
 
         imageflow_context_destroy(c);
     }

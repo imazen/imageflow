@@ -30,6 +30,10 @@ doctest = false
 
 
 
+[features]
+c-codecs = ["imageflow_core/c-codecs"]
+forbid-c = ["imageflow_core/forbid-c"]
+
 [dependencies]
 libc = "0.2"
 imageflow_core = { path = "../imageflow_core", version = "*"}
@@ -41,3 +45,7 @@ imageflow_helpers = { path = "../imageflow_helpers", version = "*"}
 cbindgen = "0.29"
 regex-lite = { version = "0.1.6" }
 rayon = "1"
+
+[dev-dependencies]
+imageflow_types = { path = "../imageflow_types", version = "*" }
+serde_json = "1"

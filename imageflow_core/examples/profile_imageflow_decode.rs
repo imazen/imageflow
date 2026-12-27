@@ -41,7 +41,7 @@ fn main() {
         let mut ctx = Context::create().unwrap();
         // Force zen decoder for JPEG (matches bench_codecs zen path)
         ctx.enabled_codecs.prefer_decoder(imageflow_core::NamedDecoders::ZenJpegDecoder);
-        #[cfg(feature = "c-codecs")]
+        #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
         {
             ctx.enabled_codecs.disable_decoder(imageflow_core::NamedDecoders::MozJpegRsDecoder);
         }

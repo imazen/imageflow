@@ -117,7 +117,7 @@ zenbench = "0.1.11"
 
 [features]
 default = ["zen-codecs"]
-neon = ["libwebp-sys/neon"]
+neon = ["libwebp-sys?/neon"]
 # All C library codecs: mozjpeg, libpng, libwebp, and the C components library.
 # Also includes `bmp` and `gif` (pure safe-Rust zenbitmaps/zengif) so
 # c-codecs-only builds retain BMP and GIF support.
@@ -153,6 +153,11 @@ zen-codecs = [
     "dep:zenpixels",
     "dep:mozjpeg-rs",
 ]
+# Disables all C code and C codecs inside imageflow (even if `c-codecs` is also
+# enabled via feature unification or `--all-features`), keeping `#![forbid(unsafe_code)]`
+# active so pure-Rust code paths can run under Miri. Cargo features are additive, so
+# omitting `c-codecs` avoids compiling `-sys` crates altogether.
+forbid-c = ["imageflow_c_components?/forbid-c"]
 # Optional alternative pure-Rust CMS backend (`CmsBackend::Moxcms` and `CmsBackend::Both` comparison).
 moxcms = ["dep:moxcms"]
 # Feature to enable OpenAPI schema generation capabilities

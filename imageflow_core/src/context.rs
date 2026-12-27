@@ -21,16 +21,16 @@ use crate::graphics::bitmaps::{Bitmap, BitmapKey, BitmapWindowMut, BitmapsContai
 use imageflow_types::ImageInfo;
 use itertools::Itertools;
 
-/// Boxed security policy state for per-context trusted policy and per-job
-/// active security scoping. Kept behind `Option<Box<...>>` on [`Context`] so
-/// default contexts pay 8 bytes on the stack and zero heap allocations.
+/// Boxed security policy state for per-context trusted policy and per-job active
+/// security scoping. Kept behind `Option<Box<...>>` on [`Context`] so default
+/// contexts pay 8 bytes on the stack and zero heap allocations.
 #[derive(Clone, Debug, Default)]
 struct SecurityPolicyState {
     /// Context-wide monotonic baseline set by the trusted host. Once set,
     /// neither `set_trusted_policy` nor inline job security may widen it.
     trusted_policy: Option<s::ExecutionSecurity>,
-    /// Effective security installed only for the duration of one `build_inner`
-    /// or `execute_inner` call; cleared automatically when the call returns.
+    /// Effective security installed only for the duration of one scoped job
+    /// call; cleared automatically when the call returns.
     active_job_security: Option<s::ExecutionSecurity>,
 }
 
@@ -136,6 +136,10 @@ fn intersect_security(
         upper.mem_budget_policy.as_deref(),
         lower.mem_budget_policy.as_deref(),
     );
+    out.codec_restrictions = crate::codecs::capabilities::intersect_codec_restrictions(
+        upper.codec_restrictions.as_deref(),
+        lower.codec_restrictions.as_deref(),
+    )?;
     out.allow_io_filename = allow_io_filename;
     Ok(out)
 }
@@ -200,6 +204,12 @@ fn override_default_security(
     out.max_threads = inline.max_threads.or(defaults.max_threads);
     out.mem_budget_policy =
         inline.mem_budget_policy.clone().or_else(|| defaults.mem_budget_policy.clone());
+    // Codec restrictions stay strictly monotonic even on an unlocked context so
+    // an inline job can never re-enable a codec or format denied on Context.security.
+    out.codec_restrictions = crate::codecs::capabilities::intersect_codec_restrictions(
+        defaults.codec_restrictions.as_deref(),
+        inline.codec_restrictions.as_deref(),
+    )?;
     out.allow_io_filename = allow_io_filename;
     Ok(out)
 }
@@ -297,6 +307,7 @@ impl CancellationToken {
             poll_countdown: Arc::new(AtomicI64::new(i64::MAX)),
         }
     }
+
     #[cfg(debug_assertions)]
     pub fn request_cancellation_after_n_polls(&self, cancel_after_polls: i64) {
         self.poll_countdown.store(cancel_after_polls, Ordering::SeqCst);
@@ -585,16 +596,45 @@ impl Context {
     }
 
     /// An owned, cloneable cancellation token for codec jobs that take ownership
-    /// of a stop signal (zencodec `set_stop` stores a `StopToken` for the
-    /// duration of decode/encode). Shares the same flag as [`Context::stop`].
+    /// of a stop signal (zencodec `SharedPulse`). Shares the same atomic flag
+    /// as [`Context::stop`] with zero extra allocations.
     #[cfg(any(feature = "bmp", feature = "gif"))]
     #[inline]
     pub(crate) fn cancellation_token(&self) -> impl Stop + Clone + 'static {
         self.cancellation_token.clone()
     }
 
+    /// Return the effective [`EnabledCodecs`] for this context after applying
+    /// any active `codec_restrictions` from `current_security()`.
+    pub fn effective_codecs(&self) -> EnabledCodecs {
+        // Inside `with_job_security`, `self.enabled_codecs` is already narrowed
+        // for the active job's `codec_restrictions`.
+        if self.policy_state.as_ref().is_some_and(|st| st.active_job_security.is_some()) {
+            return self.enabled_codecs.clone();
+        }
+        if let Some(ref r) = self.current_security().codec_restrictions {
+            crate::codecs::capabilities::filter_enabled_codecs(&self.enabled_codecs, r)
+                .unwrap_or_else(|_| EnabledCodecs {
+                    decoders: Default::default(),
+                    encoders: Default::default(),
+                })
+        } else {
+            self.enabled_codecs.clone()
+        }
+    }
+
     pub fn message(&mut self, method: &str, json: &[u8]) -> (JsonResponse, Result<()>) {
         crate::json::invoke_with_json_error(self, method, json)
+    }
+
+    /// Like [`Context::message`], but returns `(None, Err(e))` without
+    /// allocating a JSON error envelope when `e.kind.is_oom()`.
+    pub fn message_optional_json(
+        &mut self,
+        method: &str,
+        json: &[u8],
+    ) -> (Option<JsonResponse>, Result<()>) {
+        crate::json::invoke_with_optional_json_error(self, method, json)
     }
 
     pub fn borrow_bitmaps_mut(&self) -> Result<RefMut<'_, BitmapsContainer>> {
@@ -929,14 +969,50 @@ impl Context {
         }
     }
 
-    pub fn configure_security(&mut self, s: s::ExecutionSecurity) {
-        if let Some(decode) = s.max_decode_size {
+    /// Validate and apply security configuration to `Context.security` (and
+    /// monotonically tighten `trusted_policy` if already installed), returning
+    /// an error on invalid scalar values or codec restriction syntax instead of
+    /// silently dropping fields.
+    pub fn try_configure_security(&mut self, s: s::ExecutionSecurity) -> Result<()> {
+        let _ = validate_frame_limit(s.max_decode_size, "max_decode_size")?;
+        let _ = validate_frame_limit(s.max_frame_size, "max_frame_size")?;
+        let _ = validate_frame_limit(s.max_encode_size, "max_encode_size")?;
+        if s.max_threads == Some(0) {
+            return Err(nerror!(
+                ErrorKind::InvalidArgument,
+                "ExecutionSecurity.max_threads must be >= 1 when specified"
+            ));
+        }
+        if let Some(ref r) = s.codec_restrictions {
+            let _ = crate::codecs::capabilities::intersect_codec_restrictions(None, Some(r))?;
+        }
+        if let Some(ref mut state) = self.policy_state
+            && let Some(ref mut trusted) = state.trusted_policy
+        {
+            let mut tighten = s.clone();
+            if tighten.allow_io_filename == Some(true) {
+                tighten.allow_io_filename = None;
+            }
+            *trusted = intersect_security(trusted, &tighten).map_err(|e| e.at(here!()))?;
+        }
+        self.apply_security_fields_to_default(s);
+        Ok(())
+    }
+
+    fn apply_security_fields_to_default(&mut self, s: s::ExecutionSecurity) {
+        if let Some(decode) = s.max_decode_size
+            && validate_frame_limit(Some(decode), "max_decode_size").is_ok()
+        {
             self.security.max_decode_size = Some(decode);
         }
-        if let Some(frame) = s.max_frame_size {
+        if let Some(frame) = s.max_frame_size
+            && validate_frame_limit(Some(frame), "max_frame_size").is_ok()
+        {
             self.security.max_frame_size = Some(frame);
         }
-        if let Some(encode) = s.max_encode_size {
+        if let Some(encode) = s.max_encode_size
+            && validate_frame_limit(Some(encode), "max_encode_size").is_ok()
+        {
             self.security.max_encode_size = Some(encode);
         }
         if s.max_input_file_bytes.is_some() {
@@ -948,11 +1024,18 @@ impl Context {
         if s.max_total_file_pixels.is_some() {
             self.security.max_total_file_pixels = s.max_total_file_pixels;
         }
-        if s.max_threads.is_some() {
-            self.security.max_threads = s.max_threads;
+        if let Some(t) = s.max_threads
+            && t >= 1
+        {
+            self.security.max_threads = Some(t);
         }
         if s.mem_budget_policy.is_some() {
             self.security.mem_budget_policy = s.mem_budget_policy;
+        }
+        if let Some(ref r) = s.codec_restrictions
+            && crate::codecs::capabilities::intersect_codec_restrictions(None, Some(r)).is_ok()
+        {
+            self.security.codec_restrictions = s.codec_restrictions;
         }
         // Monotonic-deny on allow_io_filename: configure_security can only
         // tighten to Some(false), never widen back to Some(true). Trusted
@@ -960,6 +1043,53 @@ impl Context {
         if s.allow_io_filename == Some(false) {
             self.security.allow_io_filename = Some(false);
         }
+    }
+
+    pub fn configure_security(&mut self, s: s::ExecutionSecurity) {
+        if let Some(ref mut state) = self.policy_state
+            && let Some(ref mut trusted) = state.trusted_policy
+        {
+            // Apply each valid tightening field individually so one invalid
+            // field (e.g. `max_threads: Some(0)`) cannot discard valid
+            // tightening on other fields.
+            if let Ok(merged) =
+                intersect_frame_limit(trusted.max_decode_size, s.max_decode_size, "max_decode_size")
+            {
+                trusted.max_decode_size = merged;
+            }
+            if let Ok(merged) =
+                intersect_frame_limit(trusted.max_frame_size, s.max_frame_size, "max_frame_size")
+            {
+                trusted.max_frame_size = merged;
+            }
+            if let Ok(merged) =
+                intersect_frame_limit(trusted.max_encode_size, s.max_encode_size, "max_encode_size")
+            {
+                trusted.max_encode_size = merged;
+            }
+            trusted.max_input_file_bytes =
+                intersect_opt_min(trusted.max_input_file_bytes, s.max_input_file_bytes);
+            trusted.max_json_bytes = intersect_opt_min(trusted.max_json_bytes, s.max_json_bytes);
+            trusted.max_total_file_pixels =
+                intersect_opt_min(trusted.max_total_file_pixels, s.max_total_file_pixels);
+            if s.max_threads != Some(0) {
+                trusted.max_threads = intersect_opt_min(trusted.max_threads, s.max_threads);
+            }
+            trusted.mem_budget_policy = intersect_mem_budget(
+                trusted.mem_budget_policy.as_deref(),
+                s.mem_budget_policy.as_deref(),
+            );
+            if let Ok(merged) = crate::codecs::capabilities::intersect_codec_restrictions(
+                trusted.codec_restrictions.as_deref(),
+                s.codec_restrictions.as_deref(),
+            ) {
+                trusted.codec_restrictions = merged;
+            }
+            if s.allow_io_filename == Some(false) {
+                trusted.allow_io_filename = Some(false);
+            }
+        }
+        self.apply_security_fields_to_default(s);
     }
 
     /// Compute the effective per-job security without mutating `Context`
@@ -983,41 +1113,73 @@ impl Context {
         }
     }
 
-    /// Execute `f` with `inline` security scoped strictly to this call.
+    /// Execute `f` with `inline` security and effective `codec_restrictions`
+    /// scoped strictly to this call.
     ///
-    /// Restores the prior `active_job_security` (typically `None`) via an RAII
-    /// drop guard on `Ok`, `Err`, and panic unwind so inline job security never
-    /// leaks across jobs on the same `Context`.
-    fn with_job_security<T>(
+    /// Restores the prior `active_job_security` and `enabled_codecs` on `Ok`,
+    /// `Err`, and panic unwind via an RAII drop guard, so inline job security
+    /// never leaks across jobs on the same `Context`. When `inline` is `None`
+    /// and the baseline security has no `codec_restrictions`, performs zero
+    /// allocations.
+    pub(crate) fn with_job_security<T>(
         &mut self,
         inline: Option<s::ExecutionSecurity>,
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        let effective = match inline {
+        let computed = match inline {
             Some(job_sec) => Some(self.compute_effective_job_security(job_sec)?),
             None => None,
         };
-        let prev = if let Some(eff) = effective {
+
+        let restrictions_ref = match computed.as_ref() {
+            Some(eff) => eff.codec_restrictions.as_deref(),
+            None => self.current_security().codec_restrictions.as_deref(),
+        };
+
+        let filtered_codecs = match restrictions_ref {
+            Some(r) => Some(
+                crate::codecs::capabilities::filter_enabled_codecs(&self.enabled_codecs, r)
+                    .map_err(|e| e.at(here!()))?,
+            ),
+            None => None,
+        };
+
+        let needs_state_update = computed.is_some();
+        let prev_security = if let Some(eff) = computed {
             let state =
                 self.policy_state.get_or_insert_with(|| Box::new(SecurityPolicyState::default()));
             state.active_job_security.replace(eff)
         } else {
             None
         };
+        let prev_codecs =
+            filtered_codecs.map(|filtered| std::mem::replace(&mut self.enabled_codecs, filtered));
 
-        struct JobSecurityGuard<'a> {
+        struct JobScopeGuard<'a> {
             ctx: &'a mut Context,
-            prev: Option<s::ExecutionSecurity>,
+            restore_state: bool,
+            prev_security: Option<s::ExecutionSecurity>,
+            prev_codecs: Option<EnabledCodecs>,
         }
-        impl Drop for JobSecurityGuard<'_> {
+        impl Drop for JobScopeGuard<'_> {
             fn drop(&mut self) {
-                if let Some(ref mut state) = self.ctx.policy_state {
-                    state.active_job_security = self.prev.take();
+                if let Some(codecs) = self.prev_codecs.take() {
+                    self.ctx.enabled_codecs = codecs;
+                }
+                if self.restore_state
+                    && let Some(ref mut state) = self.ctx.policy_state
+                {
+                    state.active_job_security = self.prev_security.take();
                 }
             }
         }
 
-        let guard = JobSecurityGuard { ctx: self, prev };
+        let guard = JobScopeGuard {
+            ctx: self,
+            restore_state: needs_state_update,
+            prev_security,
+            prev_codecs,
+        };
         f(guard.ctx)
     }
 
@@ -1802,7 +1964,7 @@ fn test_encoder_lent_pointer_stability_across_codec_growth() {
     assert_eq!((ptr2, len2), (ptr1, len1));
 }
 
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 #[test]
 fn test_webp_c_decoder_enforces_tighter_per_job_max_input_file_bytes() {
     use imageflow_types as s;
@@ -1998,4 +2160,38 @@ fn test_cancelled_context_rejected_on_probe_get_image_info() {
         .get_unscaled_rotated_image_info(0)
         .expect_err("cancelled context must also fail on repeated probe");
     assert_eq!(err2.kind, ErrorKind::OperationCancelled);
+}
+
+#[test]
+fn test_configure_security_tightens_existing_trusted_policy_and_enforces_max_json_bytes() {
+    use imageflow_types as s;
+
+    let mut ctx = Context::create().unwrap();
+    ctx.set_allow_io_filename(true);
+    let mut trusted = s::ExecutionSecurity::unspecified();
+    trusted.max_input_file_bytes = Some(1024);
+    trusted.max_json_bytes = Some(1024);
+    ctx.set_trusted_policy(trusted).unwrap();
+
+    // Subsequent configure_security must monotonically tighten trusted_policy
+    // instead of being shadowed by it, and must never widen allow_io_filename.
+    let mut tighten = s::ExecutionSecurity::unspecified();
+    tighten.max_input_file_bytes = Some(64);
+    tighten.max_json_bytes = Some(16);
+    tighten.allow_io_filename = Some(false);
+    ctx.configure_security(tighten);
+
+    assert_eq!(ctx.current_security().max_input_file_bytes, Some(64));
+    assert_eq!(ctx.current_security().max_json_bytes, Some(16));
+    assert_eq!(ctx.current_security().allow_io_filename, Some(false));
+
+    // Tightened max_json_bytes applies to static and empty-request routes too.
+    let big_empty = b"{                  }"; // 20 bytes > 16
+    for endpoint in ["v1/capabilities", "v1/context/capabilities", "v1/schema/formats/v1/decodable"]
+    {
+        let (_resp, res) = ctx.message(endpoint, big_empty);
+        assert!(res.is_err(), "{endpoint} must enforce max_json_bytes");
+    }
+    let (_resp, ok) = ctx.message("v1/capabilities", b"{}");
+    assert!(ok.is_ok());
 }

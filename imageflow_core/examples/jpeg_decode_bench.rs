@@ -70,6 +70,7 @@ fn jpeg_fixture(w: u32, h: u32) -> Vec<u8> {
 /// (which imageflow already depends on for version 0.10). Requests
 /// JCS_EXT_BGRA directly so no post-decode swizzle is needed — this is
 /// what imageflow's `mozjpeg_decoder` does internally.
+#[cfg(not(feature = "forbid-c"))]
 fn decode_mozjpeg_ffi(data: &[u8]) -> (u32, u32, Vec<u8>) {
     use mozjpeg::{ColorSpace, Decompress};
     let d = Decompress::new_mem(data).unwrap();
@@ -79,6 +80,11 @@ fn decode_mozjpeg_ffi(data: &[u8]) -> (u32, u32, Vec<u8>) {
     let bytes = dec.read_scanlines::<u8>().unwrap();
     assert!(dec.finish().is_ok());
     (w as u32, h as u32, bytes)
+}
+
+#[cfg(feature = "forbid-c")]
+fn decode_mozjpeg_ffi(_data: &[u8]) -> (u32, u32, Vec<u8>) {
+    panic!("mozjpeg-sys FFI disabled under forbid-c feature")
 }
 
 /// Path 2: zenjpeg native Decoder API, no zencodec involvement. Decodes

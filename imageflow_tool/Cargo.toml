@@ -44,6 +44,8 @@ utoipa = { version = "5.3.1", features = [], optional = true }
 
 [features]
 default = ["schema-export", "json-schema"]
+c-codecs = ["imageflow_core/c-codecs"]
+forbid-c = ["imageflow_core/forbid-c"]
 schema-export = ["dep:utoipa", "imageflow_types/schema-export", "imageflow_core/schema-export"]
 json-schema = ["imageflow_types/json-schema", "imageflow_core/json-schema"]
 

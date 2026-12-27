@@ -10,11 +10,12 @@ use std::borrow::BorrowMut;
 use std::ops::DerefMut;
 use uuid::Uuid;
 mod lode;
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod pngquant;
 pub use lode::write_png;
 
 mod auto;
+pub mod capabilities;
 pub(crate) mod cms;
 pub(crate) mod lcms_transform;
 #[cfg(feature = "moxcms")]
@@ -23,17 +24,17 @@ pub(crate) mod source_profile;
 mod tiny_lru;
 
 // C codec modules — require c-codecs feature
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod libpng_decoder;
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod libpng_encoder;
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod mozjpeg;
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod mozjpeg_decoder;
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod mozjpeg_decoder_helpers;
-#[cfg(feature = "c-codecs")]
+#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod webp;
 
 // Zen codec adapters (zencodec dyn dispatch). The decoder bridge is also
@@ -81,10 +82,17 @@ pub trait Encoder {
     }
 }
 
-/// Recommended prefix length to read for reliable format detection across
-/// all built-in formats in [`zc::ImageFormatRegistry::common()`] (e.g. up to
-/// 512 B for ISOBMFF AVIF/HEIC compatible brands, 1024 B for DNG/RAW/SVG,
-/// 2048 B for JPEG probing, 4096 B overall).
+/// Recommended fast-path prefix length for magic-byte format detection.
+///
+/// 64 bytes identifies every web format and virtually all real `.avif` files
+/// in a single read; multi-variant containers (`ftyp` > 64 B, TIFF IFD0 when
+/// DNG/RAW are enabled, SVG when enabled) escalate selectively up to
+/// [`RECOMMENDED_PEEK_BYTES`].
+pub const FAST_PEEK_BYTES: usize = capabilities::FAST_SNIFF_BYTES;
+
+/// Recommended maximum prefix length for deep format disambiguation and
+/// dimension probing across all built-in formats in
+/// [`zc::ImageFormatRegistry::common()`] (4096 B).
 pub const RECOMMENDED_PEEK_BYTES: usize = zc::ImageFormat::RECOMMENDED_PROBE_BYTES;
 
 /// Detect an image format from a prefix of raw bytes using
@@ -152,11 +160,11 @@ enum CodecState {
 
 #[derive(PartialEq, Copy, Clone, Debug)]
 pub enum NamedDecoders {
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     MozJpegRsDecoder,
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     LibPngRsDecoder,
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     WebPDecoder,
     #[cfg(feature = "zen-codecs")]
     ZenJpegDecoder,
@@ -173,7 +181,7 @@ pub enum NamedDecoders {
     #[cfg(feature = "bmp")]
     ZenBmpDecoder,
     #[cfg(not(any(
-        feature = "c-codecs",
+        all(feature = "c-codecs", not(feature = "forbid-c")),
         feature = "zen-codecs",
         feature = "bmp",
         feature = "gif"
@@ -189,17 +197,24 @@ impl Default for NamedDecoders {
         {
             NamedDecoders::ZenJpegDecoder
         }
-        #[cfg(all(not(feature = "zen-codecs"), feature = "c-codecs"))]
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            all(feature = "c-codecs", not(feature = "forbid-c"))
+        ))]
         {
             NamedDecoders::MozJpegRsDecoder
         }
-        #[cfg(all(not(feature = "zen-codecs"), not(feature = "c-codecs"), feature = "gif"))]
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            any(not(feature = "c-codecs"), feature = "forbid-c"),
+            feature = "gif"
+        ))]
         {
             NamedDecoders::ZenGifDecoder
         }
         #[cfg(all(
             not(feature = "zen-codecs"),
-            not(feature = "c-codecs"),
+            any(not(feature = "c-codecs"), feature = "forbid-c"),
             not(feature = "gif"),
             feature = "bmp"
         ))]
@@ -207,7 +222,7 @@ impl Default for NamedDecoders {
             NamedDecoders::ZenBmpDecoder
         }
         #[cfg(not(any(
-            feature = "c-codecs",
+            all(feature = "c-codecs", not(feature = "forbid-c")),
             feature = "zen-codecs",
             feature = "bmp",
             feature = "gif"
@@ -222,11 +237,11 @@ impl NamedDecoders {
     /// Canonical `zencodec` format decoded by this implementation.
     pub fn zencodec_format(&self) -> zc::ImageFormat {
         match self {
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::MozJpegRsDecoder => zc::ImageFormat::Jpeg,
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::LibPngRsDecoder => zc::ImageFormat::Png,
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::WebPDecoder => zc::ImageFormat::WebP,
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => zc::ImageFormat::Jpeg,
@@ -243,7 +258,7 @@ impl NamedDecoders {
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => zc::ImageFormat::Bmp,
             #[cfg(not(any(
-                feature = "c-codecs",
+                all(feature = "c-codecs", not(feature = "forbid-c")),
                 feature = "zen-codecs",
                 feature = "bmp",
                 feature = "gif"
@@ -260,11 +275,11 @@ impl NamedDecoders {
     /// Lower-case name of the format this decoder reads (`jpeg`, `png`, ...).
     pub fn format_name(&self) -> &'static str {
         match self {
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::MozJpegRsDecoder => "jpeg",
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::LibPngRsDecoder => "png",
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::WebPDecoder => "webp",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => "jpeg",
@@ -281,7 +296,7 @@ impl NamedDecoders {
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "bmp",
             #[cfg(not(any(
-                feature = "c-codecs",
+                all(feature = "c-codecs", not(feature = "forbid-c")),
                 feature = "zen-codecs",
                 feature = "bmp",
                 feature = "gif"
@@ -293,11 +308,11 @@ impl NamedDecoders {
     /// Name of the implementation behind this decoder (`mozjpeg`, `zenjpeg`, ...).
     pub fn implementation_name(&self) -> &'static str {
         match self {
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::MozJpegRsDecoder => "mozjpeg",
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::LibPngRsDecoder => "libpng",
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::WebPDecoder => "libwebp",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => "zenjpeg",
@@ -314,7 +329,7 @@ impl NamedDecoders {
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zenbitmaps",
             #[cfg(not(any(
-                feature = "c-codecs",
+                all(feature = "c-codecs", not(feature = "forbid-c")),
                 feature = "zen-codecs",
                 feature = "bmp",
                 feature = "gif"
@@ -337,9 +352,9 @@ impl NamedDecoders {
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zen",
             #[cfg(any(
-                feature = "c-codecs",
+                all(feature = "c-codecs", not(feature = "forbid-c")),
                 not(any(
-                    feature = "c-codecs",
+                    all(feature = "c-codecs", not(feature = "forbid-c")),
                     feature = "zen-codecs",
                     feature = "bmp",
                     feature = "gif"
@@ -352,15 +367,15 @@ impl NamedDecoders {
     pub fn create(&self, c: &Context, io: IoProxy, io_id: i32) -> Result<Box<dyn Decoder>> {
         return_if_cancelled!(c);
         match self {
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::MozJpegRsDecoder => {
                 Ok(Box::new(mozjpeg_decoder::MozJpegDecoder::create(c, io, io_id)?))
             }
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::LibPngRsDecoder => {
                 Ok(Box::new(libpng_decoder::LibPngDecoder::create(c, io, io_id)?))
             }
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedDecoders::WebPDecoder => Ok(Box::new(webp::WebPDecoder::create(c, io, io_id)?)),
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => {
@@ -391,7 +406,7 @@ impl NamedDecoders {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_bmp(c, io, io_id)?))
             }
             #[cfg(not(any(
-                feature = "c-codecs",
+                all(feature = "c-codecs", not(feature = "forbid-c")),
                 feature = "zen-codecs",
                 feature = "bmp",
                 feature = "gif"
@@ -406,15 +421,15 @@ impl NamedDecoders {
 #[derive(PartialEq, Copy, Clone, Debug, Default)]
 #[allow(clippy::enum_variant_names)]
 pub enum NamedEncoders {
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     MozJpegEncoder,
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     PngQuantEncoder,
     #[default]
     LodePngEncoder,
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     WebPEncoder,
-    #[cfg(feature = "c-codecs")]
+    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     LibPngRsEncoder,
     #[cfg(feature = "zen-codecs")]
     ZenJpegEncoder,
@@ -438,7 +453,7 @@ impl NamedEncoders {
     /// Returns true if this encoder writes JPEG.
     pub fn is_jpeg(&self) -> bool {
         match self {
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::MozJpegEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenJpegEncoder | NamedEncoders::MozjpegRsEncoder => true,
@@ -449,7 +464,7 @@ impl NamedEncoders {
     pub fn is_png(&self) -> bool {
         match self {
             NamedEncoders::LodePngEncoder => true,
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenPngEncoder => true,
@@ -459,7 +474,7 @@ impl NamedEncoders {
     /// Returns true if this encoder writes WebP.
     pub fn is_webp(&self) -> bool {
         match self {
-            #[cfg(feature = "c-codecs")]
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::WebPEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenWebPEncoder => true,
@@ -474,6 +489,106 @@ impl NamedEncoders {
             _ => false,
         }
     }
+
+    /// Canonical `zencodec` format written by this encoder.
+    pub fn zencodec_format(&self) -> zc::ImageFormat {
+        match self {
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::MozJpegEncoder => zc::ImageFormat::Jpeg,
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenJpegEncoder | NamedEncoders::MozjpegRsEncoder => {
+                zc::ImageFormat::Jpeg
+            }
+            NamedEncoders::LodePngEncoder => zc::ImageFormat::Png,
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => zc::ImageFormat::Png,
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenPngEncoder => zc::ImageFormat::Png,
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::WebPEncoder => zc::ImageFormat::WebP,
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenWebPEncoder => zc::ImageFormat::WebP,
+            #[cfg(feature = "gif")]
+            NamedEncoders::ZenGifEncoder => zc::ImageFormat::Gif,
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenAvifEncoder => zc::ImageFormat::Avif,
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenJxlEncoder => zc::ImageFormat::Jxl,
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenBmpEncoder => zc::ImageFormat::Bmp,
+        }
+    }
+
+    /// Canonical lowercase format name (`jpeg`, `png`, `webp`, ...).
+    pub fn format_name(&self) -> &'static str {
+        capabilities::format_name(self.zencodec_format())
+    }
+
+    /// Canonical codec implementation name (`zenjpeg`, `mozjpeg-rs`, `lodepng`, ...).
+    pub fn implementation_name(&self) -> &'static str {
+        match self {
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::MozJpegEncoder => "mozjpeg",
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::PngQuantEncoder => "pngquant",
+            NamedEncoders::LodePngEncoder => "lodepng",
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::WebPEncoder => "libwebp",
+            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            NamedEncoders::LibPngRsEncoder => "libpng",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenJpegEncoder => "zenjpeg",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenWebPEncoder => "zenwebp",
+            #[cfg(feature = "gif")]
+            NamedEncoders::ZenGifEncoder => "zengif",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenPngEncoder => "zenpng",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenAvifEncoder => "zenavif",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenJxlEncoder => "zenjxl",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenBmpEncoder => "zenbitmaps",
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::MozjpegRsEncoder => "mozjpeg-rs",
+        }
+    }
+
+    /// `"zen"` for pure safe-Rust zen encoders, `"v2"` for classic/C encoders.
+    pub fn backend_name(&self) -> &'static str {
+        match self {
+            #[cfg(feature = "zen-codecs")]
+            NamedEncoders::ZenJpegEncoder
+            | NamedEncoders::ZenWebPEncoder
+            | NamedEncoders::ZenPngEncoder
+            | NamedEncoders::ZenAvifEncoder
+            | NamedEncoders::ZenJxlEncoder
+            | NamedEncoders::ZenBmpEncoder
+            | NamedEncoders::MozjpegRsEncoder => "zen",
+            #[cfg(feature = "gif")]
+            NamedEncoders::ZenGifEncoder => "zen",
+            _ => "v2",
+        }
+    }
+
+    /// Whether this encoder's output format has a reachable `v1` JSON output
+    /// selector (`OutputImageFormat` or `EncoderPreset`).
+    ///
+    /// For example, `ZenBmpEncoder` is compiled internally, but `OutputImageFormat`
+    /// and `EncoderPreset` have no BMP variant yet, so `v1/capabilities` excludes
+    /// BMP from `can_encode` and `encoders` until a `v1` selector exists.
+    pub fn is_v1_selectable(&self) -> bool {
+        matches!(
+            self.zencodec_format(),
+            zc::ImageFormat::Jpeg
+                | zc::ImageFormat::Png
+                | zc::ImageFormat::Gif
+                | zc::ImageFormat::WebP
+                | zc::ImageFormat::Avif
+                | zc::ImageFormat::Jxl
+        )
+    }
 }
 
 /// Inline capacity of both codec lists in [`EnabledCodecs`].
@@ -484,6 +599,7 @@ impl NamedEncoders {
 /// comfortably within its `<= 560` byte budget across all feature combinations.
 const CODEC_LIST_INLINE: usize = 16;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct EnabledCodecs {
     pub decoders: ::tinyvec::ArrayVec<[NamedDecoders; CODEC_LIST_INLINE]>,
     pub encoders: ::tinyvec::ArrayVec<[NamedEncoders; CODEC_LIST_INLINE]>,
@@ -493,17 +609,17 @@ impl Default for EnabledCodecs {
         EnabledCodecs {
             decoders: [
                 // JPEG: C mozjpeg preferred when available (stable baseline)
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedDecoders::MozJpegRsDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenJpegDecoder,
                 // PNG: libpng (C) first when enabled, else zenpng
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedDecoders::LibPngRsDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenPngDecoder,
                 // WebP: libwebp (C) first when enabled, else zenwebp
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedDecoders::WebPDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenWebPDecoder,
@@ -525,14 +641,14 @@ impl Default for EnabledCodecs {
                 #[cfg(feature = "gif")]
                 NamedEncoders::ZenGifEncoder,
                 // JPEG: C mozjpeg preferred when available (stable output)
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedEncoders::MozJpegEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenJpegEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::MozjpegRsEncoder,
                 // WebP: C libwebp preferred when available
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedEncoders::WebPEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenWebPEncoder,
@@ -540,9 +656,9 @@ impl Default for EnabledCodecs {
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenPngEncoder,
                 NamedEncoders::LodePngEncoder,
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedEncoders::PngQuantEncoder,
-                #[cfg(feature = "c-codecs")]
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedEncoders::LibPngRsEncoder,
                 // Zen-only formats
                 #[cfg(feature = "zen-codecs")]
@@ -620,28 +736,79 @@ impl EnabledCodecs {
             self.first_encoder(pred)
         }
     }
+    /// Whether TIFF/DNG/RAW variant disambiguation is needed for any enabled decoder.
+    pub(crate) fn needs_tiff_variant_disambiguation(&self) -> bool {
+        self.decoders
+            .iter()
+            .any(|d| matches!(d.zencodec_format(), zc::ImageFormat::Dng | zc::ImageFormat::Raw))
+    }
+
+    /// Whether SVG detection is needed for any enabled decoder.
+    pub(crate) fn needs_svg_detection(&self) -> bool {
+        self.decoders.iter().any(|d| d.zencodec_format() == zc::ImageFormat::Svg)
+    }
+
+    /// Whether TGA heuristic detection is needed for any enabled decoder.
+    pub(crate) fn needs_tga_detection(&self) -> bool {
+        self.decoders.iter().any(|d| d.zencodec_format() == zc::ImageFormat::Tga)
+    }
+
+    /// Resolve a detected [`zc::ImageFormat`] against enabled decoders, attaching
+    /// structured [`ErrorDetails`] without leaking other enabled/disabled codecs.
+    pub(crate) fn find_decoder_for_format(
+        &self,
+        detected: zc::ImageFormat,
+        restrictions: Option<&s::CodecRestrictions>,
+    ) -> Result<NamedDecoders> {
+        if let Some(&decoder) =
+            self.decoders.iter().find(|decoder| decoder.zencodec_format() == detected)
+        {
+            return Ok(decoder);
+        }
+        let fmt_name = capabilities::format_name(detected);
+        let reason = capabilities::classify_decode_denial(detected, restrictions);
+        let details = s::json_messages::ErrorDetails::new(
+            ErrorCategory::ImageMalformed.to_imageflow_category_code(),
+        )
+        .with_reason(reason)
+        .with_format(fmt_name)
+        .with_direction("decode");
+        Err(nerror!(
+            ErrorKind::NoEnabledDecoderFound,
+            "Recognized {} input, but no ENABLED decoder is available for it",
+            detected
+        )
+        .with_details(details))
+    }
+
     /// Look up the highest-priority enabled decoder for `bytes` without
     /// consuming the `IoProxy`.
     pub fn find_decoder_for_magic_bytes(&self, bytes: &[u8]) -> Result<NamedDecoders> {
-        if let Some(detected) = detect_format(bytes) {
-            if let Some(&decoder) =
-                self.decoders.iter().find(|decoder| decoder.zencodec_format() == detected)
-            {
-                return Ok(decoder);
+        self.find_decoder_for_magic_bytes_with_restrictions(bytes, None)
+    }
+
+    pub(crate) fn find_decoder_for_magic_bytes_with_restrictions(
+        &self,
+        bytes: &[u8],
+        restrictions: Option<&s::CodecRestrictions>,
+    ) -> Result<NamedDecoders> {
+        let disambiguate = self.needs_tiff_variant_disambiguation();
+        let allow_svg = self.needs_svg_detection();
+        let allow_tga = self.needs_tga_detection();
+        match capabilities::sniff_format_tiered(bytes, disambiguate, allow_svg, allow_tga) {
+            capabilities::SniffOutcome::Detected(detected) => {
+                self.find_decoder_for_format(detected, restrictions)
             }
-            return Err(nerror!(
-                ErrorKind::NoEnabledDecoderFound,
-                "Recognized {} input, but no ENABLED decoder is available for it",
-                detected
-            ));
+            _ => {
+                let preview = &bytes[..bytes.len().min(16)];
+                Err(nerror!(
+                    ErrorKind::NoEnabledDecoderFound,
+                    "No ENABLED decoder found for file starting in {:X?} ({} bytes peeked)",
+                    preview,
+                    bytes.len()
+                ))
+            }
         }
-        let preview = &bytes[..bytes.len().min(16)];
-        Err(nerror!(
-            ErrorKind::NoEnabledDecoderFound,
-            "No ENABLED decoder found for file starting in {:X?} ({} bytes peeked)",
-            preview,
-            bytes.len()
-        ))
     }
 
     pub fn create_decoder_for_magic_bytes(
@@ -662,12 +829,19 @@ fn check_input_length(io: &mut IoProxy, max_bytes: Option<usize>) -> Result<()> 
         && let Some(len) = io.try_get_length()
         && len > limit as u64
     {
+        let details = s::json_messages::ErrorDetails::new(
+            ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+        )
+        .with_reason("input_bytes_exceeded")
+        .with_direction("decode")
+        .with_limit_actual(limit as u64, len);
         return Err(nerror!(
             ErrorKind::SizeLimitExceeded,
             "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
             len,
             limit
-        ));
+        )
+        .with_details(details));
     }
     Ok(())
 }
@@ -719,21 +893,72 @@ impl CodecInstanceContainer {
                 return Err(err.at(here!()));
             }
 
-            // Peek up to RECOMMENDED_PEEK_BYTES (4096 B), zero-copy for
-            // memory-backed inputs, slicing to the exact byte count read so
-            // short inputs never carry trailing zero padding.
+            // Two-tier magic-byte sniff: always inspect at most FAST_PEEK_BYTES
+            // (64 B) first so classic web formats and real `.avif` files never
+            // pay a 4 KB read; only read deeper when an ambiguous container
+            // (oversized `ftyp`, or TIFF IFD0 when DNG/RAW is enabled) needs it.
+            let effective_codecs = c.effective_codecs();
+            let restrictions = c.current_security().codec_restrictions.as_deref();
+            let disambiguate = effective_codecs.needs_tiff_variant_disambiguation();
+            let allow_svg = effective_codecs.needs_svg_detection();
+            let allow_tga = effective_codecs.needs_tga_detection();
+
             let chosen = if let Some(all) = io.try_peek_all() {
-                let peek = &all[..all.len().min(RECOMMENDED_PEEK_BYTES)];
-                c.enabled_codecs.find_decoder_for_magic_bytes(peek)
+                let fast = &all[..all.len().min(FAST_PEEK_BYTES)];
+                match capabilities::sniff_format_tiered(fast, disambiguate, allow_svg, allow_tga) {
+                    capabilities::SniffOutcome::Detected(fmt) => {
+                        effective_codecs.find_decoder_for_format(fmt, restrictions)
+                    }
+                    capabilities::SniffOutcome::NeedsMoreBytes { recommended_bytes, .. } => {
+                        let deep_len = recommended_bytes.min(RECOMMENDED_PEEK_BYTES).min(all.len());
+                        effective_codecs.find_decoder_for_magic_bytes_with_restrictions(
+                            &all[..deep_len],
+                            restrictions,
+                        )
+                    }
+                    capabilities::SniffOutcome::Unknown => effective_codecs
+                        .find_decoder_for_magic_bytes_with_restrictions(fast, restrictions),
+                }
             } else {
-                let mut buffer = [0u8; RECOMMENDED_PEEK_BYTES];
-                match io.read_maximally(&mut buffer) {
+                let mut fast_buf = [0u8; FAST_PEEK_BYTES];
+                match io.read_maximally(&mut fast_buf) {
                     Ok(n) => {
+                        let outcome = capabilities::sniff_format_tiered(
+                            &fast_buf[..n],
+                            disambiguate,
+                            allow_svg,
+                            allow_tga,
+                        );
+                        let res = match outcome {
+                            capabilities::SniffOutcome::Detected(fmt) => {
+                                effective_codecs.find_decoder_for_format(fmt, restrictions)
+                            }
+                            capabilities::SniffOutcome::NeedsMoreBytes {
+                                recommended_bytes,
+                                ..
+                            } if n == FAST_PEEK_BYTES => {
+                                let target = recommended_bytes.min(RECOMMENDED_PEEK_BYTES);
+                                let mut deep_buf = vec![0u8; target];
+                                deep_buf[..n].copy_from_slice(&fast_buf[..n]);
+                                match io.read_maximally(&mut deep_buf[n..]) {
+                                    Ok(extra) => effective_codecs
+                                        .find_decoder_for_magic_bytes_with_restrictions(
+                                            &deep_buf[..n + extra],
+                                            restrictions,
+                                        ),
+                                    Err(e) => Err(FlowError::from_decoder(e).at(here!())),
+                                }
+                            }
+                            _ => effective_codecs.find_decoder_for_magic_bytes_with_restrictions(
+                                &fast_buf[..n],
+                                restrictions,
+                            ),
+                        };
                         if let Err(e) = io.seek(io::SeekFrom::Start(0)) {
                             self.state = CodecState::DecoderPlaceholder(io);
                             return Err(FlowError::from_decoder(e).at(here!()));
                         }
-                        c.enabled_codecs.find_decoder_for_magic_bytes(&buffer[..n])
+                        res
                     }
                     Err(e) => {
                         self.state = CodecState::DecoderPlaceholder(io);
@@ -758,14 +983,18 @@ impl CodecInstanceContainer {
                 Ok(decoder) => decoder,
                 Err(err) => {
                     let err = err.at(here!());
-                    self.state = CodecState::DecoderFailed(Box::new(err.clone()));
+                    if !err.kind.is_oom() {
+                        self.state = CodecState::DecoderFailed(Box::new(err.clone()));
+                    }
                     return Err(err);
                 }
             };
 
             if let Err(err) = decoder.initialize(c) {
                 let err = err.at(here!());
-                self.state = CodecState::DecoderFailed(Box::new(err.clone()));
+                if !err.kind.is_oom() {
+                    self.state = CodecState::DecoderFailed(Box::new(err.clone()));
+                }
                 return Err(err);
             }
 
@@ -782,19 +1011,41 @@ impl CodecInstanceContainer {
                     && let Some(len) = cached.known_input_bytes
                     && len > limit as u64
                 {
+                    let details = s::json_messages::ErrorDetails::new(
+                        ErrorCategory::ArgumentInvalid.to_imageflow_category_code(),
+                    )
+                    .with_reason("input_bytes_exceeded")
+                    .with_direction("decode")
+                    .with_limit_actual(limit as u64, len);
                     return Err(nerror!(
                         ErrorKind::SizeLimitExceeded,
                         "Input stream is {} bytes, exceeding max_input_file_bytes of {} bytes",
                         len,
                         limit
-                    ));
+                    )
+                    .with_details(details));
                 }
-                if !c.enabled_codecs.decoders.contains(&cached.named) {
+                let effective = c.effective_codecs();
+                if !effective.decoders.contains(&cached.named) {
+                    let fmt = cached.named.zencodec_format();
+                    let fmt_name = capabilities::format_name(fmt);
+                    let restrictions = c.current_security().codec_restrictions.as_deref();
+                    let reason = capabilities::classify_decode_denial(fmt, restrictions);
+                    let mut details = s::json_messages::ErrorDetails::new(
+                        ErrorCategory::ImageMalformed.to_imageflow_category_code(),
+                    )
+                    .with_reason(reason)
+                    .with_format(fmt_name)
+                    .with_direction("decode");
+                    if reason == "codec_denied" {
+                        details = details.with_codec(cached.named.implementation_name());
+                    }
                     return Err(nerror!(
                         ErrorKind::NoEnabledDecoderFound,
                         "Recognized {} input, but no ENABLED decoder is available for it",
-                        cached.named.zencodec_format()
-                    ));
+                        fmt
+                    )
+                    .with_details(details));
                 }
                 Ok(&mut *cached.decoder)
             }
@@ -847,7 +1098,7 @@ impl CodecInstanceContainer {
                     if err.kind.is_oom() {
                         return Err(err);
                     }
-                    let err = err.at(here!());
+                    let err = capabilities::enrich_encode_denied_error(c, preset, err).at(here!());
                     self.state = CodecState::EncoderFailed(Box::new(err.clone()));
                     return Err(err);
                 }
@@ -1213,18 +1464,76 @@ mod enabled_codecs_size_tests {
         assert_eq!((info.image_width, info.image_height), (1, 1));
 
         // Tightening max_input_file_bytes below 35 bytes must reject reuse of
-        // the already-cached decoder on subsequent probe/decode operations.
+        // the already-cached decoder with structured ErrorDetails.
         ctx.security.max_input_file_bytes = Some(10);
         let err = ctx.get_unscaled_rotated_image_info(0).unwrap_err();
         assert_eq!(err.kind, ErrorKind::SizeLimitExceeded);
+        let details = err.to_error_details();
+        assert_eq!(details.reason.as_deref(), Some("input_bytes_exceeded"));
+        assert_eq!(details.direction.as_deref(), Some("decode"));
+        assert_eq!(details.limit, Some(10));
+        assert_eq!(details.actual, Some(35));
 
         // Restoring byte limit allows reuse again...
         ctx.security.max_input_file_bytes = Some(1024);
         assert!(ctx.get_unscaled_rotated_image_info(0).is_ok());
 
-        // ...while disabling the decoder must reject cached reuse immediately.
-        ctx.enabled_codecs.decoders.retain(|d| d.zencodec_format() != zc::ImageFormat::Gif);
-        let err = ctx.get_unscaled_rotated_image_info(0).unwrap_err();
-        assert_eq!(err.kind, ErrorKind::NoEnabledDecoderFound);
+        // ...while restricting via v1/context/restrict_security must reject
+        // cached reuse immediately with reason="format_denied" + format="gif".
+        let req = serde_json::json!({
+            "security": {
+                "codec_restrictions": {
+                    "decode_formats": { "deny": ["gif"] }
+                }
+            }
+        });
+        let (resp, res) =
+            ctx.message("v1/context/restrict_security", &serde_json::to_vec(&req).unwrap());
+        assert!(res.is_ok(), "restrict_security failed: {:?}", resp);
+        let (info_resp, info_res) = ctx.message("v1/get_image_info", br#"{"io_id":0}"#);
+        assert!(info_res.is_err());
+        let parsed: serde_json::Value = serde_json::from_slice(&info_resp.response_json).unwrap();
+        assert_eq!(parsed["error_details"]["reason"], "format_denied");
+        assert_eq!(parsed["error_details"]["format"], "gif");
+        assert_eq!(parsed["error_details"]["direction"], "decode");
+    }
+
+    #[test]
+    fn write_frame_error_transitions_slot_to_encoder_failed() {
+        struct FailingFrameEncoder {
+            io: IoProxy,
+        }
+        impl Encoder for FailingFrameEncoder {
+            fn write_frame(
+                &mut self,
+                _c: &Context,
+                _preset: &s::EncoderPreset,
+                _bitmap_key: BitmapKey,
+                _decoder_io_ids: &[i32],
+            ) -> Result<s::EncodeResult> {
+                use std::io::Write;
+                self.io.write_all(b"partial-prefix").unwrap();
+                Err(nerror!(ErrorKind::ImageEncodingError, "simulated frame write failure"))
+            }
+            fn into_io(self: Box<Self>) -> Result<IoProxy> {
+                Ok(self.io)
+            }
+        }
+
+        let ctx = Context::create().unwrap();
+        let io = IoProxy::create_output_buffer(&ctx, 77).unwrap();
+        let mut slot = CodecInstanceContainer {
+            io_id: 77,
+            state: CodecState::Encoder(Box::new(FailingFrameEncoder { io })),
+        };
+        let preset = s::EncoderPreset::Lodepng { maximum_deflate: Some(false) };
+
+        let err = slot.write_frame(&ctx, &preset, BitmapKey::default(), &[]).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::ImageEncodingError);
+        assert!(matches!(slot.state, CodecState::EncoderFailed(_)));
+
+        // Neither output accessor may expose the partial prefix after a frame failure.
+        assert_eq!(slot.output_buffer_raw_parts().unwrap_err().kind, ErrorKind::ImageEncodingError);
+        assert_eq!(slot.take_output_buffer().unwrap_err().kind, ErrorKind::ImageEncodingError);
     }
 }
