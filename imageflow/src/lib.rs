@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Dependency aggregator for the Imageflow crates.
 //!
 //! This crate (lib name `imageflow_api`) carries no code of its own; it exists so

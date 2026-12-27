@@ -771,7 +771,16 @@ fn output_format_to_zencodec(fmt: OutputImageFormat) -> Option<zc::ImageFormat> 
 
 fn preset_target_info(preset: &EncoderPreset) -> (Option<zc::ImageFormat>, Option<&'static str>) {
     match preset {
-        EncoderPreset::Lodepng { .. } => (Some(zc::ImageFormat::Png), Some("lodepng")),
+        EncoderPreset::Lodepng { .. } => (
+            Some(zc::ImageFormat::Png),
+            if cfg!(all(feature = "lodepng", not(feature = "forbid-unsafe"))) {
+                Some("lodepng")
+            } else if cfg!(feature = "zen-codecs") {
+                Some("zenpng")
+            } else {
+                None
+            },
+        ),
         EncoderPreset::Pngquant { .. } => (
             Some(zc::ImageFormat::Png),
             Some(if cfg!(all(feature = "c-codecs", not(feature = "forbid-c"))) {
@@ -1581,11 +1590,17 @@ mod tests {
         assert_eq!(err1["error_details"]["direction"], "encode");
         assert!(err1["error_details"].get("codec").is_none());
 
-        // Job 2 denies `lodepng` *codec* -> reason="codec_denied", format="png", codec="lodepng".
-        let mut deny_lodepng = CodecRestrictions::new();
-        deny_lodepng.encoders = Some(AllowDenyList::deny_only(["lodepng"]));
+        // Job 2 denies the target PNG codec (`lodepng` when enabled, else `zenpng`)
+        // -> reason="codec_denied", format="png", codec=<target>.
+        let target_png_codec = if cfg!(all(feature = "lodepng", not(feature = "forbid-unsafe"))) {
+            "lodepng"
+        } else {
+            "zenpng"
+        };
+        let mut deny_png_codec = CodecRestrictions::new();
+        deny_png_codec.encoders = Some(AllowDenyList::deny_only([target_png_codec]));
         let mut sec2 = ExecutionSecurity::unspecified();
-        sec2.codec_restrictions = Some(Box::new(deny_lodepng));
+        sec2.codec_restrictions = Some(Box::new(deny_png_codec));
 
         let (resp2, res2) =
             ctx.message("v1/build", &serde_json::to_vec(&build_req(2, Some(sec2))).unwrap());
@@ -1593,7 +1608,7 @@ mod tests {
         let err2: serde_json::Value = serde_json::from_slice(&resp2.response_json).unwrap();
         assert_eq!(err2["error_details"]["reason"], "codec_denied");
         assert_eq!(err2["error_details"]["format"], "png");
-        assert_eq!(err2["error_details"]["codec"], "lodepng");
+        assert_eq!(err2["error_details"]["codec"], target_png_codec);
         assert_eq!(err2["error_details"]["direction"], "encode");
 
         // Job 3 with no inline restriction succeeds cleanly (no leak!).
@@ -1670,6 +1685,24 @@ mod tests {
                 !caps.codecs.contains_key(c_codec),
                 "forbid-c must exclude C codec `{c_codec}` even when c-codecs is also enabled"
             );
+        }
+    }
+
+    #[cfg(feature = "forbid-unsafe")]
+    #[test]
+    fn forbid_unsafe_excludes_all_c_and_lodepng_codecs_and_routes_lodepng_preset_to_zenpng() {
+        let caps = build_library_capabilities().unwrap();
+        for excluded in ["mozjpeg", "libpng", "libwebp", "pngquant", "lodepng"] {
+            assert!(
+                !caps.codecs.contains_key(excluded),
+                "forbid-unsafe must exclude `{excluded}` even when c-codecs or lodepng is enabled"
+            );
+        }
+        #[cfg(feature = "zen-codecs")]
+        {
+            assert!(caps.codecs.contains_key("zenpng"));
+            let png = make_test_png();
+            assert!(png.starts_with(b"\x89PNG"));
         }
     }
 

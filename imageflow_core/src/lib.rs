@@ -1,4 +1,7 @@
-#![cfg_attr(any(not(feature = "c-codecs"), feature = "forbid-c"), forbid(unsafe_code))]
+#![cfg_attr(
+    any(not(feature = "c-codecs"), feature = "forbid-c", feature = "forbid-unsafe"),
+    forbid(unsafe_code)
+)]
 #![allow(unused_imports)]
 #![allow(dead_code)]
 #![allow(unused_variables)]

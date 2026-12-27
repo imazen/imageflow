@@ -3,16 +3,101 @@ use crate::{Context, ErrorCategory, ErrorKind, FlowError, JsonResponse, Result};
 use std::sync::*;
 
 use crate::io::IoProxy;
-use imageflow_types::collections::AddRemoveSet;
 use imageflow_types::IoDirection;
 use std::any::Any;
 use std::borrow::BorrowMut;
 use std::ops::DerefMut;
 use uuid::Uuid;
+#[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
 mod lode;
 #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 mod pngquant;
+#[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
 pub use lode::write_png;
+
+#[cfg(all(any(not(feature = "lodepng"), feature = "forbid-unsafe"), feature = "zen-codecs"))]
+pub fn write_png<T: AsRef<std::path::Path>>(
+    path: T,
+    window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
+) -> Result<()> {
+    use std::io::Write;
+    use zc::encode::{DynEncoderConfig, EncodeJob as _};
+
+    let w = window.w();
+    let h = window.h();
+    let bpp = window.t_per_pixel();
+    let stride = window.info().t_stride() as usize;
+    let bytes = window.get_slice();
+    let row_bytes = (w as usize) * bpp;
+
+    let (fmt, owned): (zenpixels::PixelFormat, Option<Vec<u8>>) =
+        match (bpp, window.info().alpha_meaningful()) {
+            (4, true) => (zenpixels::PixelFormat::BGRA8_SRGB, None),
+            (4, false) => {
+                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+                for y in 0..h as usize {
+                    let row = &bytes[y * stride..y * stride + row_bytes];
+                    for px in row.as_chunks::<4>().0 {
+                        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                    }
+                }
+                (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
+            }
+            (3, _) => {
+                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+                for y in 0..h as usize {
+                    let row = &bytes[y * stride..y * stride + row_bytes];
+                    for px in row.as_chunks::<3>().0 {
+                        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                    }
+                }
+                (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
+            }
+            (1, _) => {
+                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+                for y in 0..h as usize {
+                    let row = &bytes[y * stride..y * stride + row_bytes];
+                    for &g in row {
+                        rgb.extend_from_slice(&[g, g, g]);
+                    }
+                }
+                (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
+            }
+            _ => return Err(nerror!(ErrorKind::InvalidState, "Unsupported pixel format")),
+        };
+
+    let (src_bytes, src_stride) = match owned.as_deref() {
+        Some(v) => (v, (w as usize) * 3),
+        None => (bytes, stride),
+    };
+    let view = zenpixels::PixelView::new(src_bytes, w, h, src_stride, fmt)
+        .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "zenpng pixel view: {}", e))?;
+    let config = zenpng::PngEncoderConfig::new();
+    let enc = config
+        .dyn_job()
+        .into_encoder()
+        .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "zenpng encoder init: {}", e))?;
+    let out = enc
+        .encode(view)
+        .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "zenpng encode: {}", e))?;
+    let mut file = std::fs::File::create(path)
+        .map_err(|e| nerror!(ErrorKind::InvalidOperation, "Failed to create PNG file: {}", e))?;
+    let png_bytes = out.into_vec();
+    file.write_all(&png_bytes)
+        .map_err(|e| nerror!(ErrorKind::InvalidOperation, "Failed to write PNG file: {}", e))?;
+    Ok(())
+}
+
+#[cfg(all(any(not(feature = "lodepng"), feature = "forbid-unsafe"), not(feature = "zen-codecs")))]
+pub fn write_png<T: AsRef<std::path::Path>>(
+    _path: T,
+    _window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
+) -> Result<()> {
+    Err(nerror!(
+        ErrorKind::CodecDisabledError,
+        "PNG writing requires the 'zen-codecs' or 'lodepng' feature"
+    ))
+}
 
 mod auto;
 pub mod capabilities;
@@ -418,14 +503,14 @@ impl NamedDecoders {
         }
     }
 }
-#[derive(PartialEq, Copy, Clone, Debug, Default)]
+#[derive(PartialEq, Copy, Clone, Debug)]
 #[allow(clippy::enum_variant_names)]
 pub enum NamedEncoders {
     #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     MozJpegEncoder,
     #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     PngQuantEncoder,
-    #[default]
+    #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
     LodePngEncoder,
     #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
     WebPEncoder,
@@ -447,6 +532,58 @@ pub enum NamedEncoders {
     ZenBmpEncoder,
     #[cfg(feature = "zen-codecs")]
     MozjpegRsEncoder,
+    #[cfg(not(any(
+        all(feature = "c-codecs", not(feature = "forbid-c")),
+        all(feature = "lodepng", not(feature = "forbid-unsafe")),
+        feature = "zen-codecs",
+        feature = "gif"
+    )))]
+    #[doc(hidden)]
+    None,
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for NamedEncoders {
+    fn default() -> Self {
+        #[cfg(feature = "zen-codecs")]
+        {
+            NamedEncoders::ZenPngEncoder
+        }
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            feature = "lodepng",
+            not(feature = "forbid-unsafe")
+        ))]
+        {
+            NamedEncoders::LodePngEncoder
+        }
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            any(not(feature = "lodepng"), feature = "forbid-unsafe"),
+            all(feature = "c-codecs", not(feature = "forbid-c"))
+        ))]
+        {
+            NamedEncoders::MozJpegEncoder
+        }
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            any(not(feature = "lodepng"), feature = "forbid-unsafe"),
+            any(not(feature = "c-codecs"), feature = "forbid-c"),
+            feature = "gif"
+        ))]
+        {
+            NamedEncoders::ZenGifEncoder
+        }
+        #[cfg(not(any(
+            all(feature = "c-codecs", not(feature = "forbid-c")),
+            all(feature = "lodepng", not(feature = "forbid-unsafe")),
+            feature = "zen-codecs",
+            feature = "gif"
+        )))]
+        {
+            NamedEncoders::None
+        }
+    }
 }
 
 impl NamedEncoders {
@@ -463,6 +600,7 @@ impl NamedEncoders {
     /// Returns true if this encoder writes PNG.
     pub fn is_png(&self) -> bool {
         match self {
+            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
             NamedEncoders::LodePngEncoder => true,
             #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => true,
@@ -499,6 +637,7 @@ impl NamedEncoders {
             NamedEncoders::ZenJpegEncoder | NamedEncoders::MozjpegRsEncoder => {
                 zc::ImageFormat::Jpeg
             }
+            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
             NamedEncoders::LodePngEncoder => zc::ImageFormat::Png,
             #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => zc::ImageFormat::Png,
@@ -516,6 +655,13 @@ impl NamedEncoders {
             NamedEncoders::ZenJxlEncoder => zc::ImageFormat::Jxl,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenBmpEncoder => zc::ImageFormat::Bmp,
+            #[cfg(not(any(
+                all(feature = "c-codecs", not(feature = "forbid-c")),
+                all(feature = "lodepng", not(feature = "forbid-unsafe")),
+                feature = "zen-codecs",
+                feature = "gif"
+            )))]
+            NamedEncoders::None => zc::ImageFormat::Unknown,
         }
     }
 
@@ -531,6 +677,7 @@ impl NamedEncoders {
             NamedEncoders::MozJpegEncoder => "mozjpeg",
             #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::PngQuantEncoder => "pngquant",
+            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
             NamedEncoders::LodePngEncoder => "lodepng",
             #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
             NamedEncoders::WebPEncoder => "libwebp",
@@ -552,6 +699,13 @@ impl NamedEncoders {
             NamedEncoders::ZenBmpEncoder => "zenbitmaps",
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::MozjpegRsEncoder => "mozjpeg-rs",
+            #[cfg(not(any(
+                all(feature = "c-codecs", not(feature = "forbid-c")),
+                all(feature = "lodepng", not(feature = "forbid-unsafe")),
+                feature = "zen-codecs",
+                feature = "gif"
+            )))]
+            NamedEncoders::None => "none",
         }
     }
 
@@ -568,6 +722,16 @@ impl NamedEncoders {
             | NamedEncoders::MozjpegRsEncoder => "zen",
             #[cfg(feature = "gif")]
             NamedEncoders::ZenGifEncoder => "zen",
+            #[cfg(any(
+                all(feature = "c-codecs", not(feature = "forbid-c")),
+                all(feature = "lodepng", not(feature = "forbid-unsafe")),
+                not(any(
+                    all(feature = "c-codecs", not(feature = "forbid-c")),
+                    all(feature = "lodepng", not(feature = "forbid-unsafe")),
+                    feature = "zen-codecs",
+                    feature = "gif"
+                ))
+            ))]
             _ => "v2",
         }
     }
@@ -655,6 +819,7 @@ impl Default for EnabledCodecs {
                 // PNG: zenpng (+ zenquant) primary on zen-codecs; lodepng kept with zenflate
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenPngEncoder,
+                #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
                 NamedEncoders::LodePngEncoder,
                 #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                 NamedEncoders::PngQuantEncoder,

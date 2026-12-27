@@ -56,7 +56,7 @@ pub trait JsonSchema {}
 #[cfg(not(feature = "json-schema"))]
 impl<T> JsonSchema for T {}
 
-//use std::str::FromStr;
+#[cfg(all(feature = "collections", not(feature = "forbid-unsafe")))]
 pub mod collections;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]

@@ -7,7 +7,6 @@ use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace};
 use crate::io::IoProxy;
 use crate::io::IoProxyProxy;
 use imageflow_helpers::preludes::from_std::ptr::null;
-use imageflow_types::collections::AddRemoveSet;
 use imageflow_types::{IoDirection, PixelLayout};
 use libwebp_sys::WEBP_CSP_MODE::MODE_BGRA;
 use libwebp_sys::*;

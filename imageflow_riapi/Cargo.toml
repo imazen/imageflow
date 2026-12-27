@@ -21,7 +21,7 @@ exclude = [
 ]
 
 [dependencies]
-imageflow_types = { path = "../imageflow_types", version = "*" }
+imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 url = "*"
 ieee754 ="0.2"

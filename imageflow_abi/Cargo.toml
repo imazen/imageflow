@@ -31,12 +31,16 @@ doctest = false
 
 
 [features]
+default = ["zen-codecs", "lodepng"]
+zen-codecs = ["imageflow_core/zen-codecs"]
+lodepng = ["imageflow_core/lodepng"]
 c-codecs = ["imageflow_core/c-codecs"]
 forbid-c = ["imageflow_core/forbid-c"]
+forbid-unsafe = ["imageflow_core/forbid-unsafe"]
 
 [dependencies]
 libc = "0.2"
-imageflow_core = { path = "../imageflow_core", version = "*"}
+imageflow_core = { path = "../imageflow_core", version = "*", default-features = false }
 backtrace = "*"
 base64="0.22"
 
@@ -47,5 +51,5 @@ regex-lite = { version = "0.1.6" }
 rayon = "1"
 
 [dev-dependencies]
-imageflow_types = { path = "../imageflow_types", version = "*" }
+imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 serde_json = "1"
