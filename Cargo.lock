@@ -4567,9 +4567,9 @@ dependencies = [
 
 [[package]]
 name = "zensim-regress"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81760b7396cfc229282b77dc5ea504b1dfa2e3c1c54b18d01bd8fb8c8ed00832"
+checksum = "aefdd5716596e27d5f6ed804555fdf8c1b82ce0df760747008acccb74736a5ee"
 dependencies = [
  "base64",
  "fs2",
