@@ -22,7 +22,13 @@ pub fn scale_and_render(
     mut canvas_without_crop: BitmapWindowMut<u8>,
     info: &ScaleAndRenderParams,
 ) -> Result<(), FlowError> {
-    if info.h + info.y > canvas_without_crop.h() || info.w + info.x > canvas_without_crop.w() {
+    let end_y = info.y.checked_add(info.h).ok_or_else(|| {
+        nerror!(ErrorKind::InvalidArgument, "Destination rectangle y+h overflows u32")
+    })?;
+    let end_x = info.x.checked_add(info.w).ok_or_else(|| {
+        nerror!(ErrorKind::InvalidArgument, "Destination rectangle x+w overflows u32")
+    })?;
+    if end_y > canvas_without_crop.h() || end_x > canvas_without_crop.w() {
         return Err(nerror!(
             ErrorKind::InvalidArgument,
             "Destination rectangle for scale2d is out of bounds"
@@ -37,7 +43,7 @@ pub fn scale_and_render(
         cropped_canvas = canvas_without_crop;
     } else {
         cropped_canvas = canvas_without_crop
-            .window(info.x, info.y, info.x + info.w, info.y + info.h)
+            .window(info.x, info.y, end_x, end_y)
             .ok_or_else(|| nerror!(ErrorKind::InvalidArgument, "Crop window out of bounds"))?
     };
 

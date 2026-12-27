@@ -290,9 +290,9 @@ fn input_frame_info(c: &Context, decoder_io_ids: &[i32]) -> (i32, bool) {
             let mut delay_ms = 100;
             #[cfg(any(feature = "bmp", feature = "gif"))]
             if let Some(zd) = decoder.as_any().downcast_ref::<super::zen_decoder::ZenDecoder>()
-                && let Some(d) = zd.last_frame_delay()
+                && let Some(ms) = zd.last_frame_delay_ms()
             {
-                delay_ms = d as i32 * 10;
+                delay_ms = ms.min(i32::MAX as u32) as i32;
             }
             return (delay_ms.max(0), more);
         }
@@ -601,5 +601,9 @@ impl Encoder for WebPEncoder {
     fn into_io(mut self: Box<Self>) -> Result<IoProxy> {
         self.finish_animation()?;
         Ok(self.io)
+    }
+
+    fn supports_animation(&self) -> bool {
+        true
     }
 }

@@ -174,7 +174,7 @@ impl ThreadSafeContext {
             .unwrap_or_else(|_| Err(err_oom!())) //err_oom because it doesn't allocate anything.
     }
 
-    pub fn request_cancellation(&mut self) {
+    pub fn request_cancellation(&self) {
         self.cancellation_token.cancel_internal();
         self.outward_error_mut()
             .try_set_error(nerror!(ErrorKind::OperationCancelled, "Cancellation was requested"));
@@ -191,27 +191,27 @@ impl ThreadSafeContext {
     pub fn outward_error(&self) -> RwLockReadGuard<'_, OutwardErrorBuffer> {
         self.outward_error.read().unwrap_or_else(PoisonError::into_inner)
     }
-    pub fn outward_error_mut(&mut self) -> RwLockWriteGuard<'_, OutwardErrorBuffer> {
+    pub fn outward_error_mut(&self) -> RwLockWriteGuard<'_, OutwardErrorBuffer> {
         self.outward_error.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Refuse to resume an engine operation after it unwinds while holding
     /// the context. Error reporting and freeing allocations remain available.
-    pub fn context_mut_or_poisoned(&mut self) -> LockResult<RwLockWriteGuard<'_, Context>> {
+    pub fn context_mut_or_poisoned(&self) -> LockResult<RwLockWriteGuard<'_, Context>> {
         self.context.write()
     }
     pub fn context_mut_and_error_or_poisoned(
-        &mut self,
+        &self,
     ) -> (RwLockWriteGuard<'_, OutwardErrorBuffer>, LockResult<RwLockWriteGuard<'_, Context>>) {
         let error = self.outward_error.write().unwrap_or_else(PoisonError::into_inner);
         let context = self.context.write();
         (error, context)
     }
-    pub fn context_or_poisoned(&mut self) -> LockResult<RwLockWriteGuard<'_, Context>> {
+    pub fn context_or_poisoned(&self) -> LockResult<RwLockWriteGuard<'_, Context>> {
         self.context.write()
     }
     /// Used by abi; should not panic
-    pub fn abi_begin_terminate(&mut self) -> bool {
+    pub fn abi_begin_terminate(&self) -> bool {
         if let Ok(mut result) = self.context_mut_or_poisoned() {
             let _ = result.destroy_without_drop();
         }
@@ -276,7 +276,7 @@ mod unwind_tests {
 
     #[test]
     fn support_locks_recover_while_the_interrupted_engine_is_refused() {
-        let mut context = ThreadSafeContext::create_can_panic().unwrap();
+        let context = ThreadSafeContext::create_can_panic().unwrap();
         let allocation = context.mem_calloc(64, 64, None, 0).unwrap();
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _error = context.outward_error.write().unwrap_or_else(PoisonError::into_inner);

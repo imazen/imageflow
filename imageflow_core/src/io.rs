@@ -123,10 +123,16 @@ impl IoProxy {
     }
 
     /// Install an owned `Vec<u8>` as the output buffer, avoiding a copy.
+    /// Positions the cursor at the end of the installed buffer so subsequent
+    /// writes (if any) match `WriteFile` append positioning rather than
+    /// overwriting the prefix.
     /// Only call when `can_swap_output()` returns true.
     pub fn swap_output_vec(&mut self, data: Vec<u8>) {
         debug_assert!(self.can_swap_output());
-        self.backend = IoBackend::WriteVec(Cursor::new(data));
+        let len = data.len() as u64;
+        let mut cursor = Cursor::new(data);
+        cursor.set_position(len);
+        self.backend = IoBackend::WriteVec(cursor);
     }
 
     pub fn try_get_length(&mut self) -> Option<u64> {

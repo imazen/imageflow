@@ -318,8 +318,12 @@ macro_rules! context {
             ::std::process::abort();
         }
         {
+            // Shared `&ThreadSafeContext` avoids creating overlapping `&mut`
+            // references when concurrent FFI calls (e.g. `send_json` + `abort`)
+            // target the same context; all interior mutation is synchronized via
+            // `RwLock`/`Mutex` inside `ThreadSafeContext`.
             #[allow(unused_unsafe)]
-            let r = unsafe { &mut *$ptr };
+            let r: &ThreadSafeContext = unsafe { &*$ptr };
             r
         }
     }};
@@ -345,23 +349,6 @@ macro_rules! lock_context_mut_and_error_or_return {
     ($ctx:ident,$failure_value:expr) => {{
         match $ctx.context_mut_and_error_or_poisoned() {
             (outward_error, Ok(guard)) => (outward_error, guard),
-            (mut outward_error, Err(_)) => {
-                fn f() {}
-                let name = parent_function_name(f);
-                outward_error.try_set_error(nerror!(
-                    ErrorKind::FailedBorrow,
-                    "Context previously panicked: {} cannot be called",
-                    name
-                ));
-                return $failure_value;
-            }
-        }
-    }};
-}
-macro_rules! lock_context_mut_or_return {
-    ($ctx:ident,$failure_value:expr) => {{
-        match $ctx.context_mut_and_error_or_poisoned() {
-            (_, Ok(guard)) => guard,
             (mut outward_error, Err(_)) => {
                 fn f() {}
                 let name = parent_function_name(f);
@@ -844,7 +831,7 @@ pub unsafe extern "C" fn imageflow_json_response_destroy(
     response: *mut JsonResponse,
 ) -> bool {
     unsafe {
-        let context = context!(context);
+        let _c = context!(context);
         imageflow_context_memory_free(context, response as *mut libc::c_void, ptr::null(), 0)
     }
 }
@@ -876,7 +863,7 @@ pub unsafe extern "C" fn imageflow_json_response_destroy(
 /// operation is running.** Use this to implement timeouts or user cancellation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn imageflow_context_request_cancellation(context: *mut ThreadSafeContext) {
-    let c: &mut ThreadSafeContext = context!(context);
+    let c: &ThreadSafeContext = context!(context);
     c.request_cancellation();
 }
 
@@ -970,39 +957,56 @@ pub unsafe extern "C" fn imageflow_context_send_json(
         return ptr::null();
     }
 
-    let panic_result = {
-        let mut inner_context_guard = lock_context_mut_or_return!(c, ptr::null());
-        catch_unwind(AssertUnwindSafe(|| {
-            let method_str = if let Ok(str) = unsafe { ::std::ffi::CStr::from_ptr(method) }.to_str()
-            {
-                str
-            } else {
-                return (
-                    None,
-                    Err(nerror!(
-                        ErrorKind::InvalidArgument,
-                        "The argument 'method' is invalid UTF-8."
-                    )),
-                );
-            };
+    // Acquire the engine write lock *inside* `catch_unwind` so that an internal
+    // panic poisons the `RwLock` immediately before dropping the guard,
+    // preventing a concurrent waiting thread from entering interrupted state
+    // before `try_set_panic_error` runs.
+    let panic_result = catch_unwind(AssertUnwindSafe(|| {
+        let mut inner_context_guard = match c.context_mut_and_error_or_poisoned() {
+            (_, Ok(guard)) => guard,
+            (mut outward_error, Err(_)) => {
+                outward_error.try_set_error(nerror!(
+                    ErrorKind::FailedBorrow,
+                    "Context previously panicked: imageflow_context_send_json cannot be called"
+                ));
+                return None;
+            }
+        };
+        if c.outward_error().has_error() {
+            return None;
+        }
+        let method_str = if let Ok(str) = unsafe { ::std::ffi::CStr::from_ptr(method) }.to_str() {
+            str
+        } else {
+            return Some((
+                None,
+                Err(nerror!(ErrorKind::InvalidArgument, "The argument 'method' is invalid UTF-8.")),
+            ));
+        };
 
-            let json_bytes = unsafe { std::slice::from_raw_parts(json_buffer, json_buffer_size) };
+        let json_bytes = unsafe { std::slice::from_raw_parts(json_buffer, json_buffer_size) };
 
-            // Segfault early
-            let _ = (json_bytes.first(), json_bytes.last());
+        // Segfault early
+        let _ = (json_bytes.first(), json_bytes.last());
 
-            let (json, call_result) = inner_context_guard.message(method_str, json_bytes);
-            (Some(json), call_result)
-        }))
-    };
+        let (json, call_result) = inner_context_guard.message(method_str, json_bytes);
+        Some((Some(json), call_result))
+    }));
 
     match panic_result {
-        Ok((json, Ok(_))) => {
+        Ok(None) => {
+            if let Some(json_error) = c.outward_error().get_json_response_for_error() {
+                create_abi_json_response(c, &json_error.response_json, json_error.status_code)
+            } else {
+                ptr::null_mut()
+            }
+        }
+        Ok(Some((json, Ok(_)))) => {
             let json = json.unwrap();
             // An unfortunate copy occurs here
             create_abi_json_response(c, &json.response_json, json.status_code)
         }
-        Ok((json, Err(e))) => {
+        Ok(Some((json, Err(e)))) => {
             c.outward_error_mut().try_set_error(e);
             if let Some(json) = json {
                 create_abi_json_response(c, &json.response_json, json.status_code)
@@ -1018,7 +1022,7 @@ pub unsafe extern "C" fn imageflow_context_send_json(
 }
 
 pub fn create_abi_json_response(
-    c: &mut ThreadSafeContext,
+    c: &ThreadSafeContext,
     json_bytes: &[u8],
     status_code: i64,
 ) -> *const JsonResponse {
@@ -1276,6 +1280,9 @@ pub unsafe extern "C" fn imageflow_context_get_output_buffer_by_id(
     result_buffer_length: *mut libc::size_t,
 ) -> bool {
     let c = context!(context);
+    if c.outward_error().has_error() {
+        return false;
+    }
     if result_buffer.is_null() {
         c.outward_error_mut().try_set_error(nerror!(
             ErrorKind::NullArgument,
@@ -1293,6 +1300,9 @@ pub unsafe extern "C" fn imageflow_context_get_output_buffer_by_id(
     }
     let (mut outward_error, mut inner_context_guard) =
         lock_context_mut_and_error_or_return!(c, false);
+    if outward_error.has_error() {
+        return false;
+    }
     let result = catch_unwind(AssertUnwindSafe(|| {
         let (ptr, len) =
             inner_context_guard.get_output_buffer_ptr(io_id).map_err(|e| e.at(here!()))?;
@@ -1339,6 +1349,9 @@ pub unsafe extern "C" fn imageflow_context_take_output_buffer(
     result_buffer_length: *mut libc::size_t,
 ) -> bool {
     let c = context!(context);
+    if c.outward_error().has_error() {
+        return false;
+    }
     if result_buffer.is_null() {
         c.outward_error_mut().try_set_error(nerror!(
             ErrorKind::NullArgument,
@@ -1355,6 +1368,9 @@ pub unsafe extern "C" fn imageflow_context_take_output_buffer(
     }
     let (mut outward_error, mut inner_context_guard) =
         lock_context_mut_and_error_or_return!(c, false);
+    if outward_error.has_error() {
+        return false;
+    }
     let result = catch_unwind(AssertUnwindSafe(|| {
         let vec = inner_context_guard.take_output_buffer(io_id).map_err(|e| e.at(here!()))?;
         let len = vec.len();
@@ -1821,6 +1837,60 @@ fn test_get_version_info() {
 
         let expected_response_status = 200; //bad request
         assert_eq!(json_status_code, expected_response_status);
+
+        imageflow_context_destroy(c);
+    }
+}
+
+#[test]
+fn test_errored_context_refuses_take_and_get_output_buffer() {
+    unsafe {
+        let c = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
+        assert!(!c.is_null());
+        assert!(imageflow_context_add_output_buffer(c, 1));
+
+        // Put context into error state via cancellation before output retrieval.
+        imageflow_context_request_cancellation(c);
+        assert!(imageflow_context_has_error(c));
+
+        let mut borrow_ptr: *const u8 = ptr::null();
+        let mut borrow_len: usize = 0;
+        assert!(
+            !imageflow_context_get_output_buffer_by_id(c, 1, &mut borrow_ptr, &mut borrow_len,)
+        );
+        assert!(borrow_ptr.is_null());
+
+        let mut take_ptr: *mut u8 = ptr::null_mut();
+        let mut take_len: usize = 0;
+        assert!(!imageflow_context_take_output_buffer(c, 1, &mut take_ptr, &mut take_len));
+        assert!(take_ptr.is_null());
+
+        imageflow_context_destroy(c);
+    }
+}
+
+#[test]
+fn test_poisoned_context_refuses_concurrent_send_json() {
+    unsafe {
+        let c = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
+        assert!(!c.is_null());
+        let raw_addr = c as usize;
+
+        // Poison the inner context RwLock from another thread (simulating a
+        // panic caught inside `imageflow_context_send_json`).
+        let handle = std::thread::spawn(move || {
+            let ctx_ref = &*(raw_addr as *mut ThreadSafeContext);
+            let _guard = ctx_ref.context_mut_or_poisoned().unwrap();
+            panic!("simulated panic holding engine lock");
+        });
+        assert!(handle.join().is_err());
+
+        // Subsequent send_json must refuse to enter the poisoned engine and set
+        // an error rather than executing on interrupted state.
+        let method = static_char!("v1/get_version_info");
+        let empty = b"{}";
+        let _resp = imageflow_context_send_json(c, method, empty.as_ptr(), empty.len());
+        assert!(imageflow_context_has_error(c));
 
         imageflow_context_destroy(c);
     }

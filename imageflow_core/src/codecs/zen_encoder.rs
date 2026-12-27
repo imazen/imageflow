@@ -49,6 +49,8 @@ pub struct ZenEncoder {
     frame_enc: Option<Box<dyn DynAnimationFrameEncoder>>,
     // Whether this format supports animation (GIF, WebP, JXL)
     supports_animation: bool,
+    // Strip alpha to 24-bit RGB (e.g., EncoderPreset::Libpng { depth: Some(PngBitDepth::Png24), .. })
+    force_rgb24: bool,
     // Format metadata
     preferred_extension: &'static str,
     preferred_mime_type: &'static str,
@@ -75,6 +77,7 @@ impl ZenEncoder {
             matte,
             frame_enc: None,
             supports_animation,
+            force_rgb24: false,
             preferred_extension,
             preferred_mime_type,
             thread_pool: None,
@@ -116,12 +119,9 @@ impl ZenEncoder {
 
         // Use the native EncoderConfig directly (not the zencodec JpegEncoderConfig wrapper)
         // to preserve exact backward compatibility with the old ZenJpegEncoder adapter.
-        let mut config = zenjpeg::encoder::EncoderConfig::ycbcr(q_setting, subsampling)
+        let config = zenjpeg::encoder::EncoderConfig::ycbcr(q_setting, subsampling)
             .auto_optimize(true)
             .progressive(progressive.unwrap_or(true));
-
-        // Enable parallel encoding by default
-        config = config.parallel(zenjpeg::encoder::ParallelEncoding::Auto);
 
         // JPEG doesn't support alpha — always apply matte (default white)
         let matte = Some(matte.unwrap_or(imageflow_types::Color::Srgb(
@@ -134,6 +134,7 @@ impl ZenEncoder {
             matte,
             frame_enc: None,
             supports_animation: false,
+            force_rgb24: false,
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
@@ -173,13 +174,10 @@ impl ZenEncoder {
         let subsampling =
             if q >= 90 { ChromaSubsampling::None } else { ChromaSubsampling::Quarter };
 
-        let mut config =
-            zenjpeg::encoder::EncoderConfig::ycbcr(Quality::ApproxMozjpeg(q), subsampling)
-                .auto_optimize(false)
-                .optimize_huffman(optimize_huffman_coding.unwrap_or(false))
-                .progressive(progressive.unwrap_or(false));
-
-        config = config.parallel(zenjpeg::encoder::ParallelEncoding::Auto);
+        let config = zenjpeg::encoder::EncoderConfig::ycbcr(Quality::ApproxMozjpeg(q), subsampling)
+            .auto_optimize(false)
+            .optimize_huffman(optimize_huffman_coding.unwrap_or(false))
+            .progressive(progressive.unwrap_or(false));
 
         let matte = Some(matte.unwrap_or(imageflow_types::Color::Srgb(
             imageflow_types::ColorSrgb::Hex("FFFFFFFF".to_owned()),
@@ -191,6 +189,7 @@ impl ZenEncoder {
             matte,
             frame_enc: None,
             supports_animation: false,
+            force_rgb24: false,
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
@@ -385,6 +384,18 @@ impl ZenEncoder {
         max_deflate: Option<bool>,
         matte: Option<imageflow_types::Color>,
     ) -> Result<Self> {
+        Self::create_png_with_options(c, io, None, None, max_deflate, matte)
+    }
+
+    #[cfg(feature = "zen-codecs")]
+    pub(crate) fn create_png_with_options(
+        c: &Context,
+        io: IoProxy,
+        depth: Option<imageflow_types::PngBitDepth>,
+        zlib_compression: Option<u8>,
+        max_deflate: Option<bool>,
+        matte: Option<imageflow_types::Color>,
+    ) -> Result<Self> {
         if !c.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::ZenPngEncoder) {
             return Err(nerror!(
                 ErrorKind::CodecDisabledError,
@@ -392,10 +403,23 @@ impl ZenEncoder {
             ));
         }
         let mut config = zenpng::PngEncoderConfig::new();
-        if max_deflate == Some(true) {
+        if let Some(level) = zlib_compression {
+            let compression = match level {
+                0 => zenpng::Compression::None,
+                1 => zenpng::Compression::Fastest,
+                2 => zenpng::Compression::Turbo,
+                3..=4 => zenpng::Compression::Fast,
+                5..=6 => zenpng::Compression::Balanced,
+                7..=8 => zenpng::Compression::Thorough,
+                _ => zenpng::Compression::High,
+            };
+            config = config.with_compression(compression);
+        } else if max_deflate == Some(true) {
             config = config.with_compression(zenpng::Compression::High);
         }
-        Ok(Self::new_zencodec(Box::new(config), io, matte, false, "png", "image/png"))
+        let mut enc = Self::new_zencodec(Box::new(config), io, matte, false, "png", "image/png");
+        enc.force_rgb24 = matches!(depth, Some(imageflow_types::PngBitDepth::Png24));
+        Ok(enc)
     }
 
     /// Lossy quantized PNG encoder backed by Pure safe-Rust `zenquant` + `zenpng`.
@@ -427,6 +451,7 @@ impl ZenEncoder {
             matte,
             frame_enc: None,
             supports_animation: false,
+            force_rgb24: false,
             preferred_extension: "png",
             preferred_mime_type: "image/png",
             thread_pool: None,
@@ -456,6 +481,169 @@ fn zencodec_config(mode: &EncodeMode) -> &dyn DynEncoderConfig {
     }
 }
 
+/// Copy packed rows from a strided 4bpp BGRA/BGRX slice into a private buffer
+/// using fallible reservation so allocation failure reports OOM cleanly.
+fn copy_packed_4bpp(src: &[u8], w: usize, h: usize, src_stride: usize) -> Result<Vec<u8>> {
+    let row_bytes = w.checked_mul(4).ok_or_else(|| err_oom!())?;
+    let total = row_bytes.checked_mul(h).ok_or_else(|| err_oom!())?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total).map_err(|_| err_oom!())?;
+    if src_stride == row_bytes {
+        out.extend_from_slice(&src[..total]);
+    } else {
+        for y in 0..h {
+            let s = y * src_stride;
+            out.extend_from_slice(&src[s..s + row_bytes]);
+        }
+    }
+    Ok(out)
+}
+
+/// Encode-stage memory budget check that accounts for any private pixel buffer
+/// copy (`extra_copy_bytes`) in addition to the codec estimate and source frame.
+fn check_encode_stage_memory(
+    policy: &imageflow_types::MemBudgetPolicy,
+    codec_est: &zc::estimate::ResourceEstimate,
+    w: u32,
+    h: u32,
+    extra_copy_bytes: u64,
+) -> std::result::Result<(), (&'static str, u64, u64)> {
+    let buffer_bytes =
+        (w as u64).saturating_mul(h as u64).saturating_mul(4).saturating_add(extra_copy_bytes);
+    let codec_avg = codec_est.peak_memory_bytes_est().unwrap_or(0);
+    let codec_max = codec_est.peak_memory_bytes_max().unwrap_or(codec_avg);
+    let peak_avg = codec_avg.saturating_add(buffer_bytes);
+    let peak_max = codec_max.saturating_add(buffer_bytes);
+    match policy.check_estimates(peak_avg, peak_max) {
+        Some(v) => Err(v),
+        None => Ok(()),
+    }
+}
+
+/// Predict the private copy bytes `prepare_encoder_pixels` will allocate so the
+/// encode memory-budget gate can reject before allocating.
+fn predicted_prepare_copy_bytes(
+    w: u32,
+    h: u32,
+    src_alpha_meaningful: bool,
+    matte: Option<&imageflow_types::Color>,
+    force_rgb24: bool,
+    use_bgra: bool,
+    native_alpha: bool,
+) -> u64 {
+    let px = (w as u64).saturating_mul(h as u64);
+    if force_rgb24 {
+        // Allocates packed BGRA copy + RGB24 output copy concurrently.
+        return px.saturating_mul(7);
+    }
+    let apply_matte_now = matte.is_some() && src_alpha_meaningful;
+    let effective_alpha_meaningful = if let Some(m) = matte {
+        if src_alpha_meaningful {
+            !m.is_opaque()
+        } else {
+            false
+        }
+    } else {
+        src_alpha_meaningful
+    };
+    let needs_alpha_fill = !effective_alpha_meaningful && native_alpha;
+    if !apply_matte_now && use_bgra && !needs_alpha_fill {
+        0
+    } else {
+        px.saturating_mul(4)
+    }
+}
+
+/// Prepare BGRA/RGBA/RGB24 pixel bytes without mutating the shared `Bitmap`.
+///
+/// Zero-copy borrows `src` whenever no matte compositing, channel swizzle,
+/// alpha normalization, or RGB24 stripping is required; otherwise performs all
+/// modifications on a private packed `Vec<u8>` so sibling encoders in
+/// multi-output graphs always see the untouched source bitmap.
+#[allow(clippy::too_many_arguments)]
+fn prepare_encoder_pixels<'a>(
+    src: &'a [u8],
+    w: u32,
+    h: u32,
+    src_stride: usize,
+    src_alpha_meaningful: bool,
+    matte: Option<&imageflow_types::Color>,
+    force_rgb24: bool,
+    use_bgra: bool,
+    native_alpha: bool,
+) -> Result<(std::borrow::Cow<'a, [u8]>, usize, zenpixels::PixelFormat)> {
+    let apply_matte_now = matte.is_some() && src_alpha_meaningful;
+    let effective_alpha_meaningful = if force_rgb24 {
+        false
+    } else if let Some(m) = matte {
+        if src_alpha_meaningful {
+            !m.is_opaque()
+        } else {
+            false
+        }
+    } else {
+        src_alpha_meaningful
+    };
+    let make_opaque = !effective_alpha_meaningful;
+    let needs_alpha_fill = make_opaque && native_alpha && !force_rgb24;
+
+    if force_rgb24 {
+        let mut bgra = copy_packed_4bpp(src, w as usize, h as usize, src_stride)?;
+        if apply_matte_now {
+            crate::graphics::blend::apply_matte_bgra_bytes(&mut bgra, matte.unwrap().clone())
+                .map_err(|e| e.at(here!()))?;
+        }
+        let rgb_total = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|px| px.checked_mul(3))
+            .ok_or_else(|| err_oom!())?;
+        let mut rgb = Vec::new();
+        rgb.try_reserve_exact(rgb_total).map_err(|_| err_oom!())?;
+        for px in bgra.as_chunks::<4>().0 {
+            rgb.push(px[2]);
+            rgb.push(px[1]);
+            rgb.push(px[0]);
+        }
+        return Ok((
+            std::borrow::Cow::Owned(rgb),
+            (w as usize) * 3,
+            zenpixels::PixelFormat::RGB8_SRGB,
+        ));
+    }
+
+    let need_rgba = !use_bgra;
+    if !apply_matte_now && !need_rgba && !needs_alpha_fill {
+        return Ok((
+            std::borrow::Cow::Borrowed(src),
+            src_stride,
+            zenpixels::PixelFormat::BGRA8_SRGB,
+        ));
+    }
+
+    let mut owned = copy_packed_4bpp(src, w as usize, h as usize, src_stride)?;
+    let stride = (w as usize) * 4;
+    if apply_matte_now {
+        crate::graphics::blend::apply_matte_bgra_bytes(&mut owned, matte.unwrap().clone())
+            .map_err(|e| e.at(here!()))?;
+    }
+    let fmt = if use_bgra {
+        if needs_alpha_fill {
+            let _ =
+                garb::bytes::fill_alpha_bgra_strided(&mut owned, w as usize, h as usize, stride);
+        }
+        zenpixels::PixelFormat::BGRA8_SRGB
+    } else {
+        let _ =
+            garb::bytes::bgra_to_rgba_inplace_strided(&mut owned, w as usize, h as usize, stride);
+        if needs_alpha_fill {
+            let _ =
+                garb::bytes::fill_alpha_rgba_strided(&mut owned, w as usize, h as usize, stride);
+        }
+        zenpixels::PixelFormat::RGBA8_SRGB
+    };
+    Ok((std::borrow::Cow::Owned(owned), stride, fmt))
+}
+
 impl Encoder for ZenEncoder {
     fn write_frame(
         &mut self,
@@ -475,44 +663,65 @@ impl Encoder for ZenEncoder {
         };
 
         #[cfg(feature = "zen-codecs")]
-        if let Some(config) = jpeg_config {
+        if let Some(mut config) = jpeg_config {
             // ── Native JPEG path ──
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
             let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let src_alpha_meaningful = bitmap.info().alpha_meaningful();
+            let window = bitmap.get_window_u8().unwrap();
 
-            // Always apply matte for JPEG (alpha not supported)
-            bitmap
-                .get_window_bgra32()
-                .unwrap()
-                .apply_matte(self.matte.clone().unwrap_or(imageflow_types::Color::Srgb(
-                    imageflow_types::ColorSrgb::Hex("FFFFFFFF".to_owned()),
-                )))
-                .map_err(|e| e.at(here!()))?;
-            bitmap.set_alpha_meaningful(false);
+            let w = window.w() as usize;
+            let h = window.h() as usize;
+            let src_stride = window.info().t_stride() as usize;
+            let src_fmt = window.pixel_format();
 
-            let mut window = bitmap.get_window_u8().unwrap();
+            let needs_matte_copy = src_alpha_meaningful && src_fmt == PixelFormat::Bgra32;
+            let extra_copy_bytes = if needs_matte_copy {
+                (w as u64).saturating_mul(h as u64).saturating_mul(4)
+            } else {
+                0
+            };
+            if let Some(policy) = c.security.mem_budget_policy.as_ref() {
+                let est = zc::estimate::ResourceEstimate::unknown();
+                if let Err((name, limit, actual)) =
+                    check_encode_stage_memory(policy, &est, w as u32, h as u32, extra_copy_bytes)
+                {
+                    return Err(nerror!(
+                        ErrorKind::ImageEncodingError,
+                        "encode memory budget {} exceeded: estimated {} bytes >= limit {} bytes",
+                        name,
+                        actual,
+                        limit
+                    ));
+                }
+            }
 
-            let pixel_layout = match window.pixel_format() {
+            // Apply matte on a private copy when the bitmap has meaningful alpha
+            // so shared bitmaps are never mutated for sibling encoders.
+            let default_white = imageflow_types::Color::Srgb(imageflow_types::ColorSrgb::Hex(
+                "FFFFFFFF".to_owned(),
+            ));
+            let matte_color = self.matte.as_ref().unwrap_or(&default_white);
+            let private_matted: Option<Vec<u8>> = if needs_matte_copy {
+                let mut owned = copy_packed_4bpp(window.get_slice(), w, h, src_stride)?;
+                crate::graphics::blend::apply_matte_bgra_bytes(&mut owned, matte_color.clone())
+                    .map_err(|e| e.at(here!()))?;
+                Some(owned)
+            } else {
+                None
+            };
+
+            let pixel_layout = match src_fmt {
                 PixelFormat::Bgra32 => zenjpeg::encoder::PixelLayout::Bgra8Srgb,
                 PixelFormat::Bgr32 => zenjpeg::encoder::PixelLayout::Bgrx8Srgb,
                 PixelFormat::Bgr24 => zenjpeg::encoder::PixelLayout::Bgr8Srgb,
                 PixelFormat::Gray8 => zenjpeg::encoder::PixelLayout::Gray8Srgb,
             };
 
-            let w = window.w() as usize;
-            let h = window.h() as usize;
-            let src_stride = window.info().t_stride() as usize;
+            if c.security.max_threads != Some(1) {
+                config = config.parallel(zenjpeg::encoder::ParallelEncoding::Auto);
+            }
 
-            let mut encoder =
-                config.encode_from_bytes(w as u32, h as u32, pixel_layout).map_err(|e| {
-                    FlowError::from_at_error(
-                        ErrorKind::ImageEncodingError,
-                        "zenjpeg config",
-                        e.inner(),
-                    )
-                })?;
-
-            let stop = c.stop();
             #[track_caller]
             fn map_zenjpeg_error(ctx_str: &str, e: &zenjpeg::encoder::Error) -> FlowError {
                 let kind = if matches!(e.kind(), zenjpeg::encoder::ErrorKind::Cancelled(_)) {
@@ -522,20 +731,40 @@ impl Encoder for ZenEncoder {
                 };
                 FlowError::from_at_error(kind, ctx_str, e.inner())
             }
-            if w * window.pixel_format().bytes() == src_stride {
-                encoder
-                    .push_packed(window.get_slice(), stop)
-                    .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
-            } else {
-                for line in window.scanlines() {
-                    encoder
-                        .push_packed(line.row(), stop)
-                        .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
-                }
-            }
 
-            let jpeg_bytes =
-                encoder.finish().map_err(|e| map_zenjpeg_error("zenjpeg finish", &e))?;
+            // Run both `push_packed` (where zenjpeg parallelizes trellis
+            // quantization) and `finish()` inside one `max_threads`-sized pool.
+            let src_slice = window.get_slice();
+            let row_bytes = w * src_fmt.bytes();
+            let packed_ref = private_matted.as_deref();
+            let stop = c.cancellation_token();
+            let jpeg_bytes = run_pooled(c.security.max_threads, move || {
+                let mut encoder =
+                    config.encode_from_bytes(w as u32, h as u32, pixel_layout).map_err(|e| {
+                        FlowError::from_at_error(
+                            ErrorKind::ImageEncodingError,
+                            "zenjpeg config",
+                            e.inner(),
+                        )
+                    })?;
+                if let Some(packed) = packed_ref {
+                    encoder
+                        .push_packed(packed, &stop)
+                        .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
+                } else if row_bytes == src_stride {
+                    encoder
+                        .push_packed(&src_slice[..row_bytes * h], &stop)
+                        .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
+                } else {
+                    for y in 0..h {
+                        let start = y * src_stride;
+                        encoder
+                            .push_packed(&src_slice[start..start + row_bytes], &stop)
+                            .map_err(|e| map_zenjpeg_error("zenjpeg encode", &e))?;
+                    }
+                }
+                encoder.finish().map_err(|e| map_zenjpeg_error("zenjpeg finish", &e))
+            })?;
 
             if self.io.can_swap_output() {
                 self.io.swap_output_vec(jpeg_bytes);
@@ -561,14 +790,47 @@ impl Encoder for ZenEncoder {
         {
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
             let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let src_alpha_meaningful = bitmap.info().alpha_meaningful();
+            let window = bitmap.get_window_u8().unwrap();
+            let (w, h) = (window.w(), window.h());
+            let src_stride = window.info().t_stride() as usize;
 
-            if let Some(ref matte) = self.matte {
-                bitmap.apply_matte(matte.clone()).map_err(|e| e.at(here!()))?;
+            if let Some(policy) = c.security.mem_budget_policy.as_ref() {
+                let est = zc::estimate::ResourceEstimate::unknown();
+                let copy_bytes = predicted_prepare_copy_bytes(
+                    w,
+                    h,
+                    src_alpha_meaningful,
+                    self.matte.as_ref(),
+                    false,
+                    false,
+                    true,
+                );
+                if let Err((name, limit, actual)) =
+                    check_encode_stage_memory(policy, &est, w, h, copy_bytes)
+                {
+                    return Err(nerror!(
+                        ErrorKind::ImageEncodingError,
+                        "encode memory budget {} exceeded: estimated {} bytes >= limit {} bytes",
+                        name,
+                        actual,
+                        limit
+                    ));
+                }
             }
-            bitmap.get_window_u8().unwrap().normalize_unused_alpha().map_err(|e| e.at(here!()))?;
 
-            let mut window = bitmap.get_window_bgra32().unwrap();
-            let (rgba_vec, w, h) = window.to_vec_rgba().map_err(|e| e.at(here!()))?;
+            let (rgba_bytes, _stride, _fmt) = prepare_encoder_pixels(
+                window.get_slice(),
+                w,
+                h,
+                src_stride,
+                src_alpha_meaningful,
+                self.matte.as_ref(),
+                false,
+                false,
+                true,
+            )?;
+            let rgba_pixels: &[rgb::RGBA8] = bytemuck::cast_slice(rgba_bytes.as_ref());
 
             let zq_quality = match speed {
                 Some(1..=2) => zenquant::Quality::Best,
@@ -595,7 +857,7 @@ impl Encoder for ZenEncoder {
             }
 
             let stop = c.stop();
-            let img = imgref::Img::new(rgba_vec.as_slice(), w, h);
+            let img = imgref::Img::new(rgba_pixels, w as usize, h as usize);
             let png_bytes = run_pooled(c.security.max_threads, || {
                 if min_q > 0 {
                     let gate = zenpng::QualityGate::MaxMpe(png_quality_to_mpe(f32::from(min_q)));
@@ -632,31 +894,17 @@ impl Encoder for ZenEncoder {
             });
         }
 
-        // ── Zencodec path (WebP, GIF, JXL, etc.) ──
+        // ── Zencodec path (WebP, GIF, JXL, AVIF, PNG, mozjpeg-rs, BMP) ──
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+        let src_alpha_meaningful = bitmap.info().alpha_meaningful();
 
-        // Apply matte if set
-        if self.matte.is_some() {
-            bitmap
-                .get_window_bgra32()
-                .unwrap()
-                .apply_matte(self.matte.clone().unwrap_or(imageflow_types::Color::Srgb(
-                    imageflow_types::ColorSrgb::Hex("FFFFFFFF".to_owned()),
-                )))
-                .map_err(|e| e.at(here!()))?;
-            bitmap.set_alpha_meaningful(false);
-        }
-
-        // Get metadata before creating mutable window
-        let make_opaque = !bitmap.info().alpha_meaningful();
-
-        let mut window = bitmap.get_window_u8().unwrap();
+        let window = bitmap.get_window_u8().unwrap();
         let (w, h) = (window.w(), window.h());
-        let stride = window.info().t_stride() as usize;
-        let slice = window.slice_mut();
+        let src_stride = window.info().t_stride() as usize;
+        let src_slice = window.get_slice();
 
-        // Pre-flight encode memory gate: codec working-set estimate + source buffer.
+        // Pre-flight encode memory gate: codec working-set estimate + source buffer + any private copy.
         if let (EncodeMode::Zencodec(config), Some(policy)) =
             (&self.mode, c.security.mem_budget_policy.as_ref())
         {
@@ -667,7 +915,20 @@ impl Encoder for ZenEncoder {
                 env = env.with_cores(n as usize);
             }
             let est = config.estimate_encode_resources(&chars, &env);
-            if let Err((name, limit, actual)) = check_stage_memory(policy, &est, w, h) {
+            let use_bgra =
+                config.supported_pixel_formats().contains(&zenpixels::PixelFormat::BGRA8_SRGB);
+            let copy_bytes = predicted_prepare_copy_bytes(
+                w,
+                h,
+                src_alpha_meaningful,
+                self.matte.as_ref(),
+                self.force_rgb24,
+                use_bgra,
+                config.capabilities().native_alpha(),
+            );
+            if let Err((name, limit, actual)) =
+                check_encode_stage_memory(policy, &est, w, h, copy_bytes)
+            {
                 return Err(nerror!(
                     ErrorKind::ImageEncodingError,
                     "encode memory budget {} exceeded: estimated {} bytes >= limit {} bytes",
@@ -734,39 +995,34 @@ impl Encoder for ZenEncoder {
             let config = zencodec_config(&self.mode);
             let use_bgra =
                 config.supported_pixel_formats().contains(&zenpixels::PixelFormat::BGRA8_SRGB);
-            let needs_alpha_fill = make_opaque && config.capabilities().native_alpha();
-            let fmt = if use_bgra {
-                if needs_alpha_fill {
-                    let _ =
-                        garb::bytes::fill_alpha_bgra_strided(slice, w as usize, h as usize, stride);
-                }
-                zenpixels::PixelFormat::BGRA8_SRGB
-            } else {
-                let _ = garb::bytes::bgra_to_rgba_inplace_strided(
-                    slice, w as usize, h as usize, stride,
-                );
-                if needs_alpha_fill {
-                    let _ =
-                        garb::bytes::fill_alpha_rgba_strided(slice, w as usize, h as usize, stride);
-                }
-                zenpixels::PixelFormat::RGBA8_SRGB
-            };
+            let (pixels, stride, fmt) = prepare_encoder_pixels(
+                src_slice,
+                w,
+                h,
+                src_stride,
+                src_alpha_meaningful,
+                self.matte.as_ref(),
+                false,
+                use_bgra,
+                config.capabilities().native_alpha(),
+            )?;
 
             let mut delay_ms = 100u32;
             for io_id in decoder_io_ids {
                 if let Ok(mut codec) = c.get_codec(*io_id)
                     && let Ok(decoder) = codec.get_decoder()
                     && let Some(d) = decoder.as_any().downcast_ref::<ZenDecoder>()
-                    && let Some(d) = d.last_frame_delay()
+                    && let Some(ms) = d.last_frame_delay_ms()
                 {
-                    delay_ms = d as u32 * 10;
+                    delay_ms = ms;
                     break;
                 }
             }
 
-            let ps = zenpixels::PixelView::new(slice, w, h, stride, fmt).map_err(|e| {
-                FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
-            })?;
+            let ps =
+                zenpixels::PixelView::new(pixels.as_ref(), w, h, stride, fmt).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
+                })?;
 
             // Thread the per-call pulse for animated frame cancellation.
             let stop = c.cancellation_token();
@@ -792,25 +1048,21 @@ impl Encoder for ZenEncoder {
             });
         }
 
-        // Single-frame encode. Same format negotiation and alpha rules as
-        // the animation path above.
+        // Single-frame encode. Never mutates shared bitmap storage.
         let config = zencodec_config(&self.mode);
         let use_bgra =
             config.supported_pixel_formats().contains(&zenpixels::PixelFormat::BGRA8_SRGB);
-        let needs_alpha_fill = make_opaque && config.capabilities().native_alpha();
-        let fmt = if use_bgra {
-            if needs_alpha_fill {
-                let _ = garb::bytes::fill_alpha_bgra_strided(slice, w as usize, h as usize, stride);
-            }
-            zenpixels::PixelFormat::BGRA8_SRGB
-        } else {
-            let _ =
-                garb::bytes::bgra_to_rgba_inplace_strided(slice, w as usize, h as usize, stride);
-            if needs_alpha_fill {
-                let _ = garb::bytes::fill_alpha_rgba_strided(slice, w as usize, h as usize, stride);
-            }
-            zenpixels::PixelFormat::RGBA8_SRGB
-        };
+        let (pixels, stride, fmt) = prepare_encoder_pixels(
+            src_slice,
+            w,
+            h,
+            src_stride,
+            src_alpha_meaningful,
+            self.matte.as_ref(),
+            self.force_rgb24,
+            use_bgra,
+            config.capabilities().native_alpha(),
+        )?;
 
         let mut job = config.dyn_job();
         job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
@@ -825,7 +1077,7 @@ impl Encoder for ZenEncoder {
             )
         })?;
 
-        let ps = zenpixels::PixelView::new(slice, w, h, stride, fmt).map_err(|e| {
+        let ps = zenpixels::PixelView::new(pixels.as_ref(), w, h, stride, fmt).map_err(|e| {
             FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
         })?;
         // Bound the encoder's rayon parallelism to the job's max_threads.
@@ -871,6 +1123,10 @@ impl Encoder for ZenEncoder {
         } else {
             Ok(self.io)
         }
+    }
+
+    fn supports_animation(&self) -> bool {
+        self.supports_animation
     }
 }
 
@@ -938,4 +1194,496 @@ fn png_quality_to_ssim2(quality: f32) -> f32 {
         }
     }
     TABLE[TABLE.len() - 1].1
+}
+
+#[cfg(all(test, feature = "zen-codecs"))]
+mod regression_tests {
+    use super::*;
+    use imageflow_types as s;
+
+    fn decode_first_pixel_bgra(bytes: &[u8]) -> (u8, u8, u8, u8) {
+        let mut ctx = Context::create().unwrap();
+        ctx.add_copied_input_buffer(0, bytes).unwrap();
+        let bitmap_key = {
+            let mut codec = ctx.get_codec(0).unwrap();
+            codec.get_decoder().unwrap().read_frame(&ctx).unwrap()
+        };
+        let bitmaps = ctx.borrow_bitmaps().unwrap();
+        let mut bm = bitmaps.try_borrow_mut(bitmap_key).unwrap();
+        let win = bm.get_window_u8().unwrap();
+        let px = &win.get_slice()[..4];
+        (px[0], px[1], px[2], px[3])
+    }
+
+    #[test]
+    fn multi_output_mozjpeg_and_png_do_not_mutate_shared_bitmap_channels() {
+        // Encode ONE opaque red canvas to TWO Mozjpeg outputs AND a PNG output
+        // in the same graph. Previously mozjpeg-rs ran bgra_to_rgba_inplace_strided
+        // on the shared bitmap, flipping red -> blue on sibling outputs.
+        let mut ctx = Context::create().unwrap();
+        let mut nodes = std::collections::HashMap::new();
+        nodes.insert(
+            "0".to_owned(),
+            s::Node::CreateCanvas {
+                format: s::PixelFormat::Bgra32,
+                w: 16,
+                h: 16,
+                color: s::Color::Srgb(s::ColorSrgb::Hex("ff0000ff".to_owned())),
+            },
+        );
+        nodes.insert(
+            "1".to_owned(),
+            s::Node::Encode {
+                io_id: 1,
+                preset: s::EncoderPreset::Mozjpeg {
+                    quality: Some(95),
+                    progressive: Some(false),
+                    matte: None,
+                },
+            },
+        );
+        nodes.insert(
+            "2".to_owned(),
+            s::Node::Encode {
+                io_id: 2,
+                preset: s::EncoderPreset::Mozjpeg {
+                    quality: Some(95),
+                    progressive: Some(false),
+                    matte: None,
+                },
+            },
+        );
+        nodes.insert(
+            "3".to_owned(),
+            s::Node::Encode {
+                io_id: 3,
+                preset: s::EncoderPreset::Libpng {
+                    depth: None,
+                    matte: None,
+                    zlib_compression: None,
+                },
+            },
+        );
+        let req = s::Build001 {
+            builder_config: None,
+            io: vec![
+                s::IoObject {
+                    io_id: 1,
+                    direction: s::IoDirection::Out,
+                    io: s::IoEnum::OutputBuffer,
+                },
+                s::IoObject {
+                    io_id: 2,
+                    direction: s::IoDirection::Out,
+                    io: s::IoEnum::OutputBuffer,
+                },
+                s::IoObject {
+                    io_id: 3,
+                    direction: s::IoDirection::Out,
+                    io: s::IoEnum::OutputBuffer,
+                },
+            ],
+            framewise: s::Framewise::Graph(s::Graph {
+                nodes,
+                edges: vec![
+                    s::Edge { from: 0, to: 1, kind: s::EdgeKind::Input },
+                    s::Edge { from: 0, to: 2, kind: s::EdgeKind::Input },
+                    s::Edge { from: 0, to: 3, kind: s::EdgeKind::Input },
+                ],
+            }),
+        };
+        ctx.build_inner(req).unwrap();
+
+        for (io_id, label) in [(1, "first mozjpeg"), (2, "second mozjpeg"), (3, "sibling png")] {
+            let bytes = ctx.take_output_buffer(io_id).unwrap();
+            let (b, g, r, _a) = decode_first_pixel_bgra(&bytes);
+            assert!(
+                r > 200 && g < 40 && b < 40,
+                "{label} corrupted color (expected red, got r={r} g={g} b={b})"
+            );
+        }
+    }
+
+    #[test]
+    fn animated_gif_to_still_png_has_no_trailing_bytes_and_matches_buffer_vs_file() {
+        // Build a 2-frame animated GIF: frame 0 = red, frame 1 = blue.
+        let mut gif_ctx = Context::create().unwrap();
+        let gif_bytes = {
+            let config = zengif::GifEncoderConfig::new();
+            use zc::encode::{DynEncoderConfig, EncodeJob as _};
+            let job = config.dyn_job();
+            let mut enc = job.into_animation_frame_encoder().unwrap();
+            // Frame 0: noisy-ish red/yellow checkerboard (larger compressed PNG)
+            let mut f0 = vec![0u8; 16 * 16 * 4];
+            for (i, px) in f0.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                px[0] = ((i * 37) % 256) as u8;
+                px[1] = 20;
+                px[2] = 240;
+                px[3] = 255;
+            }
+            // Frame 1: flat blue (smaller compressed PNG)
+            let mut f1 = vec![0u8; 16 * 16 * 4];
+            for px in f1.as_chunks_mut::<4>().0 {
+                px[0] = 255;
+                px[1] = 0;
+                px[2] = 0;
+                px[3] = 255;
+            }
+            let pv0 =
+                zenpixels::PixelView::new(&f0, 16, 16, 64, zenpixels::PixelFormat::BGRA8_SRGB)
+                    .unwrap();
+            let pv1 =
+                zenpixels::PixelView::new(&f1, 16, 16, 64, zenpixels::PixelFormat::BGRA8_SRGB)
+                    .unwrap();
+            enc.push_frame(pv0, FrameDuration::from_millis(50), None).unwrap();
+            enc.push_frame(pv1, FrameDuration::from_millis(50), None).unwrap();
+            let _ = &mut gif_ctx;
+            enc.finish(None).unwrap().into_vec()
+        };
+
+        // Encode animated GIF -> still PNG in memory buffer
+        let mut ctx_buf = Context::create().unwrap();
+        ctx_buf.add_copied_input_buffer(0, &gif_bytes).unwrap();
+        let build_steps = |out_io: s::IoEnum| s::Build001 {
+            builder_config: None,
+            io: vec![s::IoObject { io_id: 1, direction: s::IoDirection::Out, io: out_io }],
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Libpng {
+                        depth: None,
+                        matte: None,
+                        zlib_compression: None,
+                    },
+                },
+            ]),
+        };
+        ctx_buf.build_inner(build_steps(s::IoEnum::OutputBuffer)).unwrap();
+        let buf_png = ctx_buf.take_output_buffer(1).unwrap();
+
+        // Encode the exact same animated GIF -> still PNG to a file under target/
+        let tmp_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test_still_frame_parity.png");
+        let mut ctx_file = Context::create().unwrap();
+        ctx_file.set_allow_io_filename(true);
+        ctx_file.add_copied_input_buffer(0, &gif_bytes).unwrap();
+        ctx_file
+            .build_inner(build_steps(s::IoEnum::Filename(tmp_path.to_string_lossy().into_owned())))
+            .unwrap();
+        let file_png = std::fs::read(&tmp_path).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+
+        assert_eq!(buf_png, file_png, "buffer and file PNG outputs must be byte-identical");
+        // Verify PNG ends right after IEND chunk (12-byte chunk: 0 len + "IEND" + 4-byte CRC).
+        let iend_pos =
+            buf_png.windows(4).position(|w| w == b"IEND").expect("valid PNG must contain IEND");
+        assert_eq!(iend_pos + 8, buf_png.len(), "no trailing bytes allowed past IEND");
+        let (b, _g, r, _a) = decode_first_pixel_bgra(&buf_png);
+        assert!(r > 200 && b < 40, "still PNG must contain frame 0 (red), got r={r} b={b}");
+    }
+
+    #[test]
+    fn lossless_png_to_webp_lossless_keep_preserves_lossless_vp8l() {
+        // Encode an opaque PNG first
+        let mut ctx1 = Context::create().unwrap();
+        ctx1.build_inner(s::Build001 {
+            builder_config: None,
+            io: vec![s::IoObject {
+                io_id: 1,
+                direction: s::IoDirection::Out,
+                io: s::IoEnum::OutputBuffer,
+            }],
+            framewise: s::Framewise::Steps(vec![
+                s::Node::CreateCanvas {
+                    format: s::PixelFormat::Bgra32,
+                    w: 16,
+                    h: 16,
+                    color: s::Color::Srgb(s::ColorSrgb::Hex("123456ff".to_owned())),
+                },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Libpng {
+                        depth: None,
+                        matte: None,
+                        zlib_compression: None,
+                    },
+                },
+            ]),
+        })
+        .unwrap();
+        let png = ctx1.take_output_buffer(1).unwrap();
+
+        // Check ImageInfo reports lossless=true for PNG
+        let mut ctx2 = Context::create().unwrap();
+        ctx2.add_copied_input_buffer(0, &png).unwrap();
+        let info = ctx2.get_unscaled_rotated_image_info(0).unwrap();
+        assert!(info.lossless, "PNG must report lossless=true");
+
+        // Transcode PNG -> WebP with lossless=keep
+        ctx2.build_inner(s::Build001 {
+            builder_config: None,
+            io: vec![s::IoObject {
+                io_id: 1,
+                direction: s::IoDirection::Out,
+                io: s::IoEnum::OutputBuffer,
+            }],
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Format {
+                        format: s::OutputImageFormat::Webp,
+                        quality_profile: None,
+                        quality_profile_dpr: None,
+                        matte: None,
+                        lossless: Some(s::BoolKeep::Keep),
+                        allow: None,
+                        encoder_hints: None,
+                    },
+                },
+            ]),
+        })
+        .unwrap();
+        let webp = ctx2.take_output_buffer(1).unwrap();
+        assert!(
+            webp.windows(4).any(|w| w == b"VP8L"),
+            "format=webp&lossless=keep on PNG must emit lossless VP8L"
+        );
+        // And probing that lossless WebP must also report lossless=true
+        let mut ctx3 = Context::create().unwrap();
+        ctx3.add_copied_input_buffer(0, &webp).unwrap();
+        assert!(ctx3.get_unscaled_rotated_image_info(0).unwrap().lossless);
+    }
+
+    #[test]
+    fn translucent_matte_preserves_alpha_and_png24_strips_alpha() {
+        // 1. Translucent 50% red matte over transparent canvas -> alpha ~128 preserved in PNG32
+        let mut ctx = Context::create().unwrap();
+        ctx.enabled_codecs.encoders.retain(|e| *e == crate::codecs::NamedEncoders::ZenPngEncoder);
+        ctx.build_inner(s::Build001 {
+            builder_config: None,
+            io: vec![
+                s::IoObject {
+                    io_id: 1,
+                    direction: s::IoDirection::Out,
+                    io: s::IoEnum::OutputBuffer,
+                },
+                s::IoObject {
+                    io_id: 2,
+                    direction: s::IoDirection::Out,
+                    io: s::IoEnum::OutputBuffer,
+                },
+            ],
+            framewise: s::Framewise::Graph(s::Graph {
+                nodes: [
+                    (
+                        "0".to_owned(),
+                        s::Node::CreateCanvas {
+                            format: s::PixelFormat::Bgra32,
+                            w: 8,
+                            h: 8,
+                            color: s::Color::Srgb(s::ColorSrgb::Hex("00000000".to_owned())),
+                        },
+                    ),
+                    (
+                        "1".to_owned(),
+                        s::Node::Encode {
+                            io_id: 1,
+                            preset: s::EncoderPreset::Libpng {
+                                depth: Some(s::PngBitDepth::Png32),
+                                matte: Some(s::Color::Srgb(s::ColorSrgb::Hex(
+                                    "ff000080".to_owned(),
+                                ))),
+                                zlib_compression: None,
+                            },
+                        },
+                    ),
+                    (
+                        "2".to_owned(),
+                        s::Node::Encode {
+                            io_id: 2,
+                            preset: s::EncoderPreset::Libpng {
+                                depth: Some(s::PngBitDepth::Png24),
+                                matte: Some(s::Color::Srgb(s::ColorSrgb::Hex(
+                                    "00ff00ff".to_owned(),
+                                ))),
+                                zlib_compression: Some(1),
+                            },
+                        },
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+                edges: vec![
+                    s::Edge { from: 0, to: 1, kind: s::EdgeKind::Input },
+                    s::Edge { from: 0, to: 2, kind: s::EdgeKind::Input },
+                ],
+            }),
+        })
+        .unwrap();
+
+        let png32 = ctx.take_output_buffer(1).unwrap();
+        let (_b, _g, r, a) = decode_first_pixel_bgra(&png32);
+        assert!(r > 200 && a > 100 && a < 160, "expected partial alpha red, got r={r} a={a}");
+
+        let png24 = ctx.take_output_buffer(2).unwrap();
+        // Png24 must strip alpha (color type must not be 4 or 6, no tRNS chunk,
+        // and decoding reports opaque Bgr32).
+        assert!(
+            png24[25] != 4 && png24[25] != 6 && !png24.windows(4).any(|w| w == b"tRNS"),
+            "Png24 must omit alpha channel (IHDR color type={})",
+            png24[25]
+        );
+        let mut probe_ctx = Context::create().unwrap();
+        probe_ctx
+            .enabled_codecs
+            .decoders
+            .retain(|d| *d == crate::codecs::NamedDecoders::ZenPngDecoder);
+        probe_ctx.add_copied_input_buffer(0, &png24).unwrap();
+        assert_eq!(
+            probe_ctx.get_unscaled_rotated_image_info(0).unwrap().frame_decodes_into,
+            s::PixelFormat::Bgr32
+        );
+    }
+
+    #[test]
+    fn webp_animation_preserves_exact_millisecond_frame_durations() {
+        // Build a 2-frame animated WebP with 17 ms and 9 ms frame durations.
+        let config = zenwebp::zencodec::WebpEncoderConfig::lossless();
+        use zc::encode::{DynEncoderConfig, EncodeJob as _};
+        let mut enc = config.dyn_job().into_animation_frame_encoder().unwrap();
+        let red: Vec<u8> = [0u8, 0, 255, 255].repeat(8 * 8);
+        let blue: Vec<u8> = [255u8, 0, 0, 255].repeat(8 * 8);
+        enc.push_frame(
+            zenpixels::PixelView::new(&red, 8, 8, 32, zenpixels::PixelFormat::BGRA8_SRGB).unwrap(),
+            FrameDuration::from_millis(17),
+            None,
+        )
+        .unwrap();
+        enc.push_frame(
+            zenpixels::PixelView::new(&blue, 8, 8, 32, zenpixels::PixelFormat::BGRA8_SRGB).unwrap(),
+            FrameDuration::from_millis(9),
+            None,
+        )
+        .unwrap();
+        let src_webp = enc.finish(None).unwrap().into_vec();
+
+        // Roundtrip through Imageflow WebP -> WebP
+        let mut ctx = Context::create().unwrap();
+        ctx.enabled_codecs.decoders.retain(|d| *d == crate::codecs::NamedDecoders::ZenWebPDecoder);
+        ctx.enabled_codecs.encoders.retain(|e| *e == crate::codecs::NamedEncoders::ZenWebPEncoder);
+        ctx.add_copied_input_buffer(0, &src_webp).unwrap();
+        ctx.build_inner(s::Build001 {
+            builder_config: None,
+            io: vec![s::IoObject {
+                io_id: 1,
+                direction: s::IoDirection::Out,
+                io: s::IoEnum::OutputBuffer,
+            }],
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode { io_id: 1, preset: s::EncoderPreset::WebPLossless },
+            ]),
+        })
+        .unwrap();
+        let out_webp = ctx.take_output_buffer(1).unwrap();
+
+        // Parse ANMF chunk durations (bytes 12..15 of each ANMF payload, 24-bit LE ms).
+        let mut durations = Vec::new();
+        let mut off = 12usize;
+        while off + 8 <= out_webp.len() {
+            let fourcc = &out_webp[off..off + 4];
+            let sz = u32::from_le_bytes(out_webp[off + 4..off + 8].try_into().unwrap()) as usize;
+            if fourcc == b"ANMF" && off + 8 + 15 <= out_webp.len() {
+                let p = &out_webp[off + 8..];
+                let d = u32::from(p[12]) | (u32::from(p[13]) << 8) | (u32::from(p[14]) << 16);
+                durations.push(d);
+            }
+            off += 8 + sz + (sz & 1);
+        }
+        assert_eq!(durations, vec![17, 9], "WebP animation durations must stay exact ms");
+    }
+
+    #[test]
+    fn zlib_compression_negative_one_means_default_not_uncompressed() {
+        let encode_with = |level: Option<i32>| -> Vec<u8> {
+            let mut ctx = Context::create().unwrap();
+            ctx.add_output_buffer(1).unwrap();
+            ctx.execute_1(s::Execute001 {
+                graph_recording: Some(s::Build001GraphRecording::off()),
+                security: None,
+                job_options: None,
+                framewise: s::Framewise::Steps(vec![
+                    s::Node::CreateCanvas {
+                        w: 64,
+                        h: 64,
+                        format: s::PixelFormat::Bgra32,
+                        color: s::Color::Srgb(s::ColorSrgb::Hex("228844ff".to_owned())),
+                    },
+                    s::Node::Encode {
+                        io_id: 1,
+                        preset: s::EncoderPreset::Libpng {
+                            depth: Some(s::PngBitDepth::Png32),
+                            matte: None,
+                            zlib_compression: level,
+                        },
+                    },
+                ]),
+            })
+            .unwrap();
+            ctx.take_output_buffer(1).unwrap()
+        };
+
+        let default_bytes = encode_with(None);
+        let neg_one_bytes = encode_with(Some(-1));
+        let stored_bytes = encode_with(Some(0));
+
+        assert_eq!(neg_one_bytes, default_bytes, "zlib_compression=-1 must match default");
+        assert!(
+            neg_one_bytes.len() * 4 < stored_bytes.len(),
+            "zlib_compression=-1 ({}) must compress unlike 0 ({})",
+            neg_one_bytes.len(),
+            stored_bytes.len()
+        );
+    }
+
+    #[test]
+    fn native_jpeg_mem_budget_counts_private_alpha_matte_copy() {
+        // 64x64 RGBA = 16384 B source buffer + 16384 B private matte copy = 32768 B.
+        // A ceiling of 24000 B fits the source buffer alone but rejects once the
+        // private matte copy is counted.
+        let mut ctx = Context::create().unwrap();
+        ctx.enabled_codecs.encoders.retain(|e| *e == crate::codecs::NamedEncoders::ZenJpegEncoder);
+        let mut policy = s::MemBudgetPolicy::default();
+        policy.require_est_bytes_below = Some(24_000);
+        ctx.security.mem_budget_policy = Some(Box::new(policy));
+        ctx.add_output_buffer(1).unwrap();
+
+        let err = ctx
+            .execute_1(s::Execute001 {
+                graph_recording: Some(s::Build001GraphRecording::off()),
+                security: None,
+                job_options: None,
+                framewise: s::Framewise::Steps(vec![
+                    s::Node::CreateCanvas {
+                        w: 64,
+                        h: 64,
+                        format: s::PixelFormat::Bgra32,
+                        color: s::Color::Srgb(s::ColorSrgb::Hex("ff000080".to_owned())),
+                    },
+                    s::Node::Encode {
+                        io_id: 1,
+                        preset: s::EncoderPreset::Mozjpeg {
+                            quality: Some(85),
+                            progressive: Some(false),
+                            matte: None,
+                        },
+                    },
+                ]),
+            })
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::ImageEncodingError);
+        assert!(err.message.contains("memory budget"), "unexpected error: {}", err.message);
+    }
 }

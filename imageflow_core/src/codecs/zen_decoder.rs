@@ -121,8 +121,8 @@ pub struct ZenDecoder {
     frame_index: u32,
     // Peeked next frame (used for has_more_frames detection)
     peeked_frame: Option<OwnedAnimationFrame>,
-    // Animation metadata from last decoded frame
-    last_delay_ms: u32,
+    // Animation metadata from last decoded frame (`Some(ms)` after decoding an animation frame).
+    last_delay_ms: Option<u32>,
     loop_count: Option<u32>,
     // Decoder options
     ignore_color_profile: bool,
@@ -279,7 +279,7 @@ impl ZenDecoder {
             frame_dec: None,
             frame_index: 0,
             peeked_frame: None,
-            last_delay_ms: 0,
+            last_delay_ms: None,
             loop_count: None,
             ignore_color_profile: false,
             ignore_color_profile_errors: false,
@@ -802,18 +802,62 @@ impl DecodeRowSink for BitmapRowSink<'_> {
 
 use zenpixels::PixelViewMut;
 
+/// Inspect a RIFF WebP bitstream to determine whether it uses lossless `VP8L`
+/// coding (matching libwebp's `WebPGetFeatures` `input.format == 2`).
+fn webp_is_lossless(data: &[u8]) -> bool {
+    if data.len() < 16 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut off = 12usize;
+    let mut chunks = 0usize;
+    while off.checked_add(8).is_some_and(|end| end <= data.len()) && chunks < 64 {
+        chunks += 1;
+        let fourcc = &data[off..off + 4];
+        let size = u32::from_le_bytes([data[off + 4], data[off + 5], data[off + 6], data[off + 7]])
+            as usize;
+        if fourcc == b"VP8L" {
+            return true;
+        }
+        if fourcc == b"VP8 " {
+            return false;
+        }
+        // Chunks are padded to even byte boundaries.
+        let padded = size.saturating_add(size & 1);
+        let Some(next) = off.checked_add(8).and_then(|v| v.checked_add(padded)) else {
+            break;
+        };
+        off = next;
+    }
+    false
+}
+
 impl ZenDecoder {
+    /// Get exact frame delay in milliseconds from the most recently decoded
+    /// animation frame (preserves non-multiple-of-10 ms durations such as WebP
+    /// 17 ms or 9 ms frames without centisecond truncation).
+    pub fn last_frame_delay_ms(&self) -> Option<u32> {
+        self.last_delay_ms
+    }
+
     /// Get frame delay in centiseconds (GIF convention) from milliseconds.
     pub fn last_frame_delay(&self) -> Option<u16> {
-        if self.last_delay_ms > 0 {
-            Some((self.last_delay_ms / 10) as u16)
-        } else {
-            None
-        }
+        self.last_delay_ms.filter(|&ms| ms > 0).map(|ms| (ms / 10) as u16)
     }
 
     pub fn get_loop_count(&self) -> Option<u32> {
         self.loop_count
+    }
+
+    fn is_lossless(&self) -> bool {
+        match self.format {
+            #[cfg(feature = "zen-codecs")]
+            ZenFormat::Png => true,
+            #[cfg(feature = "bmp")]
+            ZenFormat::Bmp => true,
+            #[cfg(feature = "zen-codecs")]
+            ZenFormat::WebP => webp_is_lossless(self.data_slice()),
+            _ => false,
+        }
     }
 }
 
@@ -835,7 +879,7 @@ impl Decoder for ZenDecoder {
             image_height: info.height as i32,
             preferred_mime_type: self.format.mime_type().to_owned(),
             preferred_extension: self.format.extension().to_owned(),
-            lossless: false,
+            lossless: self.is_lossless(),
             multiple_frames: matches!(
                 info.sequence,
                 zc::ImageSequence::Animation { frame_count, .. } if frame_count != Some(1)
@@ -991,7 +1035,7 @@ impl Decoder for ZenDecoder {
             let frame = frame
                 .ok_or_else(|| nerror!(ErrorKind::InvalidOperation, "No more frames available"))?;
 
-            self.last_delay_ms = frame.duration().ticks_at(1000).unwrap_or(0) as u32;
+            self.last_delay_ms = Some(frame.duration().ticks_at(1000).unwrap_or(0) as u32);
             self.frame_index += 1;
 
             let ps = frame.pixels();
