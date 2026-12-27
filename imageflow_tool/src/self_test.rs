@@ -115,7 +115,7 @@ impl BuildScenario {
             c.working_dir(),
             self.description
         );
-        for input in self.new_inputs.as_slice().iter() {
+        for input in self.new_inputs.iter() {
             input.prepare(&c).map_err(|e| e.at(here!()))?;
         }
         let json_fname = format!("{}.json", self.slug);
@@ -126,24 +126,14 @@ impl BuildScenario {
         if !self.new_inputs.is_empty() {
             let arg = format!(
                 " --in {}",
-                self.new_inputs
-                    .as_slice()
-                    .iter()
-                    .map(|i| i.parameter())
-                    .collect::<Vec<String>>()
-                    .join(" ")
+                self.new_inputs.iter().map(|i| i.parameter()).collect::<Vec<String>>().join(" ")
             );
             command.push_str(&arg);
         }
         if !self.new_outputs.is_empty() {
             let arg = format!(
                 " --out {}",
-                self.new_outputs
-                    .as_slice()
-                    .iter()
-                    .map(|i| i.parameter())
-                    .collect::<Vec<String>>()
-                    .join(" ")
+                self.new_outputs.iter().map(|i| i.parameter()).collect::<Vec<String>>().join(" ")
             );
             command.push_str(&arg);
         }
