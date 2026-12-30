@@ -146,6 +146,7 @@ gif = ["dep:rayon", "dep:zengif", "dep:zenpixels"]
 zen-codecs = [
     "bmp",
     "gif",
+    "dep:evalchroma",
     "dep:rayon",
     "dep:zenjpeg",
     "dep:zenpng",

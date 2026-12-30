@@ -2,6 +2,7 @@
 mod common;
 
 mod bmp;
+mod c_zen_parity;
 mod cms_diagnostic;
 mod color_conversion;
 mod encoders;
