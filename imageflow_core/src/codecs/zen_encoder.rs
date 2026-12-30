@@ -19,11 +19,16 @@ use super::zen_decoder::{
     run_pooled, ZenDecoder,
 };
 
-/// Encoding strategy — native JPEG path for backward compat, quantized PNG via
-/// zenquant+zenpng, zencodec dyn dispatch for everything else.
+/// Encoding strategy — native JPEG path for backward compat, mozjpeg-rs with
+/// content-adaptive `evalchroma` subsampling, quantized PNG via zenquant+zenpng,
+/// zencodec dyn dispatch for everything else.
 enum EncodeMode {
-    /// Zencodec dyn dispatch (WebP, GIF, JXL, AVIF, lossless PNG, mozjpeg-rs, BMP)
+    /// Zencodec dyn dispatch (WebP, GIF, JXL, AVIF, lossless PNG, BMP)
     Zencodec(Box<dyn DynEncoderConfig>),
+    /// Pure safe-Rust mozjpeg-rs encoder with content-adaptive `evalchroma`
+    /// chroma subsampling (matches C `mozjpeg` + `evalchroma` on sharp UI/text).
+    #[cfg(feature = "zen-codecs")]
+    MozjpegRs { quality: u8, progressive: bool },
     /// Native zenjpeg streaming encoder (preserves exact output from old adapter)
     #[cfg(feature = "zen-codecs")]
     NativeJpeg { config: zenjpeg::encoder::EncoderConfig },
@@ -312,17 +317,23 @@ impl ZenEncoder {
                 "The mozjpeg-rs encoder has been disabled"
             ));
         }
-        use zc::encode::EncoderConfig as _;
         let q = quality.unwrap_or(85).min(100);
-        let effort = if progressive.unwrap_or(true) { 2 } else { 1 };
-        let config = mozjpeg_rs::MozjpegEncoderConfig::new()
-            .with_fidelity(Fidelity::codec_quality(q as f32))
-            .with_generic_effort(effort);
         // JPEG doesn't support alpha — always apply matte (default white)
         let matte = Some(matte.unwrap_or(imageflow_types::Color::Srgb(
             imageflow_types::ColorSrgb::Hex("FFFFFFFF".to_owned()),
         )));
-        Ok(Self::new_zencodec(Box::new(config), io, matte, false, "jpg", "image/jpeg"))
+        Ok(ZenEncoder {
+            mode: EncodeMode::MozjpegRs { quality: q, progressive: progressive.unwrap_or(true) },
+            io,
+            matte,
+            frame_enc: None,
+            supports_animation: false,
+            force_rgb24: false,
+            preferred_extension: "jpg",
+            preferred_mime_type: "image/jpeg",
+            thread_pool: None,
+            pulse: None,
+        })
     }
 
     #[cfg(feature = "zen-codecs")]
@@ -842,10 +853,21 @@ impl Encoder for ZenEncoder {
             let target_q = quality.unwrap_or(100).min(100);
             let min_q = minimum_quality.unwrap_or(0).min(target_q);
 
+            let has_partial_alpha =
+                src_alpha_meaningful && rgba_pixels.iter().any(|p| p.a > 0 && p.a < 255);
+
             let mut quantizer = zenpng::ZenquantQuantizer::new()
                 .with_quality(zq_quality)
                 .with_compute_quality_metric(min_q > 0);
-            if target_q < 100 {
+            if has_partial_alpha {
+                // Workaround for zenquant 0.2.1: viterbi_refine_rgba_with_labs and
+                // run_extend_refine_rgba_with_labs compute 3D OKLab distance only,
+                // ignoring palette/pixel alpha and replacing opaque pixels with
+                // semi-transparent palette entries. OptimizeFor::Quality without
+                // target_ssim2 sets viterbi_lambda = 0 so 4D alpha dithering is
+                // preserved intact.
+                quantizer = quantizer.with_optimize_for(zenquant::OptimizeFor::Quality);
+            } else if target_q < 100 {
                 // Map 0..100 quality dial to approximate SSIMULACRA2 target for palette sizing.
                 let target_ssim2 = png_quality_to_ssim2(f32::from(target_q));
                 let cfg = quantizer.config().clone().with_target_ssim2(target_ssim2);
@@ -898,7 +920,120 @@ impl Encoder for ZenEncoder {
             });
         }
 
-        // ── Zencodec path (WebP, GIF, JXL, AVIF, PNG, mozjpeg-rs, BMP) ──
+        #[cfg(feature = "zen-codecs")]
+        if let EncodeMode::MozjpegRs { quality, progressive } = self.mode {
+            use zc::encode::EncoderConfig as _;
+
+            let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
+            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let src_alpha_meaningful = bitmap.info().alpha_meaningful();
+            let window = bitmap.get_window_u8().unwrap();
+            let (w, h) = (window.w(), window.h());
+            let src_stride = window.info().t_stride() as usize;
+            let src_slice = window.get_slice();
+
+            let effort = if progressive { 2 } else { 1 };
+            let base_config = mozjpeg_rs::MozjpegEncoderConfig::new()
+                .with_fidelity(Fidelity::codec_quality(f32::from(quality)))
+                .with_generic_effort(effort);
+
+            if let Some(policy) = c.current_security().mem_budget_policy.as_ref() {
+                let chars = zc::estimate::ImageCharacteristics::new(
+                    w,
+                    h,
+                    zenpixels::PixelFormat::BGRA8_SRGB,
+                );
+                let mut env = zc::estimate::ComputeEnvironment::host();
+                if let Some(n) = c.current_security().max_threads {
+                    env = env.with_cores(n as usize);
+                }
+                let est = DynEncoderConfig::estimate_encode_resources(&base_config, &chars, &env);
+                let copy_bytes = predicted_prepare_copy_bytes(
+                    w,
+                    h,
+                    src_alpha_meaningful,
+                    self.matte.as_ref(),
+                    false,
+                    false,
+                    false,
+                );
+                if let Err((name, limit, actual)) =
+                    check_encode_stage_memory(policy, &est, w, h, copy_bytes)
+                {
+                    return Err(nerror!(
+                        ErrorKind::ImageEncodingError,
+                        "encode memory budget {} exceeded: estimated {} bytes >= limit {} bytes",
+                        name,
+                        actual,
+                        limit
+                    ));
+                }
+            }
+
+            let (pixels, stride, fmt) = prepare_encoder_pixels(
+                src_slice,
+                w,
+                h,
+                src_stride,
+                src_alpha_meaningful,
+                self.matte.as_ref(),
+                false,
+                false,
+                false,
+            )?;
+
+            // Content-adaptive chroma subsampling (matching C mozjpeg + evalchroma):
+            // inspects the matted RGBA pixels and upgrades from 4:2:0 to 4:2:2 /
+            // 4:4:0 / 4:4:4 when sharp chromatic edges (red/blue text, UI, graphics)
+            // would blur at 4:2:0.
+            let rgba_pixels: &[rgb::RGBA8] = bytemuck::cast_slice(pixels.as_ref());
+            let img_ref =
+                imgref::ImgRef::new_stride(rgba_pixels, w as usize, h as usize, stride / 4);
+            let eval = evalchroma::adjust_sampling(
+                img_ref,
+                evalchroma::PixelSize { cb: (2, 2), cr: (2, 2) },
+                f32::from(quality),
+            );
+            let ch_h = eval.subsampling.cb.0.min(eval.subsampling.cr.0);
+            let ch_v = eval.subsampling.cb.1.min(eval.subsampling.cr.1);
+            let subsampling = match (ch_h, ch_v) {
+                (1, 1) => mozjpeg_rs::Subsampling::S444,
+                (2, 1) => mozjpeg_rs::Subsampling::S422,
+                (1, 2) => mozjpeg_rs::Subsampling::S440,
+                _ => mozjpeg_rs::Subsampling::S420,
+            };
+            let config = base_config.with_subsampling(subsampling);
+
+            let mut job = config.dyn_job();
+            job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
+            if let Some(limits) = encode_limits_capped(c.current_security(), w, h) {
+                job.set_limits(limits);
+            }
+            let encoder = job.into_encoder().map_err(|e| {
+                map_codec_error(ErrorKind::ImageEncodingError, "jpg encoder create", &*e)
+            })?;
+            let ps =
+                zenpixels::PixelView::new(pixels.as_ref(), w, h, stride, fmt).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
+                })?;
+            let output = run_pooled(c.current_security().max_threads, move || encoder.encode(ps))
+                .map_err(|e| {
+                map_codec_error(ErrorKind::ImageEncodingError, "jpg encode", &*e)
+            })?;
+
+            Self::write_output(&mut self.io, output)?;
+
+            return Ok(EncodeResult {
+                w: w as i32,
+                h: h as i32,
+                io_id: self.io.io_id(),
+                bytes: ::imageflow_types::ResultBytes::Elsewhere,
+                preferred_extension: "jpg".to_owned(),
+                preferred_mime_type: "image/jpeg".to_owned(),
+            });
+        }
+
+        // ── Zencodec path (WebP, GIF, JXL, AVIF, PNG, BMP) ──
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
         let src_alpha_meaningful = bitmap.info().alpha_meaningful();

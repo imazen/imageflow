@@ -581,16 +581,23 @@ impl ZenDecoder {
                 }
             }
         });
-        let icc_profile = info.source_color.icc_profile.as_ref().map(|icc| {
+        let icc_profile = info.source_color.icc_profile.as_ref().and_then(|icc| {
             let is_gray = match zenpixels::IccColorSpace::from_icc(icc) {
                 Some(zenpixels::IccColorSpace::Gray) => true,
                 Some(_) => false,
                 None => info.source_color.channel_count == Some(1),
             };
             if is_gray {
-                SourceProfile::IccProfileGray(icc.to_vec())
+                // Grayscale ICC profile on a multi-channel color image (e.g.
+                // YCbCr JPEG with embedded GRAY ICC): applying a gray→sRGB
+                // transform to RGB pixels would silently corrupt colors. Match
+                // mozjpeg_decoder.rs and skip it.
+                if info.source_color.channel_count.is_some_and(|ch| ch >= 3) {
+                    return None;
+                }
+                Some(SourceProfile::IccProfileGray(icc.to_vec()))
             } else {
-                SourceProfile::IccProfile(icc.to_vec())
+                Some(SourceProfile::IccProfile(icc.to_vec()))
             }
         });
 

@@ -101,39 +101,6 @@ pub(crate) fn create_encoder(
         s::EncoderPreset::Pngquant { speed, quality, minimum_quality, maximum_deflate } => {
             #[cfg(all(
                 any(not(feature = "c-codecs"), feature = "forbid-c"),
-                feature = "zen-codecs"
-            ))]
-            {
-                Box::new(
-                    crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
-                        c,
-                        io,
-                        speed,
-                        quality,
-                        minimum_quality,
-                        maximum_deflate,
-                        None,
-                    )
-                    .map_err(|e| e.at(here!()))?,
-                )
-            }
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            {
-                Box::new(
-                    crate::codecs::pngquant::PngquantEncoder::create(
-                        c,
-                        io,
-                        speed,
-                        quality,
-                        minimum_quality,
-                        maximum_deflate,
-                        None,
-                    )
-                    .map_err(|e| e.at(here!()))?,
-                )
-            }
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
                 not(feature = "zen-codecs")
             ))]
             {
@@ -143,16 +110,69 @@ pub(crate) fn create_encoder(
                     "Quantized PNG encoding requires 'zen-codecs' or 'c-codecs'"
                 ));
             }
-        }
-        s::EncoderPreset::Mozjpeg { quality, progressive, ref matte } => {
-            // Prefer C mozjpeg (matches preset name); fall back to any JPEG encoder.
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            let preferred = crate::codecs::NamedEncoders::MozJpegEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
+            #[cfg(any(
+                all(feature = "c-codecs", not(feature = "forbid-c")),
                 feature = "zen-codecs"
             ))]
-            let preferred = crate::codecs::NamedEncoders::MozjpegRsEncoder;
+            {
+                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+                let use_c_pngquant = c
+                    .enabled_codecs
+                    .encoders
+                    .contains(&crate::codecs::NamedEncoders::PngQuantEncoder);
+                #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
+                let use_c_pngquant = false;
+
+                let inner: Box<dyn Encoder> = if use_c_pngquant {
+                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+                    {
+                        Box::new(
+                            crate::codecs::pngquant::PngquantEncoder::create(
+                                c,
+                                io,
+                                speed,
+                                quality,
+                                minimum_quality,
+                                maximum_deflate,
+                                None,
+                            )
+                            .map_err(|e| e.at(here!()))?,
+                        )
+                    }
+                    #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
+                    {
+                        unreachable!()
+                    }
+                } else {
+                    #[cfg(feature = "zen-codecs")]
+                    {
+                        Box::new(
+                            crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
+                                c,
+                                io,
+                                speed,
+                                quality,
+                                minimum_quality,
+                                maximum_deflate,
+                                None,
+                            )
+                            .map_err(|e| e.at(here!()))?,
+                        )
+                    }
+                    #[cfg(not(feature = "zen-codecs"))]
+                    {
+                        let _ = (speed, quality, minimum_quality, maximum_deflate);
+                        return Err(nerror!(
+                            ErrorKind::CodecDisabledError,
+                            "The PNGQuant encoder has been disabled"
+                        ));
+                    }
+                };
+                inner
+            }
+        }
+        s::EncoderPreset::Mozjpeg { quality, progressive, ref matte } => {
+            // Prefer C mozjpeg when enabled, then Pure safe-Rust mozjpeg-rs, then zenjpeg.
             #[cfg(all(
                 any(not(feature = "c-codecs"), feature = "forbid-c"),
                 not(feature = "zen-codecs")
@@ -169,10 +189,21 @@ pub(crate) fn create_encoder(
                 feature = "zen-codecs"
             ))]
             {
-                let picked =
-                    c.enabled_codecs.preferred_or_first(preferred, |e| e.is_jpeg()).ok_or_else(
-                        || nerror!(ErrorKind::CodecDisabledError, "No JPEG encoder is enabled"),
-                    )?;
+                let preference: &[crate::codecs::NamedEncoders] = &[
+                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+                    crate::codecs::NamedEncoders::MozJpegEncoder,
+                    #[cfg(feature = "zen-codecs")]
+                    crate::codecs::NamedEncoders::MozjpegRsEncoder,
+                    #[cfg(feature = "zen-codecs")]
+                    crate::codecs::NamedEncoders::ZenJpegEncoder,
+                ];
+                let picked = preference
+                    .iter()
+                    .copied()
+                    .find(|e| c.enabled_codecs.encoders.contains(e))
+                    .ok_or_else(|| {
+                        nerror!(ErrorKind::CodecDisabledError, "No JPEG encoder is enabled")
+                    })?;
                 let inner: Box<dyn Encoder> = match picked {
                     #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
                     crate::codecs::NamedEncoders::MozJpegEncoder => Box::new(
