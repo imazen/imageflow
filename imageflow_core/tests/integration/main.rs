@@ -7,7 +7,7 @@ mod cms_diagnostic;
 mod color_conversion;
 mod encoders;
 mod icc_mismatch;
-#[cfg(any(all(feature = "c-codecs", not(feature = "forbid-c")), feature = "zen-codecs"))]
+#[cfg(feature = "zen-codecs")]
 mod png_color_management;
 mod robustness;
 mod schema;

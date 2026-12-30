@@ -75,7 +75,7 @@ fn bmp_decodes_in_default_build_with_correct_pixels() {
     ];
     let png = decode_to_png(build_bmp24(&rows));
 
-    let decoded = lodepng::decode32(&png).unwrap();
+    let decoded = crate::common::decode_png_rgba32(&png);
     assert_eq!((decoded.width, decoded.height), (3, 2));
     for (y, row) in rows.iter().enumerate() {
         for (x, &(r, g, b)) in row.iter().enumerate() {

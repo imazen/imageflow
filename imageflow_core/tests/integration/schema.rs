@@ -97,12 +97,6 @@ fn test_decodable_formats_endpoint_reflects_enabled_codecs() {
     let bmp = formats.iter().find(|f| f.format == "bmp").unwrap();
     assert_eq!(bmp.decoders[0].name, "zenbitmaps");
     assert_eq!(bmp.decoders[0].backend, "zen");
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    {
-        let jpeg = formats.iter().find(|f| f.format == "jpeg").unwrap();
-        assert_eq!(jpeg.decoders[0].name, "mozjpeg");
-        assert_eq!(jpeg.decoders[0].backend, "v2");
-    }
 
     // Runtime state, not compile-time flags: disabling a decoder removes it.
     context.enabled_codecs.disable_decoder(NamedDecoders::ZenBmpDecoder);

@@ -307,6 +307,24 @@ fn source_cache_dir() -> PathBuf {
     dir
 }
 
+/// Decoded 32-bit RGBA PNG image (test helper backed by Pure safe-Rust `zenpng`).
+pub struct DecodedPngRgba32 {
+    pub width: usize,
+    pub height: usize,
+    pub buffer: Vec<rgb::RGBA8>,
+}
+
+/// Decode a PNG byte buffer into 8-bit RGBA pixels via Pure safe-Rust `zenpng`.
+pub fn decode_png_rgba32(bytes: &[u8]) -> DecodedPngRgba32 {
+    let img = zenpng::PngDecodeConfig::default()
+        .decode_rgba8(bytes, &enough::Unstoppable)
+        .expect("zenpng::decode_rgba8");
+    let width = img.width();
+    let height = img.height();
+    let (buf, _, _) = img.into_contiguous_buf();
+    DecodedPngRgba32 { width, height, buffer: buf }
+}
+
 /// Convert a URL to a relative cache path by stripping scheme and host.
 ///
 /// `"https://s3.amazonaws.com/bucket/test_inputs/photo.jpg"`

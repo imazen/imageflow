@@ -99,102 +99,44 @@ pub(crate) fn create_encoder(
             }
         }
         s::EncoderPreset::Pngquant { speed, quality, minimum_quality, maximum_deflate } => {
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                not(feature = "zen-codecs")
-            ))]
+            #[cfg(feature = "zen-codecs")]
+            {
+                Box::new(
+                    crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
+                        c,
+                        io,
+                        speed,
+                        quality,
+                        minimum_quality,
+                        maximum_deflate,
+                        None,
+                    )
+                    .map_err(|e| e.at(here!()))?,
+                )
+            }
+            #[cfg(not(feature = "zen-codecs"))]
             {
                 let _ = (speed, quality, minimum_quality, maximum_deflate);
                 return Err(nerror!(
                     ErrorKind::CodecDisabledError,
-                    "Quantized PNG encoding requires 'zen-codecs' or 'c-codecs'"
+                    "Quantized PNG encoding requires the 'zen-codecs' feature"
                 ));
-            }
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs"
-            ))]
-            {
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                let use_c_pngquant = c
-                    .enabled_codecs
-                    .encoders
-                    .contains(&crate::codecs::NamedEncoders::PngQuantEncoder);
-                #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-                let use_c_pngquant = false;
-
-                let inner: Box<dyn Encoder> = if use_c_pngquant {
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    {
-                        Box::new(
-                            crate::codecs::pngquant::PngquantEncoder::create(
-                                c,
-                                io,
-                                speed,
-                                quality,
-                                minimum_quality,
-                                maximum_deflate,
-                                None,
-                            )
-                            .map_err(|e| e.at(here!()))?,
-                        )
-                    }
-                    #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-                    {
-                        unreachable!()
-                    }
-                } else {
-                    #[cfg(feature = "zen-codecs")]
-                    {
-                        Box::new(
-                            crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
-                                c,
-                                io,
-                                speed,
-                                quality,
-                                minimum_quality,
-                                maximum_deflate,
-                                None,
-                            )
-                            .map_err(|e| e.at(here!()))?,
-                        )
-                    }
-                    #[cfg(not(feature = "zen-codecs"))]
-                    {
-                        let _ = (speed, quality, minimum_quality, maximum_deflate);
-                        return Err(nerror!(
-                            ErrorKind::CodecDisabledError,
-                            "The PNGQuant encoder has been disabled"
-                        ));
-                    }
-                };
-                inner
             }
         }
         s::EncoderPreset::Mozjpeg { quality, progressive, ref matte } => {
-            // Prefer C mozjpeg when enabled, then Pure safe-Rust mozjpeg-rs, then zenjpeg.
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                not(feature = "zen-codecs")
-            ))]
+            // Prefer Pure safe-Rust mozjpeg-rs, falling back to zenjpeg.
+            #[cfg(not(feature = "zen-codecs"))]
             {
                 let _ = (quality, progressive, matte);
                 return Err(nerror!(
                     ErrorKind::CodecDisabledError,
-                    "JPEG encoding requires 'c-codecs' or 'zen-codecs'"
+                    "JPEG encoding requires the 'zen-codecs' feature"
                 ));
             }
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs"
-            ))]
+            #[cfg(feature = "zen-codecs")]
             {
                 let preference: &[crate::codecs::NamedEncoders] = &[
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    crate::codecs::NamedEncoders::MozJpegEncoder,
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::MozjpegRsEncoder,
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::ZenJpegEncoder,
                 ];
                 let picked = preference
@@ -205,18 +147,6 @@ pub(crate) fn create_encoder(
                         nerror!(ErrorKind::CodecDisabledError, "No JPEG encoder is enabled")
                     })?;
                 let inner: Box<dyn Encoder> = match picked {
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    crate::codecs::NamedEncoders::MozJpegEncoder => Box::new(
-                        crate::codecs::mozjpeg::MozjpegEncoder::create(
-                            c,
-                            quality,
-                            progressive,
-                            matte.clone(),
-                            io,
-                        )
-                        .map_err(|e| e.at(here!()))?,
-                    ),
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::ZenJpegEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_jpeg(
                             c,
@@ -228,7 +158,6 @@ pub(crate) fn create_encoder(
                         )
                         .map_err(|e| e.at(here!()))?,
                     ),
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::MozjpegRsEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_mozjpeg_rs(
                             c,
@@ -252,51 +181,28 @@ pub(crate) fn create_encoder(
         } => {
             // libjpeg-turbo semantics: baseline JPEG, Annex K Huffman tables
             // (unless optimize_huffman_coding is true), no adaptive quantization.
-            // c-codecs path: mozjpeg in LibJPEGv6 defaults mode. Zen fallback: zenjpeg
-            // with auto_optimize(false) and optimize_huffman honoring the toggle —
-            // zenjpeg is the only zen-side JPEG encoder that exposes huffman-coding
-            // as a separate switch (mozjpeg-rs always optimizes).
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            let preferred = crate::codecs::NamedEncoders::MozJpegEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                feature = "zen-codecs"
-            ))]
-            let preferred = crate::codecs::NamedEncoders::ZenJpegEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                not(feature = "zen-codecs")
-            ))]
+            // Uses zenjpeg with auto_optimize(false) and optimize_huffman honoring
+            // the toggle — zenjpeg is the only JPEG encoder that exposes Huffman
+            // coding as a separate switch (mozjpeg-rs always optimizes).
+            #[cfg(not(feature = "zen-codecs"))]
             {
                 let _ = (quality, progressive, optimize_huffman_coding, matte);
                 return Err(nerror!(
                     ErrorKind::CodecDisabledError,
-                    "LibjpegTurbo encoder requires 'c-codecs' or 'zen-codecs'"
+                    "LibjpegTurbo encoder requires the 'zen-codecs' feature"
                 ));
             }
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs"
-            ))]
+            #[cfg(feature = "zen-codecs")]
             {
-                let picked =
-                    c.enabled_codecs.preferred_or_first(preferred, |e| e.is_jpeg()).ok_or_else(
-                        || nerror!(ErrorKind::CodecDisabledError, "No JPEG encoder is enabled"),
-                    )?;
+                let picked = c
+                    .enabled_codecs
+                    .preferred_or_first(crate::codecs::NamedEncoders::ZenJpegEncoder, |e| {
+                        e.is_jpeg()
+                    })
+                    .ok_or_else(|| {
+                        nerror!(ErrorKind::CodecDisabledError, "No JPEG encoder is enabled")
+                    })?;
                 let inner: Box<dyn Encoder> = match picked {
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    crate::codecs::NamedEncoders::MozJpegEncoder => Box::new(
-                        crate::codecs::mozjpeg::MozjpegEncoder::create_classic(
-                            c,
-                            quality.map(|q| q as u8),
-                            progressive,
-                            optimize_huffman_coding,
-                            matte.clone(),
-                            io,
-                        )
-                        .map_err(|e| e.at(here!()))?,
-                    ),
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::ZenJpegEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_jpeg_libjpeg_turbo_style(
                             c,
@@ -310,15 +216,11 @@ pub(crate) fn create_encoder(
                     ),
                     // Intentionally no MozjpegRsEncoder arm — mozjpeg-rs always
                     // optimizes Huffman tables and can't honor the disable toggle.
-                    // Disable ZenJpegEncoder in enabled_codecs if you need to force
-                    // the other JPEG encoder; LibjpegTurbo semantics will then fail
-                    // loudly rather than silently producing optimized output.
                     _ => {
                         return Err(nerror!(
                             ErrorKind::CodecDisabledError,
-                            "LibjpegTurbo preset requires MozJpeg (c-codecs) or \
-                             ZenJpeg (zen-codecs) to honor its Huffman-coding \
-                             toggle; got {:?}",
+                            "LibjpegTurbo preset requires ZenJpeg to honor its \
+                             Huffman-coding toggle; got {:?}",
                             picked
                         ));
                     }
@@ -327,17 +229,7 @@ pub(crate) fn create_encoder(
             }
         }
         s::EncoderPreset::Lodepng { maximum_deflate } => {
-            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-            {
-                Box::new(
-                    crate::codecs::lode::LodepngEncoder::create(c, io, maximum_deflate, None)
-                        .map_err(|e| e.at(here!()))?,
-                )
-            }
-            #[cfg(all(
-                any(not(feature = "lodepng"), feature = "forbid-unsafe"),
-                feature = "zen-codecs"
-            ))]
+            #[cfg(feature = "zen-codecs")]
             {
                 Box::new(
                     crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
@@ -349,133 +241,71 @@ pub(crate) fn create_encoder(
                     .map_err(|e| e.at(here!()))?,
                 )
             }
-            #[cfg(all(
-                any(not(feature = "lodepng"), feature = "forbid-unsafe"),
-                not(feature = "zen-codecs")
-            ))]
+            #[cfg(not(feature = "zen-codecs"))]
             {
                 let _ = maximum_deflate;
                 return Err(nerror!(
                     ErrorKind::CodecDisabledError,
-                    "PNG encoding requires the 'zen-codecs' or 'lodepng' feature"
+                    "PNG encoding requires the 'zen-codecs' feature"
                 ));
             }
         }
         s::EncoderPreset::Libpng { depth, ref matte, zlib_compression } => {
-            // Prefer C libpng; fall back to any lossless PNG encoder.
-            let preferred: Option<crate::codecs::NamedEncoders> = {
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                {
-                    Some(crate::codecs::NamedEncoders::LibPngRsEncoder)
-                }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    feature = "zen-codecs"
-                ))]
-                {
-                    Some(crate::codecs::NamedEncoders::ZenPngEncoder)
-                }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    not(feature = "zen-codecs"),
-                    feature = "lodepng",
-                    not(feature = "forbid-unsafe")
-                ))]
-                {
-                    Some(crate::codecs::NamedEncoders::LodePngEncoder)
-                }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    not(feature = "zen-codecs"),
-                    any(not(feature = "lodepng"), feature = "forbid-unsafe")
-                ))]
-                {
-                    None
-                }
-            };
-            let is_lossless_png = |e: crate::codecs::NamedEncoders| {
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                let is_quant = matches!(e, crate::codecs::NamedEncoders::PngQuantEncoder);
-                #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-                let is_quant = false;
-                e.is_png() && !is_quant
-            };
-            let picked = match preferred {
-                Some(pref) => c.enabled_codecs.preferred_or_first(pref, is_lossless_png),
-                None => c.enabled_codecs.first_encoder(is_lossless_png),
+            #[cfg(not(feature = "zen-codecs"))]
+            {
+                let _ = (depth, matte, zlib_compression);
+                return Err(nerror!(
+                    ErrorKind::CodecDisabledError,
+                    "PNG encoding requires the 'zen-codecs' feature"
+                ));
             }
-            .ok_or_else(|| {
-                nerror!(ErrorKind::CodecDisabledError, "No lossless PNG encoder is enabled")
-            })?;
-            let normalized_zlib =
-                zlib_compression.and_then(|z| if z < 0 { None } else { Some(z.min(255) as u8) });
-            let inner: Box<dyn Encoder> = match picked {
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                crate::codecs::NamedEncoders::LibPngRsEncoder => Box::new(
-                    crate::codecs::libpng_encoder::LibPngEncoder::create(
-                        c,
-                        io,
-                        depth,
-                        matte.clone(),
-                        normalized_zlib,
-                    )
-                    .map_err(|e| e.at(here!()))?,
-                ),
-                #[cfg(feature = "zen-codecs")]
-                crate::codecs::NamedEncoders::ZenPngEncoder => Box::new(
-                    crate::codecs::zen_encoder::ZenEncoder::create_png_with_options(
-                        c,
-                        io,
-                        depth,
-                        normalized_zlib,
-                        None,
-                        matte.clone(),
-                    )
-                    .map_err(|e| e.at(here!()))?,
-                ),
-                #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-                crate::codecs::NamedEncoders::LodePngEncoder => Box::new(
-                    crate::codecs::lode::LodepngEncoder::create(c, io, None, matte.clone())
+            #[cfg(feature = "zen-codecs")]
+            {
+                let picked = c
+                    .enabled_codecs
+                    .preferred_or_first(crate::codecs::NamedEncoders::ZenPngEncoder, |e| e.is_png())
+                    .ok_or_else(|| {
+                        nerror!(ErrorKind::CodecDisabledError, "No lossless PNG encoder is enabled")
+                    })?;
+                let normalized_zlib =
+                    zlib_compression
+                        .and_then(|z| if z < 0 { None } else { Some(z.min(255) as u8) });
+                let inner: Box<dyn Encoder> = match picked {
+                    crate::codecs::NamedEncoders::ZenPngEncoder => Box::new(
+                        crate::codecs::zen_encoder::ZenEncoder::create_png_with_options(
+                            c,
+                            io,
+                            depth,
+                            normalized_zlib,
+                            None,
+                            matte.clone(),
+                        )
                         .map_err(|e| e.at(here!()))?,
-                ),
-                _ => unreachable!("is_png() matched but no branch handled {:?}", picked),
-            };
-            inner
+                    ),
+                    _ => unreachable!("is_png() matched but no branch handled {:?}", picked),
+                };
+                inner
+            }
         }
         s::EncoderPreset::WebPLossless => {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            let preferred = crate::codecs::NamedEncoders::WebPEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                feature = "zen-codecs"
-            ))]
-            let preferred = crate::codecs::NamedEncoders::ZenWebPEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                not(feature = "zen-codecs")
-            ))]
+            #[cfg(not(feature = "zen-codecs"))]
             {
                 return Err(nerror!(
                     ErrorKind::CodecDisabledError,
-                    "WebP encoding requires 'c-codecs' or 'zen-codecs'"
+                    "WebP encoding requires the 'zen-codecs' feature"
                 ));
             }
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs"
-            ))]
+            #[cfg(feature = "zen-codecs")]
             {
-                let picked =
-                    c.enabled_codecs.preferred_or_first(preferred, |e| e.is_webp()).ok_or_else(
-                        || nerror!(ErrorKind::CodecDisabledError, "No WebP encoder is enabled"),
-                    )?;
+                let picked = c
+                    .enabled_codecs
+                    .preferred_or_first(crate::codecs::NamedEncoders::ZenWebPEncoder, |e| {
+                        e.is_webp()
+                    })
+                    .ok_or_else(|| {
+                        nerror!(ErrorKind::CodecDisabledError, "No WebP encoder is enabled")
+                    })?;
                 let inner: Box<dyn Encoder> = match picked {
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    crate::codecs::NamedEncoders::WebPEncoder => Box::new(
-                        crate::codecs::webp::WebPEncoder::create(c, io, None, Some(true), None)
-                            .map_err(|e| e.at(here!()))?,
-                    ),
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::ZenWebPEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_webp(
                             c,
@@ -493,46 +323,25 @@ pub(crate) fn create_encoder(
             }
         }
         s::EncoderPreset::WebPLossy { quality } => {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            let preferred = crate::codecs::NamedEncoders::WebPEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                feature = "zen-codecs"
-            ))]
-            let preferred = crate::codecs::NamedEncoders::ZenWebPEncoder;
-            #[cfg(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                not(feature = "zen-codecs")
-            ))]
+            #[cfg(not(feature = "zen-codecs"))]
             {
                 let _ = quality;
                 return Err(nerror!(
                     ErrorKind::CodecDisabledError,
-                    "WebP encoding requires 'c-codecs' or 'zen-codecs'"
+                    "WebP encoding requires the 'zen-codecs' feature"
                 ));
             }
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs"
-            ))]
+            #[cfg(feature = "zen-codecs")]
             {
-                let picked =
-                    c.enabled_codecs.preferred_or_first(preferred, |e| e.is_webp()).ok_or_else(
-                        || nerror!(ErrorKind::CodecDisabledError, "No WebP encoder is enabled"),
-                    )?;
+                let picked = c
+                    .enabled_codecs
+                    .preferred_or_first(crate::codecs::NamedEncoders::ZenWebPEncoder, |e| {
+                        e.is_webp()
+                    })
+                    .ok_or_else(|| {
+                        nerror!(ErrorKind::CodecDisabledError, "No WebP encoder is enabled")
+                    })?;
                 let inner: Box<dyn Encoder> = match picked {
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    crate::codecs::NamedEncoders::WebPEncoder => Box::new(
-                        crate::codecs::webp::WebPEncoder::create(
-                            c,
-                            io,
-                            Some(quality),
-                            Some(false),
-                            None,
-                        )
-                        .map_err(|e| e.at(here!()))?,
-                    ),
-                    #[cfg(feature = "zen-codecs")]
                     crate::codecs::NamedEncoders::ZenWebPEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_webp(
                             c,
@@ -599,52 +408,30 @@ fn create_encoder_auto(
                 }
             }
             OutputImageFormat::Jpeg | OutputImageFormat::Jpg => {
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                {
-                    create_jpeg_auto(ctx, io, bitmap_key, decoder_io_ids, details)
-                        .map_err(|e| e.at(here!()))?
-                }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    feature = "zen-codecs"
-                ))]
+                #[cfg(feature = "zen-codecs")]
                 {
                     create_zen_jpeg_auto(ctx, io, details).map_err(|e| e.at(here!()))?
                 }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    not(feature = "zen-codecs")
-                ))]
+                #[cfg(not(feature = "zen-codecs"))]
                 {
                     return Err(nerror!(
                         ErrorKind::CodecDisabledError,
-                        "JPEG encoding requires 'c-codecs' or 'zen-codecs' feature"
+                        "JPEG encoding requires the 'zen-codecs' feature"
                     ));
                 }
             }
             OutputImageFormat::Png => create_png_auto(ctx, io, bitmap_key, decoder_io_ids, details)
                 .map_err(|e| e.at(here!()))?,
             OutputImageFormat::Webp => {
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                {
-                    create_webp_auto(ctx, io, bitmap_key, decoder_io_ids, details)
-                        .map_err(|e| e.at(here!()))?
-                }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    feature = "zen-codecs"
-                ))]
+                #[cfg(feature = "zen-codecs")]
                 {
                     create_zen_webp_auto(ctx, io, details).map_err(|e| e.at(here!()))?
                 }
-                #[cfg(all(
-                    any(not(feature = "c-codecs"), feature = "forbid-c"),
-                    not(feature = "zen-codecs")
-                ))]
+                #[cfg(not(feature = "zen-codecs"))]
                 {
                     return Err(nerror!(
                         ErrorKind::CodecDisabledError,
-                        "WebP encoding requires 'c-codecs' or 'zen-codecs' feature"
+                        "WebP encoding requires the 'zen-codecs' feature"
                     ));
                 }
             }
@@ -1144,183 +931,40 @@ fn create_zen_webp_auto(
     ))
 }
 
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-fn create_jpeg_auto(
-    ctx: &Context,
-    io: IoProxy,
-    bitmap_key: BitmapKey,
-    decoder_io_ids: &[i32],
-    details: AutoEncoderDetails,
-) -> Result<Box<dyn Encoder>> {
-    // When both `c-codecs` and `zen-codecs` are compiled and C `mozjpeg` is
-    // denied, fall back to enabled zen JPEG encoders so `Format { format: Jpeg }`
-    // matches `v1/context/capabilities` reporting `jpeg.can_encode == true`.
-    #[cfg(feature = "zen-codecs")]
-    if !ctx.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::MozJpegEncoder) {
-        return create_zen_jpeg_auto(ctx, io, details);
-    }
-
-    let profile_hints = details
-        .quality_profile
-        .map(|qp| get_quality_hints_with_dpr(&qp, details.quality_profile_dpr));
-
-    let manual_and_default_hints = details.encoder_hints.and_then(|hints| hints.jpeg);
-
-    let mut progressive =
-        manual_and_default_hints.and_then(|hints| hints.progressive).unwrap_or(true);
-    if details.allow.jpeg_progressive != Some(true) {
-        progressive = false;
-    }
-
-    let manual_quality = manual_and_default_hints.and_then(|hints| hints.quality);
-
-    let matte = details.matte;
-    let moz_quality = profile_hints
-        .map(|hints: QualityProfileHints| hints.moz)
-        .or(manual_quality)
-        .unwrap_or(90.0)
-        .clamp(0.0, 100.0) as u8;
-
-    let _jpegli_quality = profile_hints
-        .map(|hints: QualityProfileHints| hints.jpegli)
-        .or(manual_quality)
-        .unwrap_or(90.0)
-        .clamp(0.0, 100.0) as u8;
-
-    //TODO: technically we should ignore the manual hint if qp is specified.
-    //Once we have tuned the quality profile, we should use that regardless.
-    let style =
-        manual_and_default_hints.and_then(|hints| hints.mimic).unwrap_or(JpegEncoderStyle::Default);
-
-    match style {
-        JpegEncoderStyle::LibjpegTurbo => {
-            let optimize_coding = progressive;
-            Ok(Box::new(
-                crate::codecs::mozjpeg::MozjpegEncoder::create_classic(
-                    ctx,
-                    Some(moz_quality),
-                    Some(progressive),
-                    Some(optimize_coding),
-                    matte,
-                    io,
-                )
-                .map_err(|e| e.at(here!()))?,
-            ))
-        }
-        JpegEncoderStyle::Default | JpegEncoderStyle::Mozjpeg | JpegEncoderStyle::Jpegli => {
-            //TODO: expand when we get jpegli
-            Ok(Box::new(
-                crate::codecs::mozjpeg::MozjpegEncoder::create(
-                    ctx,
-                    Some(moz_quality),
-                    Some(progressive),
-                    matte,
-                    io,
-                )
-                .map_err(|e| e.at(here!()))?,
-            ))
-        }
-    }
-}
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-fn create_webp_auto(
-    ctx: &Context,
-    io: IoProxy,
-    bitmap_key: BitmapKey,
-    decoder_io_ids: &[i32],
-    details: AutoEncoderDetails,
-) -> Result<Box<dyn Encoder>> {
-    // When both `c-codecs` and `zen-codecs` are compiled and C `libwebp` is
-    // denied, fall back to enabled `zenwebp` so `Format { format: Webp }`
-    // matches `v1/context/capabilities` reporting `webp.can_encode == true`.
-    #[cfg(feature = "zen-codecs")]
-    if !ctx.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::WebPEncoder) {
-        return create_zen_webp_auto(ctx, io, details);
-    }
-
-    let profile_hints = details
-        .quality_profile
-        .map(|qp| get_quality_hints_with_dpr(&qp, details.quality_profile_dpr));
-    let manual_and_default_hints = details.encoder_hints.and_then(|hints| hints.webp);
-    let manual_quality = manual_and_default_hints.and_then(|hints| hints.quality);
-    let manual_lossless = match manual_and_default_hints.and_then(|hints| hints.lossless) {
-        Some(BoolKeep::Keep) => {
-            Some(details.source_image_info.map(|info| info.lossless).unwrap_or(false))
-        }
-        Some(BoolKeep::True) => Some(true),
-        Some(BoolKeep::False) => Some(false),
-        None => None,
-    };
-    let matte = details.matte;
-    let manual_quality =
-        manual_and_default_hints.and_then(|hints| hints.quality).unwrap_or(80.0).clamp(0.0, 100.0);
-
-    // If there is no lossless=keep, webp.lossless=keep + lossless format (nor any lossless=true), go lossy
-    let lossless = details.needs_lossless.or(manual_lossless).unwrap_or(false);
-    let quality = if !lossless {
-        Some(profile_hints.map(|hints| hints.webp).unwrap_or(manual_quality))
-    } else {
-        None
-    };
-
-    Ok(Box::new(
-        crate::codecs::webp::WebPEncoder::create(ctx, io, quality, Some(lossless), matte)
-            .map_err(|e| e.at(here!()))?,
-    ))
-}
-
 fn create_lossless_png_auto(
     ctx: &Context,
     io: IoProxy,
-    preferred: Option<crate::codecs::NamedEncoders>,
     max_deflate: Option<bool>,
     matte: Option<s::Color>,
-    needs_alpha: bool,
 ) -> Result<Box<dyn Encoder>> {
-    let is_lossless_png = |e: crate::codecs::NamedEncoders| {
-        #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-        let is_quant = matches!(e, crate::codecs::NamedEncoders::PngQuantEncoder);
-        #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-        let is_quant = false;
-        e.is_png() && !is_quant
-    };
-    let picked = match preferred {
-        Some(pref) => ctx.enabled_codecs.preferred_or_first(pref, is_lossless_png),
-        None => ctx.enabled_codecs.first_encoder(is_lossless_png),
-    }
-    .ok_or_else(|| nerror!(ErrorKind::CodecDisabledError, "No lossless PNG encoder is enabled"))?;
-    match picked {
-        #[cfg(feature = "zen-codecs")]
-        crate::codecs::NamedEncoders::ZenPngEncoder => Ok(Box::new(
-            crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
-                ctx,
-                io,
-                max_deflate,
-                matte,
-            )
-            .map_err(|e| e.at(here!()))?,
-        )),
-        #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-        crate::codecs::NamedEncoders::LodePngEncoder => Ok(Box::new(
-            crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
-                .map_err(|e| e.at(here!()))?,
-        )),
-        #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-        crate::codecs::NamedEncoders::LibPngRsEncoder => {
-            let depth = if !needs_alpha { s::PngBitDepth::Png24 } else { s::PngBitDepth::Png32 };
-            let zlib_compression = if max_deflate == Some(true) { Some(9) } else { None };
-            Ok(Box::new(
-                crate::codecs::libpng_encoder::LibPngEncoder::create(
+    #[cfg(feature = "zen-codecs")]
+    {
+        let picked = ctx
+            .enabled_codecs
+            .preferred_or_first(crate::codecs::NamedEncoders::ZenPngEncoder, |e| e.is_png())
+            .ok_or_else(|| {
+                nerror!(ErrorKind::CodecDisabledError, "No lossless PNG encoder is enabled")
+            })?;
+        match picked {
+            crate::codecs::NamedEncoders::ZenPngEncoder => Ok(Box::new(
+                crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
                     ctx,
                     io,
-                    Some(depth),
+                    max_deflate,
                     matte,
-                    zlib_compression,
                 )
                 .map_err(|e| e.at(here!()))?,
-            ))
+            )),
+            _ => unreachable!("is_png() matched unhandled encoder {:?}", picked),
         }
-        _ => unreachable!("is_png() && !is_quant matched unhandled encoder {:?}", picked),
+    }
+    #[cfg(not(feature = "zen-codecs"))]
+    {
+        let _ = (ctx, io, max_deflate, matte);
+        Err(nerror!(
+            ErrorKind::CodecDisabledError,
+            "PNG encoding requires the 'zen-codecs' feature"
+        ))
     }
 }
 
@@ -1333,42 +977,7 @@ fn create_quantized_png_auto(
     max_deflate: Option<bool>,
     matte: Option<s::Color>,
 ) -> Result<Box<dyn Encoder>> {
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    {
-        if ctx.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::PngQuantEncoder)
-            && ctx.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::LodePngEncoder)
-        {
-            return Ok(Box::new(
-                crate::codecs::pngquant::PngquantEncoder::create(
-                    ctx,
-                    io,
-                    speed,
-                    quality,
-                    minimum_quality,
-                    max_deflate,
-                    matte,
-                )
-                .map_err(|e| e.at(here!()))?,
-            ));
-        }
-        #[cfg(feature = "zen-codecs")]
-        if ctx.enabled_codecs.encoders.contains(&crate::codecs::NamedEncoders::ZenPngEncoder) {
-            return Ok(Box::new(
-                crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
-                    ctx,
-                    io,
-                    speed,
-                    quality,
-                    minimum_quality,
-                    max_deflate,
-                    matte,
-                )
-                .map_err(|e| e.at(here!()))?,
-            ));
-        }
-        Err(nerror!(ErrorKind::CodecDisabledError, "No quantized PNG encoder is enabled"))
-    }
-    #[cfg(all(any(not(feature = "c-codecs"), feature = "forbid-c"), feature = "zen-codecs"))]
+    #[cfg(feature = "zen-codecs")]
     {
         Ok(Box::new(
             crate::codecs::zen_encoder::ZenEncoder::create_png_quantized(
@@ -1383,12 +992,12 @@ fn create_quantized_png_auto(
             .map_err(|e| e.at(here!()))?,
         ))
     }
-    #[cfg(all(any(not(feature = "c-codecs"), feature = "forbid-c"), not(feature = "zen-codecs")))]
+    #[cfg(not(feature = "zen-codecs"))]
     {
         let _ = (ctx, io, speed, quality, minimum_quality, max_deflate, matte);
         Err(nerror!(
             ErrorKind::CodecDisabledError,
-            "Quantized PNG encoding requires 'zen-codecs' or 'c-codecs'"
+            "Quantized PNG encoding requires the 'zen-codecs' feature"
         ))
     }
 }
@@ -1396,8 +1005,8 @@ fn create_quantized_png_auto(
 fn create_png_auto(
     ctx: &Context,
     io: IoProxy,
-    bitmap_key: BitmapKey,
-    decoder_io_ids: &[i32],
+    _bitmap_key: BitmapKey,
+    _decoder_io_ids: &[i32],
     details: AutoEncoderDetails,
 ) -> Result<Box<dyn Encoder>> {
     let profile_hints = details
@@ -1424,44 +1033,9 @@ fn create_png_auto(
 
     let max_deflate = manual_and_default_hints.and_then(|hints| hints.hint_max_deflate);
 
-    let default_lossless_preferred: Option<crate::codecs::NamedEncoders> = {
-        #[cfg(all(any(not(feature = "c-codecs"), feature = "forbid-c"), feature = "zen-codecs"))]
-        {
-            Some(crate::codecs::NamedEncoders::ZenPngEncoder)
-        }
-        #[cfg(all(
-            not(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                feature = "zen-codecs"
-            )),
-            feature = "lodepng",
-            not(feature = "forbid-unsafe")
-        ))]
-        {
-            Some(crate::codecs::NamedEncoders::LodePngEncoder)
-        }
-        #[cfg(all(
-            not(all(
-                any(not(feature = "c-codecs"), feature = "forbid-c"),
-                feature = "zen-codecs"
-            )),
-            any(not(feature = "lodepng"), feature = "forbid-unsafe")
-        ))]
-        {
-            None
-        }
-    };
-
     if let Some(profile_hints) = profile_hints {
         if profile_hints.png == 100 || lossless {
-            create_lossless_png_auto(
-                ctx,
-                io,
-                default_lossless_preferred,
-                max_deflate,
-                matte,
-                details.needs_alpha,
-            )
+            create_lossless_png_auto(ctx, io, max_deflate, matte)
         } else {
             create_quantized_png_auto(
                 ctx,
@@ -1475,47 +1049,6 @@ fn create_png_auto(
         }
     } else {
         match png_style {
-            PngEncoderStyle::Libpng => {
-                let preferred: Option<crate::codecs::NamedEncoders> = {
-                    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                    {
-                        Some(crate::codecs::NamedEncoders::LibPngRsEncoder)
-                    }
-                    #[cfg(all(
-                        any(not(feature = "c-codecs"), feature = "forbid-c"),
-                        feature = "zen-codecs"
-                    ))]
-                    {
-                        Some(crate::codecs::NamedEncoders::ZenPngEncoder)
-                    }
-                    #[cfg(all(
-                        any(not(feature = "c-codecs"), feature = "forbid-c"),
-                        not(feature = "zen-codecs"),
-                        feature = "lodepng",
-                        not(feature = "forbid-unsafe")
-                    ))]
-                    {
-                        Some(crate::codecs::NamedEncoders::LodePngEncoder)
-                    }
-                    #[cfg(all(
-                        any(not(feature = "c-codecs"), feature = "forbid-c"),
-                        not(feature = "zen-codecs"),
-                        any(not(feature = "lodepng"), feature = "forbid-unsafe")
-                    ))]
-                    {
-                        None
-                    }
-                };
-
-                create_lossless_png_auto(
-                    ctx,
-                    io,
-                    preferred,
-                    max_deflate,
-                    matte,
-                    details.needs_alpha,
-                )
-            }
             PngEncoderStyle::Pngquant | PngEncoderStyle::Default if !lossless => {
                 let manual_quality = manual_quality.map(|s| s.clamp(0.0, 100.0) as u8);
                 let manual_min_quality = manual_and_default_hints
@@ -1534,49 +1067,7 @@ fn create_png_auto(
                     matte,
                 )
             }
-            PngEncoderStyle::Lodepng => {
-                #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-                {
-                    Ok(Box::new(
-                        crate::codecs::lode::LodepngEncoder::create(ctx, io, max_deflate, matte)
-                            .map_err(|e| e.at(here!()))?,
-                    ))
-                }
-                #[cfg(all(
-                    any(not(feature = "lodepng"), feature = "forbid-unsafe"),
-                    feature = "zen-codecs"
-                ))]
-                {
-                    Ok(Box::new(
-                        crate::codecs::zen_encoder::ZenEncoder::create_png_with_deflate(
-                            ctx,
-                            io,
-                            max_deflate,
-                            matte,
-                        )
-                        .map_err(|e| e.at(here!()))?,
-                    ))
-                }
-                #[cfg(all(
-                    any(not(feature = "lodepng"), feature = "forbid-unsafe"),
-                    not(feature = "zen-codecs")
-                ))]
-                {
-                    let _ = (ctx, io, max_deflate, matte);
-                    Err(nerror!(
-                        ErrorKind::CodecDisabledError,
-                        "PNG encoding requires the 'zen-codecs' or 'lodepng' feature"
-                    ))
-                }
-            }
-            _ => create_lossless_png_auto(
-                ctx,
-                io,
-                default_lossless_preferred,
-                max_deflate,
-                matte,
-                details.needs_alpha,
-            ),
+            _ => create_lossless_png_auto(ctx, io, max_deflate, matte),
         }
     }
 }

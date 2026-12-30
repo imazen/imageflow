@@ -11,29 +11,16 @@ fn build_gray_png(w: u32, h: u32) -> Vec<u8> {
             pixels[(y * w + x) as usize] = ((x * 255) / (w - 1).max(1)) as u8;
         }
     }
-    #[cfg(feature = "zen-codecs")]
-    {
-        let gray: Vec<rgb::Gray<u8>> = pixels.into_iter().map(rgb::Gray::new).collect();
-        let img = imgref::Img::new(gray.as_slice(), w as usize, h as usize);
-        zenpng::encode_gray8(
-            img,
-            None,
-            &zenpng::EncodeConfig::default(),
-            &enough::Unstoppable,
-            &enough::Unstoppable,
-        )
-        .unwrap()
-    }
-    #[cfg(not(feature = "zen-codecs"))]
-    {
-        let mut enc = lodepng::Encoder::new();
-        enc.info_raw_mut().colortype = lodepng::ColorType::GREY;
-        enc.info_raw_mut().set_bitdepth(8);
-        enc.info_png_mut().color.colortype = lodepng::ColorType::GREY;
-        enc.info_png_mut().color.set_bitdepth(8);
-        enc.set_auto_convert(false);
-        enc.encode(&pixels, w as usize, h as usize).unwrap()
-    }
+    let gray: Vec<rgb::Gray<u8>> = pixels.into_iter().map(rgb::Gray::new).collect();
+    let img = imgref::Img::new(gray.as_slice(), w as usize, h as usize);
+    zenpng::encode_gray8(
+        img,
+        None,
+        &zenpng::EncodeConfig::default(),
+        &enough::Unstoppable,
+        &enough::Unstoppable,
+    )
+    .unwrap()
 }
 
 /// Build a grayscale JPEG from a gray PNG (decode + re-encode).
@@ -99,7 +86,7 @@ fn assert_grayscale_bitmap(input: Vec<u8>, label: &str) {
     })
     .unwrap();
     let png = ctx.take_output_buffer(1).unwrap();
-    let img = lodepng::decode32(&png).unwrap();
+    let img = decode_png_rgba32(&png);
     let mut non_gray = 0usize;
     let mut max_spread = 0u8;
     for px in &img.buffer {
@@ -158,7 +145,7 @@ fn test_gray_png_to_jpeg_roundtrip() {
     })
     .unwrap();
     let out_png = ctx.take_output_buffer(1).unwrap();
-    let img = lodepng::decode32(&out_png).unwrap();
+    let img = decode_png_rgba32(&out_png);
     let mut max_spread = 0u8;
     for px in &img.buffer {
         let spread = px.r.abs_diff(px.g).max(px.r.abs_diff(px.b));
@@ -178,7 +165,7 @@ fn test_gray_png_to_webp_roundtrip() {
     assert!(webp.starts_with(b"RIFF"), "output should be WebP");
     // Decode WebP back and check grayscale preserved (lossy allows some spread)
     let out = transcode(webp, "format=png");
-    let img = lodepng::decode32(&out).unwrap();
+    let img = decode_png_rgba32(&out);
     let mut max_spread = 0u8;
     for px in &img.buffer {
         let spread = px.r.abs_diff(px.g).max(px.r.abs_diff(px.b));
@@ -294,7 +281,7 @@ fn test_gray_source_to_all_formats() {
         );
         // Verify output is still grayscale (allowing lossy codec spread)
         let decoded = transcode(out, "format=png");
-        let img = lodepng::decode32(&decoded).unwrap();
+        let img = decode_png_rgba32(&decoded);
         let mut max_spread = 0u8;
         for px in &img.buffer {
             let spread = px.r.abs_diff(px.g).max(px.r.abs_diff(px.b));

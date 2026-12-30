@@ -157,12 +157,18 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: "Verify C codecs, lodepng, append_only_set and mimalloc are absent"
+      - name: "Verify C codecs and lodepng are absent on default and forbid-unsafe builds"
         run: |
           for p in imageflow_core imageflow_tool_lib imageflow_abi; do
+            cargo tree -p "$p" --locked -e normal,build --prefix none --target all > "$RUNNER_TEMP/tree-default.txt"
+            grep -q "^$p " "$RUNNER_TEMP/tree-default.txt"
+            if grep -E "^(lodepng|mozjpeg-sys|libpng-sys|libwebp-sys|libz-sys|lcms2-sys|imagequant|imagequant-sys|imageflow_c_components) " "$RUNNER_TEMP/tree-default.txt"; then
+              echo "::error::$p default build pulls in a purged C/lodepng crate"
+              exit 1
+            fi
             cargo tree -p "$p" $SAFE_ARGS -e normal,build --prefix none --target all > "$RUNNER_TEMP/tree.txt"
             grep -q "^$p " "$RUNNER_TEMP/tree.txt"
-            if grep -E "^(lodepng|append_only_set|mimalloc|libmimalloc-sys|mozjpeg-sys|libpng-sys|libwebp-sys|libz-sys|lcms2-sys|imagequant-sys|imageflow_c_components) " "$RUNNER_TEMP/tree.txt"; then
+            if grep -E "^(lodepng|append_only_set|mimalloc|libmimalloc-sys|mozjpeg-sys|libpng-sys|libwebp-sys|libz-sys|lcms2-sys|imagequant|imagequant-sys|imageflow_c_components) " "$RUNNER_TEMP/tree.txt"; then
               echo "::error::$p pulls in a crate that forbid-unsafe must exclude"
               exit 1
             fi
@@ -257,7 +263,6 @@ jobs:
             target-cpu: generic
             nuget-rid: linux-arm64
             target: aarch64-unknown-linux-gnu
-            features: neon
             cross: 'true'
             force-cross: 'false'
             max-glibc: '2.35'

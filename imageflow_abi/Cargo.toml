@@ -31,11 +31,8 @@ doctest = false
 
 
 [features]
-default = ["zen-codecs", "lodepng"]
+default = ["zen-codecs"]
 zen-codecs = ["imageflow_core/zen-codecs"]
-lodepng = ["imageflow_core/lodepng"]
-c-codecs = ["imageflow_core/c-codecs"]
-forbid-c = ["imageflow_core/forbid-c"]
 forbid-unsafe = ["imageflow_core/forbid-unsafe"]
 
 [dependencies]

@@ -42,7 +42,6 @@ base64 = "0.22"
 hex = "0.4"
 # TODO(rgb-0.8.91): Change back to "0.8.91" when published to crates.io
 rgb = { version = "0.8.53", features = ["bytemuck"] }
-lodepng = { version = "3", default-features = false, features = ["rust_backend"], optional = true }
 zenflate = "0.6.1"
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
@@ -89,18 +88,9 @@ zenjxl = { version = "0.3.0", features = ["zencodec"], optional = true }
 zenbitmaps = { version = "0.2.0", features = ["bmp", "zencodec"], optional = true }
 mozjpeg-rs = { version = "0.10.0", optional = true, default-features = false, features = ["fast-yuv", "simd", "zencodec"] }
 
-# --- C codec dependencies (optional, gated behind c-codecs feature) ---
-imageflow_c_components = { path = "../c_components", optional = true }
-imagequant = { version = "4", optional = true }
-mozjpeg = { version = "0.10", optional = true }
-mozjpeg-sys = { version = "2", features = ["nasm_simd"], optional = true }
-libpng-sys = { version = "1.1.9", features = ["static", "static-libz", "libz-sys"], optional = true }
-libwebp-sys = { version = "0.14.1", optional = true }
-libz-sys = { version = "1", features = ["static"], optional = true }
-
 [dev-dependencies]
 fs2 = "0.4.3"
-lodepng = { version = "3", default-features = false, features = ["rust_backend"] }
+zenpng = { version = "0.2.1", features = ["zencodec"] }
 imageflow_http_helpers = { path = "../imageflow_http_helpers", version = "*" }
 criterion = "0.8"
 rand = "*"
@@ -116,27 +106,7 @@ seahash = "4.1.0"
 zenbench = "0.1.11"
 
 [features]
-default = ["zen-codecs", "lodepng"]
-neon = ["libwebp-sys?/neon"]
-# Optional lodepng PNG encoder (backed by zenflate). Enabled by default for
-# backwards-compatible `Lodepng` preset output; overridden off by `forbid-unsafe`
-# (which routes `Lodepng` preset and `helpers::write_png` to Pure safe-Rust `zenpng`).
-lodepng = ["dep:lodepng"]
-# All C library codecs: mozjpeg, libpng, libwebp, and the C components library.
-# Also includes `bmp`, `gif` (pure safe-Rust zenbitmaps/zengif) and `lodepng`
-# (used by C pngquant) so c-codecs-only builds remain self-contained.
-c-codecs = [
-    "bmp",
-    "gif",
-    "lodepng",
-    "dep:imageflow_c_components",
-    "dep:imagequant",
-    "dep:evalchroma",
-    "dep:mozjpeg", "dep:mozjpeg-sys",
-    "dep:libpng-sys",
-    "dep:libwebp-sys",
-    "dep:libz-sys",
-]
+default = ["zen-codecs"]
 # Pure safe-Rust BMP (DIB) decoding/encoding via zenbitmaps + the zencodec bridge.
 # On by default (issue #626): user-submitted "JPEG"s are sometimes bitmaps.
 bmp = ["dep:rayon", "dep:zenbitmaps", "dep:zenpixels"]
@@ -159,18 +129,10 @@ zen-codecs = [
     "dep:zenpixels",
     "dep:mozjpeg-rs",
 ]
-# Disables all C code and C codecs inside imageflow (even if `c-codecs` is also
-# enabled via feature unification or `--all-features`), keeping `#![forbid(unsafe_code)]`
-# active so pure-Rust code paths can run under Miri. Cargo features are additive, so
-# omitting `c-codecs` avoids compiling `-sys` crates altogether.
-forbid-c = ["imageflow_c_components?/forbid-c"]
-# Pure safe-Rust mode: implies `forbid-c`, disables `lodepng`, disables `append_only_set`
-# in `imageflow_types`, disables `mimalloc` in `imageflow_helpers`, and keeps
-# `#![forbid(unsafe_code)]` active across every non-FFI workspace crate even under
-# `--all-features`. Use `--no-default-features --features zen-codecs,forbid-unsafe`
-# to omit `lodepng` and C `-sys` crates from the dependency graph altogether.
+# Pure safe-Rust mode: disables `append_only_set` in `imageflow_types` and
+# `mimalloc` in `imageflow_helpers`, keeping `#![forbid(unsafe_code)]` active
+# across every non-FFI workspace crate even under `--all-features`.
 forbid-unsafe = [
-    "forbid-c",
     "imageflow_types/forbid-unsafe",
     "imageflow_helpers/forbid-unsafe",
 ]
@@ -180,11 +142,6 @@ moxcms = ["dep:moxcms"]
 schema-export = ["dep:utoipa", "imageflow_types/schema-export", "json-schema"]
 # Enable schemars-based JSON Schema generation. Enables the corresponding feature in imageflow_types
 json-schema = ["dep:schemars", "imageflow_types/json-schema"]
-
-[[example]]
-name = "jpeg_decode_bench"
-path = "examples/jpeg_decode_bench.rs"
-required-features = ["c-codecs", "zen-codecs"]
 
 [[example]]
 name = "profile_imageflow_decode"

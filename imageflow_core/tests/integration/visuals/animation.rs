@@ -49,7 +49,7 @@ fn webp_has_chunk(bytes: &[u8], fourcc: &[u8; 4]) -> bool {
 
 /// Decode a single pixel from a PNG byte buffer (top-left corner).
 fn decode_png_pixel(bytes: &[u8]) -> (u8, u8, u8, u8) {
-    let decoder = lodepng::decode32(bytes).unwrap();
+    let decoder = decode_png_rgba32(bytes);
     let pixel = &decoder.buffer[0];
     (pixel.r, pixel.g, pixel.b, pixel.a)
 }

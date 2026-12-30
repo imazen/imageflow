@@ -20,11 +20,6 @@ imageflow_types = { path = "../imageflow_types" }
 imageflow_core = { path = "../imageflow_core" }
 imageflow_riapi = { path = "../imageflow_riapi" }
 
-# Replicate [patch.crates-io] from the parent workspace so transitive
-# deps resolve to the same local crates.
-[patch.crates-io]
-libpng-sys = { git = "https://github.com/imazen/rust-libpng-sys" }
-
 [[bin]]
 name = "fuzz_decode"
 path = "fuzz_targets/fuzz_decode.rs"

@@ -41,10 +41,6 @@ fn main() {
         let mut ctx = Context::create().unwrap();
         // Force zen decoder for JPEG (matches bench_codecs zen path)
         ctx.enabled_codecs.prefer_decoder(imageflow_core::NamedDecoders::ZenJpegDecoder);
-        #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-        {
-            ctx.enabled_codecs.disable_decoder(imageflow_core::NamedDecoders::MozJpegRsDecoder);
-        }
         ctx.add_input_vector(0, jpeg.clone()).unwrap();
         ctx.execute_1(s::Execute001 {
             graph_recording: Some(s::Build001GraphRecording::off()),

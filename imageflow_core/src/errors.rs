@@ -297,26 +297,6 @@ impl From<::imageflow_helpers::colors::ParseColorError> for FlowError {
     }
 }
 
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-impl From<::imagequant::liq_error> for FlowError {
-    fn from(e: ::imagequant::liq_error) -> Self {
-        FlowError::without_location(ErrorKind::QuantizationError, format!("pngquant: {}", e))
-    }
-}
-
-#[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-impl From<::lodepng::Error> for FlowError {
-    fn from(e: ::lodepng::Error) -> Self {
-        let code = ::lodepng::ErrorCode::from(e).0;
-        let detail = match code {
-            1008 => format!("lodepng: zenflate zlib compression failed (code {code})"),
-            1009 => format!("lodepng: IDAT output write failed (code {code})"),
-            _ => format!("lodepng: {e} (code {code})"),
-        };
-        FlowError::without_location(ErrorKind::LodePngEncodingError, detail)
-    }
-}
-
 impl From<enough::StopReason> for FlowError {
     fn from(reason: enough::StopReason) -> Self {
         match reason {
@@ -623,23 +603,6 @@ mod codec_error_bridge_tests {
             fe.message
         );
         assert_eq!(fe.at[0].line(), caller_line, "caller line mismatch: {:?}", fe.at);
-    }
-
-    #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-    #[test]
-    fn lodepng_custom_zenflate_codes_are_descriptive() {
-        let fe_compress = FlowError::from(::lodepng::Error::new(1008));
-        assert!(
-            fe_compress.message.contains("zenflate") && fe_compress.message.contains("1008"),
-            "expected descriptive zenflate message, got: {}",
-            fe_compress.message
-        );
-        let fe_write = FlowError::from(::lodepng::Error::new(1009));
-        assert!(
-            fe_write.message.contains("IDAT") && fe_write.message.contains("1009"),
-            "expected descriptive IDAT write message, got: {}",
-            fe_write.message
-        );
     }
 
     #[test]

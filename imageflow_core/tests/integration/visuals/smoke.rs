@@ -141,13 +141,9 @@ fn smoke_test_png_ir4() {
 }
 
 #[test]
-#[cfg_attr(
-    any(not(feature = "c-codecs"), feature = "forbid-c"),
-    ignore = "zenjpeg is more tolerant of truncated input than mozjpeg — this \
-              particular corrupt.jpg decodes successfully on zen-only, so \
-              the test's decoder-must-reject assertion only holds with c-codecs. \
-              The no-crash guarantee still holds on zen-only via other smoke tests."
-)]
+#[ignore = "zenjpeg is more tolerant of truncated input than legacy C mozjpeg — this \
+            particular corrupt.jpg decodes successfully on zenjpeg; the no-crash \
+            guarantee still holds via other smoke tests and c_zen_parity."]
 fn smoke_test_corrupt_jpeg() {
     let steps = vec![Node::CommandString {
         kind: CommandStringKind::ImageResizer4,
@@ -700,7 +696,7 @@ fn test_gif_select_frame() {
 
     assert_eq!(&output_bytes[1..4], b"PNG", "Output should be a PNG");
 
-    let decoder = lodepng::decode32(&output_bytes).unwrap();
+    let decoder = decode_png_rgba32(&output_bytes);
     assert_eq!(decoder.width, 4);
     assert_eq!(decoder.height, 4);
     let pixel = &decoder.buffer[0];
@@ -737,7 +733,7 @@ fn test_gif_select_frame_0() {
     let output_bytes = ctx.take_output_buffer(1).unwrap();
     assert_eq!(&output_bytes[1..4], b"PNG", "Output should be a PNG");
 
-    let decoder = lodepng::decode32(&output_bytes).unwrap();
+    let decoder = decode_png_rgba32(&output_bytes);
     let pixel = &decoder.buffer[0];
     assert!(
         pixel.r > 200 && pixel.g < 50 && pixel.b < 50,
@@ -774,7 +770,7 @@ fn test_gif_select_frame_via_querystring() {
     let output_bytes = ctx.take_output_buffer(1).unwrap();
     assert_eq!(&output_bytes[1..4], b"PNG", "Output should be a PNG");
 
-    let decoder = lodepng::decode32(&output_bytes).unwrap();
+    let decoder = decode_png_rgba32(&output_bytes);
     let pixel = &decoder.buffer[0];
     assert!(
         pixel.g > 200 && pixel.r < 50 && pixel.b < 50,

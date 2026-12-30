@@ -1045,7 +1045,7 @@ fn test_matte_compositing_no_double_division() {
     ctx2.execute_1(execute2).unwrap();
 
     // Use lodepng to decode raw pixels from the output
-    let result = lodepng::decode32(output_bytes.as_slice()).unwrap();
+    let result = crate::common::decode_png_rgba32(output_bytes.as_slice());
     let out_w = result.width;
     let out_h = result.height;
     let out_pixels = result.buffer;
@@ -1188,7 +1188,7 @@ fn test_matte_compositing_fully_transparent_pixels() {
     ctx.execute_1(execute).unwrap();
     let output_bytes = ctx.take_output_buffer(1).unwrap();
 
-    let result = lodepng::decode32(output_bytes.as_slice()).unwrap();
+    let result = crate::common::decode_png_rgba32(output_bytes.as_slice());
     let out_w = result.width;
     let out_h = result.height;
     let out_pixels = result.buffer;
@@ -1293,7 +1293,7 @@ fn test_matte_compositing_mixed_alpha() {
     ctx.execute_1(execute).unwrap();
     let output_bytes = ctx.take_output_buffer(1).unwrap();
 
-    let result = lodepng::decode32(output_bytes.as_slice()).unwrap();
+    let result = crate::common::decode_png_rgba32(output_bytes.as_slice());
     let out_w = result.width;
     let out_pixels = result.buffer;
 
