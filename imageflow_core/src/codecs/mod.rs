@@ -12,27 +12,12 @@ use uuid::Uuid;
 #[cfg(feature = "zen-codecs")]
 pub fn write_png<T: AsRef<std::path::Path>>(
     path: T,
-    window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
+    bitmap: &crate::graphics::bitmaps::Bitmap,
 ) -> Result<()> {
     use std::io::Write;
     use zc::encode::{DynEncoderConfig, EncodeJob as _};
 
-    let w = window.w();
-    let h = window.h();
-    let bpp = window.t_per_pixel();
-    let stride = window.info().t_stride() as usize;
-    let bytes = window.get_slice();
-    let fmt = match (bpp, window.info().alpha_meaningful()) {
-        (4, true) => zenpixels::PixelFormat::RGBA8_SRGB,
-        (4, false) => zenpixels::PixelFormat::RGBX8_SRGB,
-        (3, _) => zenpixels::PixelFormat::RGB8_SRGB,
-        (1, _) => zenpixels::PixelFormat::GRAY8_SRGB,
-        _ => return Err(nerror!(ErrorKind::InvalidState, "Unsupported pixel format")),
-    };
-
-    let view = zenpixels::PixelView::new(bytes, w, h, stride, fmt).map_err(|e| {
-        FlowError::from_at_error(ErrorKind::ImageEncodingError, "zenpng pixel view", &e)
-    })?;
+    let view = bitmap.as_pixel_view();
     let config = zenpng::PngEncoderConfig::new()
         .with_compression(zenpng::Compression::Fast)
         .with_max_threads(4);
@@ -53,7 +38,7 @@ pub fn write_png<T: AsRef<std::path::Path>>(
 #[cfg(not(feature = "zen-codecs"))]
 pub fn write_png<T: AsRef<std::path::Path>>(
     _path: T,
-    _window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
+    _bitmap: &crate::graphics::bitmaps::Bitmap,
 ) -> Result<()> {
     Err(nerror!(ErrorKind::CodecDisabledError, "PNG writing requires the 'zen-codecs' feature"))
 }
@@ -1450,76 +1435,49 @@ mod enabled_codecs_size_tests {
     #[cfg(feature = "zen-codecs")]
     #[test]
     fn write_png_roundtrips_opaque_alpha_and_gray_bitmaps() {
-        use crate::graphics::bitmaps::{Bitmap, BitmapCompositing, ColorSpace};
+        use crate::graphics::bitmaps::{Bitmap, BitmapCompositing};
         let pid = std::process::id();
         let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
 
         // 4bpp opaque -> RGBX8 zero-copy -> 24-bit RGB PNG (IHDR color type 2)
         // Use 20x20 (>256 distinct non-gray colors) so zenpng doesn't auto-reduce to indexed/gray.
-        let mut b_opaque = Bitmap::create_u8(
-            20,
-            20,
-            s::PixelLayout::RGBA,
-            false,
-            false,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
-        {
-            let mut win = b_opaque.get_window_u8().unwrap();
-            for (y, mut line) in win.scanlines().enumerate() {
-                for (x, px) in line.row_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    *px = [(x * 12) as u8, (y * 12) as u8, ((x + y) * 6 + 17) as u8, 0];
-                }
+        let mut b_opaque =
+            Bitmap::create_u8(20, 20, s::PixelLayout::RGBA, false, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        for (y, row) in b_opaque.rows_mut().enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *px = [(x * 12) as u8, (y * 12) as u8, ((x + y) * 6 + 17) as u8, 0];
             }
         }
         let p_opaque = dir.join(format!("imageflow_write_png_opaque_{pid}.png"));
-        super::write_png(&p_opaque, &mut b_opaque.get_window_u8().unwrap()).unwrap();
+        super::write_png(&p_opaque, &b_opaque).unwrap();
         let bytes = std::fs::read(&p_opaque).unwrap();
         let _ = std::fs::remove_file(&p_opaque);
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(bytes[25], 2, "opaque 4bpp bitmap should write RGB PNG (color type 2)");
 
         // 4bpp with meaningful alpha -> RGBA8 zero-copy -> 32-bit RGBA PNG (color type 6)
-        let mut b_alpha = Bitmap::create_u8(
-            20,
-            20,
-            s::PixelLayout::RGBA,
-            false,
-            true,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
-        {
-            let mut win = b_alpha.get_window_u8().unwrap();
-            for (y, mut line) in win.scanlines().enumerate() {
-                for (x, px) in line.row_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    *px = [(x * 12) as u8, (y * 12) as u8, ((x + y) * 6 + 17) as u8, 128];
-                }
+        let mut b_alpha =
+            Bitmap::create_u8(20, 20, s::PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        for (y, row) in b_alpha.rows_mut().enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *px = [(x * 12) as u8, (y * 12) as u8, ((x + y) * 6 + 17) as u8, 128];
             }
         }
         let p_alpha = dir.join(format!("imageflow_write_png_alpha_{pid}.png"));
-        super::write_png(&p_alpha, &mut b_alpha.get_window_u8().unwrap()).unwrap();
+        super::write_png(&p_alpha, &b_alpha).unwrap();
         let bytes = std::fs::read(&p_alpha).unwrap();
         let _ = std::fs::remove_file(&p_alpha);
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(bytes[25], 6, "alpha 4bpp bitmap should write RGBA PNG (color type 6)");
 
         // 1bpp grayscale -> GRAY8 zero-copy -> Grayscale PNG (color type 0)
-        let mut b_gray = Bitmap::create_u8(
-            8,
-            6,
-            s::PixelLayout::Gray,
-            false,
-            false,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
+        let b_gray =
+            Bitmap::create_u8(8, 6, s::PixelLayout::Gray, false, BitmapCompositing::ReplaceSelf)
+                .unwrap();
         let p_gray = dir.join(format!("imageflow_write_png_gray_{pid}.png"));
-        super::write_png(&p_gray, &mut b_gray.get_window_u8().unwrap()).unwrap();
+        super::write_png(&p_gray, &b_gray).unwrap();
         let bytes = std::fs::read(&p_gray).unwrap();
         let _ = std::fs::remove_file(&p_gray);
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");

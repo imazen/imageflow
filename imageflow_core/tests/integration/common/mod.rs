@@ -7,7 +7,7 @@ use imageflow_types as s;
 pub mod macros;
 pub mod upload_tracker;
 
-use imageflow_core::graphics::bitmaps::BitmapWindowMut;
+use imageflow_core::graphics::bitmaps::Bitmap;
 use imageflow_core::{Context, ErrorKind, FlowError};
 use std::io::Write as _;
 use std::path::Path;
@@ -533,16 +533,15 @@ pub fn file_extension_for_bytes(bytes: &[u8]) -> &'static str {
 /// to avoid collisions between differently-shaped images. 4bpp RGBA rows are
 /// hashed in BGRA byte order so historical `visual_check_bitmap!` baselines
 /// remain bit-identical across the internal BGRA→RGBA storage migration.
-pub fn checksum_bitmap_window(bitmap_window: &mut BitmapWindowMut<u8>) -> String {
-    let w = bitmap_window.w();
-    let h = bitmap_window.h();
-    let bpp = bitmap_window.t_per_pixel();
+pub fn checksum_bitmap(bitmap: &Bitmap) -> String {
+    let w = bitmap.w();
+    let h = bitmap.h();
+    let bpp = bitmap.bytes_per_pixel();
 
     let mut buf = Vec::with_capacity(8 + (w as usize * h as usize * bpp));
     buf.extend_from_slice(&w.to_le_bytes());
     buf.extend_from_slice(&h.to_le_bytes());
-    for line in bitmap_window.scanlines() {
-        let row = line.row();
+    for row in bitmap.rows() {
         if bpp == 4 {
             for px in row.as_chunks::<4>().0 {
                 buf.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
@@ -675,8 +674,8 @@ pub struct Constraints {
 /// Prints the regression report to stderr. On failure, saves a comparison
 /// diff PNG to `.image-cache/diffs/`. On failure with `do_panic`, panics.
 fn compare_bitmaps_zensim(
-    actual: &BitmapWindowMut<u8>,
-    expected: &BitmapWindowMut<u8>,
+    actual: &Bitmap,
+    expected: &Bitmap,
     tolerance: &zensim_regress::testing::RegressionTolerance,
     diff_name: &str,
     do_panic: bool,
@@ -692,20 +691,15 @@ fn compare_bitmaps_zensim(
         "bitmap dimensions differ: actual {aw}x{ah} vs expected {ew}x{eh}"
     );
 
-    let actual_stride = actual.info().t_stride() as usize;
-    let expected_stride = expected.info().t_stride() as usize;
+    let (actual_slice, actual_stride) = actual.as_strided();
+    let (expected_slice, expected_stride) = expected.as_strided();
 
     let actual_img =
-        StridedBytes::try_new(actual.get_slice(), aw, ah, actual_stride, PixelFormat::Srgb8Rgba)
+        StridedBytes::try_new(actual_slice, aw, ah, actual_stride, PixelFormat::Srgb8Rgba)
             .expect("actual bitmap: invalid for zensim");
-    let expected_img = StridedBytes::try_new(
-        expected.get_slice(),
-        ew,
-        eh,
-        expected_stride,
-        PixelFormat::Srgb8Rgba,
-    )
-    .expect("expected bitmap: invalid for zensim");
+    let expected_img =
+        StridedBytes::try_new(expected_slice, ew, eh, expected_stride, PixelFormat::Srgb8Rgba)
+            .expect("expected bitmap: invalid for zensim");
 
     let z = Zensim::new(ZensimProfile::latest());
     let report = check_regression(&z, &expected_img, &actual_img, tolerance)
@@ -736,13 +730,12 @@ fn compare_bitmaps_zensim(
     (report.passed(), zdsim)
 }
 
-/// Convert a strided RGBA BitmapWindowMut to packed RGBA bytes.
-fn bitmap_to_rgba_bytes(bm: &BitmapWindowMut<u8>, w: u32, h: u32) -> Vec<u8> {
+/// Convert a strided RGBA Bitmap to packed RGBA bytes.
+fn bitmap_to_rgba_bytes(bm: &Bitmap, w: u32, h: u32) -> Vec<u8> {
     let row_bytes = (w as usize) * 4;
     let mut rgba = Vec::with_capacity(row_bytes * (h as usize));
-    for row in 0..h as usize {
-        let slice = bm.row(row).unwrap();
-        rgba.extend_from_slice(&slice[..row_bytes]);
+    for row in bm.rows() {
+        rgba.extend_from_slice(&row[..row_bytes]);
     }
     rgba
 }
@@ -754,8 +747,8 @@ fn bitmap_to_rgba_bytes(bm: &BitmapWindowMut<u8>, w: u32, h: u32) -> Vec<u8> {
 ///
 /// Returns the path to the saved PNG, or None if saving failed.
 fn save_diff_image(
-    expected: &BitmapWindowMut<u8>,
-    actual: &BitmapWindowMut<u8>,
+    expected: &Bitmap,
+    actual: &Bitmap,
     w: u32,
     h: u32,
     diff_name: &str,
@@ -831,22 +824,15 @@ pub fn compare_with(
     let actual_bitmap_key = decode_image(&mut image_context, 0);
 
     let actual_bitmaps = image_context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
-    let mut actual_bm =
-        actual_bitmaps.try_borrow_mut(actual_bitmap_key).map_err(|e| e.at(here!())).unwrap();
-    let actual_window = actual_bm.get_window_u8().unwrap();
+    let actual_bm =
+        actual_bitmaps.try_borrow(actual_bitmap_key).map_err(|e| e.at(here!())).unwrap();
 
     let expected_bitmaps = expected_context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
-    let mut expected_bm =
-        expected_bitmaps.try_borrow_mut(expected_bitmap_key).map_err(|e| e.at(here!())).unwrap();
-    let expected_window = expected_bm.get_window_u8().unwrap();
+    let expected_bm =
+        expected_bitmaps.try_borrow(expected_bitmap_key).map_err(|e| e.at(here!())).unwrap();
 
-    let (passed, _zdsim) = compare_bitmaps_zensim(
-        &actual_window,
-        &expected_window,
-        &tolerance,
-        "compare_with",
-        do_panic,
-    );
+    let (passed, _zdsim) =
+        compare_bitmaps_zensim(&actual_bm, &expected_bm, &tolerance, "compare_with", do_panic);
     passed
 }
 
@@ -865,27 +851,21 @@ pub fn check_visual_bitmap(
     test_init();
     let bitmaps = context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
     let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!())).unwrap();
-    let mut window = bm.get_window_u8().unwrap();
 
     // Normalize alpha for bitmaps where alpha is not meaningful (e.g., JPEG output).
     // Without this, the alpha channel contains platform-dependent values — some SIMD
     // paths in mozjpeg write 0xFF, others leave the zero-initialized canvas value.
     // Normalizing to 255 makes checksums deterministic across platforms.
-    window.normalize_unused_alpha().unwrap();
+    bm.normalize_unused_alpha().unwrap();
 
-    let hash = checksum_bitmap_window(&mut window);
-    let w = window.w() as usize;
-    let h = window.h() as usize;
-    let stride = window.info().t_stride() as usize;
+    let hash = checksum_bitmap(&bm);
+    let w = bm.w() as usize;
+    let h = bm.h() as usize;
+    let (slice, stride) = bm.as_strided();
 
-    let actual_img = zensim::StridedBytes::try_new(
-        window.get_slice(),
-        w,
-        h,
-        stride,
-        zensim::PixelFormat::Srgb8Rgba,
-    )
-    .expect("RGBA bitmap invalid for zensim");
+    let actual_img =
+        zensim::StridedBytes::try_new(slice, w, h, stride, zensim::PixelFormat::Srgb8Rgba)
+            .expect("RGBA bitmap invalid for zensim");
 
     check_against_baselines(global_manager(), identity, detail, &hash, &actual_img, tolerance)
 }
@@ -911,20 +891,14 @@ pub fn check_visual_bytes(
 
     let bitmaps = ctx.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
     let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!())).unwrap();
-    let mut window = bm.get_window_u8().unwrap();
-    window.normalize_unused_alpha().unwrap();
-    let w = window.w() as usize;
-    let h = window.h() as usize;
-    let stride = window.info().t_stride() as usize;
+    bm.normalize_unused_alpha().unwrap();
+    let w = bm.w() as usize;
+    let h = bm.h() as usize;
+    let (slice, stride) = bm.as_strided();
 
-    let actual_img = zensim::StridedBytes::try_new(
-        window.get_slice(),
-        w,
-        h,
-        stride,
-        zensim::PixelFormat::Srgb8Rgba,
-    )
-    .expect("RGBA bitmap invalid for zensim");
+    let actual_img =
+        zensim::StridedBytes::try_new(slice, w, h, stride, zensim::PixelFormat::Srgb8Rgba)
+            .expect("RGBA bitmap invalid for zensim");
 
     check_against_baselines(global_manager(), identity, detail, &hash, &actual_img, tolerance)
 }

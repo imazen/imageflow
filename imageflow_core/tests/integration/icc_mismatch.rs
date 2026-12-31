@@ -110,9 +110,8 @@ fn decoded_pixels(bytes: &[u8]) -> Vec<u8> {
     let key = decode_image(&mut ctx, 0);
     let bitmaps = ctx.borrow_bitmaps().unwrap();
     let mut bitmap = bitmaps.try_borrow_mut(key).unwrap();
-    let mut window = bitmap.get_window_u8().unwrap();
-    window.normalize_unused_alpha().unwrap();
-    window.scanlines().flat_map(|line| line.row().to_vec()).collect()
+    bitmap.normalize_unused_alpha().unwrap();
+    bitmap.rows().flat_map(|row| row.to_vec()).collect()
 }
 
 fn assert_profile_is_ignored(jpeg: &[u8]) {

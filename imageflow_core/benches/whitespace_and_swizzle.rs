@@ -1,4 +1,4 @@
-use imageflow_core::graphics::bitmaps::{Bitmap, BitmapCompositing, ColorSpace};
+use imageflow_core::graphics::bitmaps::{Bitmap, BitmapCompositing};
 use imageflow_core::graphics::whitespace::detect_content;
 use imageflow_core::Context;
 #[cfg(feature = "zen-codecs")]
@@ -75,29 +75,15 @@ fn make_textured_rgb_png(w: u32, h: u32) -> Vec<u8> {
 }
 
 fn make_bordered_bitmap(w: u32, h: u32) -> Bitmap {
-    let mut bitmap = Bitmap::create_u8(
-        w,
-        h,
-        PixelLayout::RGBA,
-        true,
-        true,
-        ColorSpace::StandardRGB,
-        BitmapCompositing::ReplaceSelf,
-    )
-    .unwrap();
-    {
-        let mut win = bitmap.get_window_u8().unwrap();
-        win.fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FFFFFFFF".to_string()))).unwrap();
-        // Multiple contrasting tiles inside border so whitespace strips find edges cleanly.
-        win.fill_rect(
-            w / 4,
-            h / 4,
-            w / 2,
-            h / 2,
-            &Color::Srgb(ColorSrgb::Hex("1A4B8CFF".to_string())),
-        )
+    let mut bitmap =
+        Bitmap::create_u8(w, h, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf).unwrap();
+    bitmap.fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FFFFFFFF".to_string()))).unwrap();
+    // Multiple contrasting tiles inside border so whitespace strips find edges cleanly.
+    bitmap
+        .fill_rect(w / 4, h / 4, w / 2, h / 2, &Color::Srgb(ColorSrgb::Hex("1A4B8CFF".to_string())))
         .unwrap();
-        win.fill_rect(
+    bitmap
+        .fill_rect(
             w / 2,
             h / 2,
             (w * 3) / 4,
@@ -105,17 +91,13 @@ fn make_bordered_bitmap(w: u32, h: u32) -> Bitmap {
             &Color::Srgb(ColorSrgb::Hex("C83E2BFF".to_string())),
         )
         .unwrap();
-    }
     bitmap
 }
 
 fn bench_whitespace_and_swizzle(suite: &mut Suite) {
     let (w, h) = (1280u32, 960u32);
-    let mut bordered = make_bordered_bitmap(w, h);
-    let initial_crop = {
-        let win = bordered.get_window_u8().unwrap();
-        detect_content(&win, 20).unwrap()
-    };
+    let bordered = make_bordered_bitmap(w, h);
+    let initial_crop = detect_content(&bordered, 20).unwrap();
     assert!(initial_crop.x1 > 0 && initial_crop.x2 < w);
 
     suite.group("whitespace_detect_1280x960", |g| {
@@ -129,10 +111,7 @@ fn bench_whitespace_and_swizzle(suite: &mut Suite) {
             c.max_iterations = 1;
         }
         g.bench("detect_content", move |b| {
-            b.iter(|| {
-                let win = bordered.get_window_u8().unwrap();
-                zenbench::black_box(detect_content(&win, 20).unwrap())
-            })
+            b.iter(|| zenbench::black_box(detect_content(&bordered, 20).unwrap()))
         });
     });
 

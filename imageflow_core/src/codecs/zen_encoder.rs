@@ -777,14 +777,13 @@ impl Encoder for ZenEncoder {
         {
             // ── Native JPEG path ──
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-            let src_alpha_meaningful = bitmap.info().alpha_meaningful();
-            let window = bitmap.get_window_u8().unwrap();
+            let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+            let src_alpha_meaningful = bitmap.alpha_meaningful();
 
-            let w = window.w() as usize;
-            let h = window.h() as usize;
-            let src_stride = window.info().t_stride() as usize;
-            let src_fmt = window.pixel_format();
+            let w = bitmap.w() as usize;
+            let h = bitmap.h() as usize;
+            let (src_slice, src_stride) = bitmap.as_strided();
+            let src_fmt = bitmap.pixel_format().map_err(|e| e.at(here!()))?;
 
             let needs_matte_copy = src_alpha_meaningful && src_fmt == PixelFormat::Bgra32;
             let extra_copy_bytes = if needs_matte_copy {
@@ -814,7 +813,7 @@ impl Encoder for ZenEncoder {
             ));
             let matte_color = self.matte.as_ref().unwrap_or(&default_white);
             let private_matted: Option<Vec<u8>> = if needs_matte_copy {
-                let mut owned = copy_packed_4bpp(window.get_slice(), w, h, src_stride)?;
+                let mut owned = copy_packed_4bpp(src_slice, w, h, src_stride)?;
                 crate::graphics::blend::apply_matte_rgba_bytes(&mut owned, matte_color.clone())
                     .map_err(|e| e.at(here!()))?;
                 Some(owned)
@@ -822,7 +821,6 @@ impl Encoder for ZenEncoder {
                 None
             };
 
-            let src_slice = window.get_slice();
             let row_bytes = w * src_fmt.bytes();
             let packed_ref = private_matted.as_deref();
 
@@ -952,8 +950,8 @@ impl Encoder for ZenEncoder {
             }
 
             return Ok(EncodeResult {
-                w: window.w_i32(),
-                h: window.h_i32(),
+                w: bitmap.w_i32(),
+                h: bitmap.h_i32(),
                 io_id: self.io.io_id(),
                 bytes: ::imageflow_types::ResultBytes::Elsewhere,
                 preferred_extension: "jpg".to_owned(),
@@ -966,11 +964,10 @@ impl Encoder for ZenEncoder {
             self.mode
         {
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-            let src_alpha_meaningful = bitmap.info().alpha_meaningful();
-            let window = bitmap.get_window_u8().unwrap();
-            let (w, h) = (window.w(), window.h());
-            let src_stride = window.info().t_stride() as usize;
+            let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+            let src_alpha_meaningful = bitmap.alpha_meaningful();
+            let (w, h) = (bitmap.w(), bitmap.h());
+            let (src_slice, src_stride) = bitmap.as_strided();
 
             if let Some(policy) = c.current_security().mem_budget_policy.as_ref() {
                 let est = zc::estimate::ResourceEstimate::unknown();
@@ -998,7 +995,7 @@ impl Encoder for ZenEncoder {
             }
 
             let (rgba_bytes, rgba_stride, rgba_fmt) = prepare_encoder_pixels(
-                window.get_slice(),
+                src_slice,
                 w,
                 h,
                 src_stride,
@@ -1085,12 +1082,10 @@ impl Encoder for ZenEncoder {
             use zc::encode::EncoderConfig as _;
 
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-            let src_alpha_meaningful = bitmap.info().alpha_meaningful();
-            let window = bitmap.get_window_u8().unwrap();
-            let (w, h) = (window.w(), window.h());
-            let src_stride = window.info().t_stride() as usize;
-            let src_slice = window.get_slice();
+            let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+            let src_alpha_meaningful = bitmap.alpha_meaningful();
+            let (w, h) = (bitmap.w(), bitmap.h());
+            let (src_slice, src_stride) = bitmap.as_strided();
 
             let effort = if progressive { 2 } else { 1 };
             let base_config = mozjpeg_rs::MozjpegEncoderConfig::new()
@@ -1197,13 +1192,11 @@ impl Encoder for ZenEncoder {
 
         // ── Zencodec path (WebP, GIF, JXL, AVIF, PNG, BMP) ──
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-        let src_alpha_meaningful = bitmap.info().alpha_meaningful();
+        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+        let src_alpha_meaningful = bitmap.alpha_meaningful();
 
-        let window = bitmap.get_window_u8().unwrap();
-        let (w, h) = (window.w(), window.h());
-        let src_stride = window.info().t_stride() as usize;
-        let src_slice = window.get_slice();
+        let (w, h) = (bitmap.w(), bitmap.h());
+        let (src_slice, src_stride) = bitmap.as_strided();
 
         // Pre-flight encode memory gate: codec working-set estimate + source buffer + any private copy.
         if let (EncodeMode::Zencodec(config), Some(policy)) =
@@ -1486,9 +1479,8 @@ mod regression_tests {
             codec.ensure_decoder(&ctx).unwrap().read_frame(&ctx).unwrap()
         };
         let bitmaps = ctx.borrow_bitmaps().unwrap();
-        let mut bm = bitmaps.try_borrow_mut(bitmap_key).unwrap();
-        let win = bm.get_window_u8().unwrap();
-        let px = &win.get_slice()[..4];
+        let bm = bitmaps.try_borrow(bitmap_key).unwrap();
+        let px = &bm.as_strided().0[..4];
         (px[0], px[1], px[2], px[3])
     }
 

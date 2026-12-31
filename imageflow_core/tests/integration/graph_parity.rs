@@ -67,15 +67,13 @@ fn run_case_via_core_json(case: &GraphCase) -> ExecResult {
 fn capture_bitmap_rgba(ctx: &Context, capture_id: i32) -> DecodedFrame {
     let key = ctx.get_captured_bitmap_key(capture_id).expect("missing captured bitmap key");
     let bitmaps = ctx.borrow_bitmaps().expect("borrow_bitmaps");
-    let mut bm = bitmaps.try_borrow_mut(key).expect("try_borrow_mut");
-    let alpha_meaningful = bm.info().alpha_meaningful();
-    let win = bm.get_window_u8().expect("get_window_u8");
-    let w = win.w();
-    let h = win.h();
-    assert_eq!(win.t_per_pixel(), 4, "expected 4bpp RGBA/RGBX bitmap");
+    let bm = bitmaps.try_borrow(key).expect("try_borrow");
+    let alpha_meaningful = bm.alpha_meaningful();
+    let w = bm.w();
+    let h = bm.h();
+    assert_eq!(bm.bytes_per_pixel(), 4, "expected 4bpp RGBA/RGBX bitmap");
     let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
-    for y in 0..h as usize {
-        let row = win.row(y).expect("row");
+    for row in bm.rows() {
         if alpha_meaningful {
             rgba.extend_from_slice(&row[..(w as usize) * 4]);
         } else {

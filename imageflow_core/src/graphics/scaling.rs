@@ -1,6 +1,7 @@
 use crate::graphics::bitmaps::BitmapCompositing;
 use crate::graphics::color::{self, ColorContext, WorkingFloatspace};
 use crate::graphics::prelude::*;
+use zenpixels::{PixelRect, PixelView, PixelViewMut};
 use zenresize::{
     AlphaMode, ChannelOrder, ColorSpace, Filter as ZenFilter, PixelFormat, ResizeConfig,
     SampleLayout, SampleType, SolidBackground, StreamingResize,
@@ -18,8 +19,9 @@ pub struct ScaleAndRenderParams {
 }
 
 pub fn scale_and_render(
-    input: BitmapWindowMut<u8>,
-    mut canvas_without_crop: BitmapWindowMut<u8>,
+    input: &Bitmap,
+    canvas: &mut Bitmap,
+    compositing: BitmapCompositing,
     info: &ScaleAndRenderParams,
 ) -> Result<(), FlowError> {
     let end_y = info.y.checked_add(info.h).ok_or_else(|| {
@@ -28,41 +30,35 @@ pub fn scale_and_render(
     let end_x = info.x.checked_add(info.w).ok_or_else(|| {
         nerror!(ErrorKind::InvalidArgument, "Destination rectangle x+w overflows u32")
     })?;
-    if end_y > canvas_without_crop.h() || end_x > canvas_without_crop.w() {
+    if end_y > canvas.h() || end_x > canvas.w() {
         return Err(nerror!(
             ErrorKind::InvalidArgument,
             "Destination rectangle for scale2d is out of bounds"
         ));
     }
-    let mut cropped_canvas;
-    if info.x == 0
-        && info.y == 0
-        && info.w == canvas_without_crop.w()
-        && info.h == canvas_without_crop.h()
-    {
-        cropped_canvas = canvas_without_crop;
-    } else {
-        cropped_canvas = canvas_without_crop
-            .window(info.x, info.y, end_x, end_y)
-            .ok_or_else(|| nerror!(ErrorKind::InvalidArgument, "Crop window out of bounds"))?
-    };
-
-    if input.info().pixel_layout() != PixelLayout::RGBA {
+    if input.pixel_layout() != PixelLayout::RGBA {
         return Err(nerror!(ErrorKind::MethodNotImplemented));
     }
-    if cropped_canvas.info().pixel_layout() != PixelLayout::RGBA {
+    if canvas.pixel_layout() != PixelLayout::RGBA {
         return Err(nerror!(ErrorKind::MethodNotImplemented));
     }
 
-    let compositing = cropped_canvas.info().compose().clone();
-    let alpha_meaningful = input.info().alpha_meaningful();
+    let alpha_meaningful = input.alpha_meaningful();
+    let canvas_alpha_meaningful = canvas.alpha_meaningful();
     let linear = info.scale_in_colorspace == WorkingFloatspace::LinearRGB;
     let zen_filter = map_filter(info.interpolation_filter);
+
+    let input_view = input.as_pixel_view();
+    let mut canvas_view = canvas.as_pixel_view_mut();
+    let mut cropped_canvas =
+        canvas_view
+            .crop_mut(PixelRect::new(info.x, info.y, info.w, info.h))
+            .map_err(|_| nerror!(ErrorKind::InvalidArgument, "Crop window out of bounds"))?;
 
     match compositing {
         BitmapCompositing::ReplaceSelf => {
             resize_to_canvas(
-                &input,
+                &input_view,
                 &mut cropped_canvas,
                 info,
                 zen_filter,
@@ -74,7 +70,7 @@ pub fn scale_and_render(
             if !alpha_meaningful {
                 // Opaque source ignores the matte completely; direct resize also honors sRGB mode.
                 resize_to_canvas(
-                    &input,
+                    &input_view,
                     &mut cropped_canvas,
                     info,
                     zen_filter,
@@ -85,17 +81,18 @@ pub fn scale_and_render(
                 // zenresize::StreamingResize::with_background forces linear=true; fall back to
                 // resize_and_composite (canvas is already filled with `color`) to honor sRGB mode.
                 resize_and_composite(
-                    &input,
+                    &input_view,
                     &mut cropped_canvas,
                     info,
                     zen_filter,
                     linear,
                     alpha_meaningful,
+                    canvas_alpha_meaningful,
                 )?;
             } else {
                 let rgba = color.to_rgba8().unwrap_or(rgb::RGBA8::new(0, 0, 0, 0));
                 resize_with_matte(
-                    &input,
+                    &input_view,
                     &mut cropped_canvas,
                     info,
                     zen_filter,
@@ -107,30 +104,35 @@ pub fn scale_and_render(
         }
         BitmapCompositing::BlendWithSelf => {
             resize_and_composite(
-                &input,
+                &input_view,
                 &mut cropped_canvas,
                 info,
                 zen_filter,
                 linear,
                 alpha_meaningful,
+                canvas_alpha_meaningful,
             )?;
         }
     }
+    drop(cropped_canvas);
+    drop(canvas_view);
+    canvas.set_compositing(BitmapCompositing::BlendWithSelf);
     Ok(())
 }
 
 /// Direct u8→u8 resize, writing output rows straight to the canvas.
 fn resize_to_canvas(
-    input: &BitmapWindowMut<u8>,
-    canvas: &mut BitmapWindowMut<u8>,
+    input: &PixelView<'_>,
+    canvas: &mut PixelViewMut<'_>,
     info: &ScaleAndRenderParams,
     filter: ZenFilter,
     linear: bool,
     alpha_meaningful: bool,
 ) -> Result<(), FlowError> {
     let desc = pixel_desc(alpha_meaningful);
-    let mut builder =
-        ResizeConfig::builder(input.w(), input.h(), info.w, info.h).filter(filter).format(desc);
+    let mut builder = ResizeConfig::builder(input.width(), input.height(), info.w, info.h)
+        .filter(filter)
+        .format(desc);
     if info.sharpen_percent_goal > 0.0 {
         builder = builder.resize_sharpen(info.sharpen_percent_goal);
     }
@@ -147,8 +149,8 @@ fn resize_to_canvas(
 
 /// Resize with a solid matte color background (u8→u8).
 fn resize_with_matte(
-    input: &BitmapWindowMut<u8>,
-    canvas: &mut BitmapWindowMut<u8>,
+    input: &PixelView<'_>,
+    canvas: &mut PixelViewMut<'_>,
     info: &ScaleAndRenderParams,
     filter: ZenFilter,
     linear: bool,
@@ -156,7 +158,7 @@ fn resize_with_matte(
     matte: rgb::RGBA8,
 ) -> Result<(), FlowError> {
     let desc = pixel_desc(alpha_meaningful);
-    let mut builder = ResizeConfig::builder(input.w(), input.h(), info.w, info.h)
+    let mut builder = ResizeConfig::builder(input.width(), input.height(), info.w, info.h)
         .filter(filter)
         .format(desc.clone());
     if info.sharpen_percent_goal > 0.0 {
@@ -179,15 +181,15 @@ fn resize_with_matte(
 
 /// Resize to linear f32, then composite over existing canvas.
 fn resize_and_composite(
-    input: &BitmapWindowMut<u8>,
-    canvas: &mut BitmapWindowMut<u8>,
+    input: &PixelView<'_>,
+    canvas: &mut PixelViewMut<'_>,
     info: &ScaleAndRenderParams,
     filter: ZenFilter,
     linear: bool,
     alpha_meaningful: bool,
+    canvas_alpha_meaningful: bool,
 ) -> Result<(), FlowError> {
     let in_desc = pixel_desc(alpha_meaningful);
-    let canvas_alpha_meaningful = canvas.info().alpha_meaningful();
     // Output linear f32 so we can composite in linear space. `next_output_row_f32` undoes the
     // resizer's internal premultiplication, so rows with meaningful alpha arrive straight.
     let out_desc = if alpha_meaningful {
@@ -201,7 +203,7 @@ fn resize_and_composite(
         .expect("RGBX F32 linear format is valid")
     };
 
-    let mut builder = ResizeConfig::builder(input.w(), input.h(), info.w, info.h)
+    let mut builder = ResizeConfig::builder(input.width(), input.height(), info.w, info.h)
         .filter(filter)
         .input(in_desc)
         .output(out_desc);
@@ -218,15 +220,14 @@ fn resize_and_composite(
 
     let cc = ColorContext::new(info.scale_in_colorspace, 0f32);
 
-    let out_row_len = info.w as usize * 4;
-    let mut out_y = 0usize;
+    let mut out_y = 0u32;
 
-    for y in 0..input.h() as usize {
-        stream.push_row(input.row(y).unwrap()).map_err(|e| {
+    for y in 0..input.height() {
+        stream.push_row(input.row(y)).map_err(|e| {
             FlowError::from_at_error(ErrorKind::InvalidState, "zenresize push_row", &e)
         })?;
         while let Some(f32_row) = stream.next_output_row_f32() {
-            let canvas_row = canvas.row_mut(out_y).unwrap();
+            let canvas_row = canvas.row_mut(out_y);
             composite_f32_over_srgb_u8(
                 &cc,
                 f32_row,
@@ -242,7 +243,7 @@ fn resize_and_composite(
         let f32_row = stream
             .next_output_row_f32()
             .ok_or_else(|| nerror!(ErrorKind::InvalidState, "finish promised rows but got none"))?;
-        let canvas_row = canvas.row_mut(out_y).unwrap();
+        let canvas_row = canvas.row_mut(out_y);
         composite_f32_over_srgb_u8(
             &cc,
             f32_row,
@@ -257,20 +258,20 @@ fn resize_and_composite(
 
 /// Push all input rows and drain u8 output rows to the canvas.
 fn drain_resize_u8<B: zenresize::Background>(
-    input: &BitmapWindowMut<u8>,
+    input: &PixelView<'_>,
     stream: &mut StreamingResize<B>,
-    canvas: &mut BitmapWindowMut<u8>,
+    canvas: &mut PixelViewMut<'_>,
     alpha_meaningful: bool,
 ) -> Result<(), FlowError> {
-    let out_row_len = canvas.w() as usize * 4;
-    let mut out_y = 0usize;
+    let out_row_len = canvas.width() as usize * 4;
+    let mut out_y = 0u32;
 
-    for y in 0..input.h() as usize {
-        stream.push_row(input.row(y).unwrap()).map_err(|e| {
+    for y in 0..input.height() {
+        stream.push_row(input.row(y)).map_err(|e| {
             FlowError::from_at_error(ErrorKind::InvalidState, "zenresize push_row", &e)
         })?;
         while let Some(row) = stream.next_output_row() {
-            let dest = canvas.row_mut(out_y).unwrap();
+            let dest = canvas.row_mut(out_y);
             dest[..out_row_len].copy_from_slice(&row[..out_row_len]);
             if !alpha_meaningful {
                 // Ensure alpha=255 when alpha isn't meaningful
@@ -286,7 +287,7 @@ fn drain_resize_u8<B: zenresize::Background>(
         let row = stream
             .next_output_row()
             .ok_or_else(|| nerror!(ErrorKind::InvalidState, "finish promised rows but got none"))?;
-        let dest = canvas.row_mut(out_y).unwrap();
+        let dest = canvas.row_mut(out_y);
         dest[..out_row_len].copy_from_slice(&row[..out_row_len]);
         if !alpha_meaningful {
             for pixel in dest[..out_row_len].as_chunks_mut::<4>().0 {
@@ -403,7 +404,7 @@ fn map_filter(f: crate::graphics::weights::Filter) -> ZenFilter {
 #[cfg(test)]
 mod composite_tests {
     use super::*;
-    use crate::graphics::bitmaps::{BitmapsContainer, ColorSpace};
+    use crate::graphics::bitmaps::BitmapsContainer;
 
     const SIZE: u32 = 4;
     /// 50% opaque mid gray. A source channel of 0 or 255 would hide premultiplication errors.
@@ -418,20 +419,11 @@ mod composite_tests {
         let mut bitmaps = BitmapsContainer::with_capacity(2);
         let mut create = |pixel: [u8; 4], alpha_meaningful, compose| {
             let key = bitmaps
-                .create_bitmap_u8(
-                    SIZE,
-                    SIZE,
-                    PixelLayout::RGBA,
-                    false,
-                    alpha_meaningful,
-                    ColorSpace::StandardRGB,
-                    compose,
-                )
+                .create_bitmap_u8(SIZE, SIZE, PixelLayout::RGBA, alpha_meaningful, compose)
                 .unwrap();
             let mut bitmap = bitmaps.try_borrow_mut(key).unwrap();
-            let mut window = bitmap.get_window_u8().unwrap();
-            for y in 0..SIZE as usize {
-                window.row_mut(y).unwrap().as_chunks_mut::<4>().0.fill(pixel);
+            for row in bitmap.rows_mut() {
+                row.as_chunks_mut::<4>().0.fill(pixel);
             }
             drop(bitmap);
             key
@@ -439,7 +431,7 @@ mod composite_tests {
         let source = create(source, source_alpha_meaningful, BitmapCompositing::ReplaceSelf);
         let canvas = create(canvas, canvas_alpha_meaningful, BitmapCompositing::BlendWithSelf);
 
-        let mut source = bitmaps.try_borrow_mut(source).unwrap();
+        let source = bitmaps.try_borrow(source).unwrap();
         let mut canvas = bitmaps.try_borrow_mut(canvas).unwrap();
         let params = ScaleAndRenderParams {
             x: 0,
@@ -450,10 +442,8 @@ mod composite_tests {
             interpolation_filter: crate::graphics::weights::Filter::Robidoux,
             scale_in_colorspace: WorkingFloatspace::LinearRGB,
         };
-        scale_and_render(source.get_window_u8().unwrap(), canvas.get_window_u8().unwrap(), &params)
-            .unwrap();
-        let mut window = canvas.get_window_u8().unwrap();
-        let row = window.row_mut(0).unwrap();
+        scale_and_render(&source, &mut canvas, BitmapCompositing::BlendWithSelf, &params).unwrap();
+        let row = canvas.row(0).unwrap();
         [row[0], row[1], row[2], row[3]]
     }
 

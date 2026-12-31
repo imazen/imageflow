@@ -1,6 +1,6 @@
 use crate::codecs::source_profile::SourceProfile;
 use crate::codecs::tiny_lru::TinyLru;
-use crate::graphics::bitmaps::{BitmapWindowMut, PixelLayout};
+use crate::graphics::bitmaps::{Bitmap, PixelLayout};
 use crate::{ErrorKind, FlowError, Result};
 use moxcms::{
     curve_from_gamma, BarycentricWeightScale, Chromaticity, CicpColorPrimaries, CicpProfile,
@@ -84,15 +84,12 @@ pub struct MoxcmsTransformCache;
 #[allow(clippy::too_many_arguments)]
 impl MoxcmsTransformCache {
     /// Apply a color transform from `profile` to sRGB on the given RGBA frame.
-    pub fn transform_to_srgb(
-        frame: &mut BitmapWindowMut<u8>,
-        profile: &SourceProfile,
-    ) -> Result<()> {
-        if frame.info().pixel_layout() != PixelLayout::RGBA {
+    pub fn transform_to_srgb(frame: &mut Bitmap, profile: &SourceProfile) -> Result<()> {
+        if frame.pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(
                 ErrorKind::InvalidArgument,
                 "moxcms transform requires RGBA pixel layout, got {:?}",
-                frame.info().pixel_layout()
+                frame.pixel_layout()
             ));
         }
 
@@ -289,7 +286,7 @@ impl MoxcmsTransformCache {
     /// on CMYK→RGB. Photoshop's standard CMYK→RGB intent is "Relative + BPC"; without
     /// BPC support, Perceptual is the safer fallback since it has its own implicit
     /// gamut/shadow handling. Revisit when moxcms adds BPC.
-    fn transform_cmyk_to_srgb(frame: &mut BitmapWindowMut<u8>, icc_bytes: &[u8]) -> Result<()> {
+    fn transform_cmyk_to_srgb(frame: &mut Bitmap, icc_bytes: &[u8]) -> Result<()> {
         let hash = Self::hash_icc_bytes(icc_bytes, false);
         let transform = if let Some(cached) = CMYK_TRANSFORMS.get(hash) {
             cached
@@ -301,8 +298,7 @@ impl MoxcmsTransformCache {
         let row_bytes = frame.w() as usize * 4;
         let mut scratch = vec![0u8; row_bytes];
 
-        for mut scanline in frame.scanlines() {
-            let row = scanline.row_mut();
+        for row in frame.rows_mut() {
             // Un-invert CMYK bytes in-place: mozjpeg stores 255-C, 255-M, 255-Y, 255-K
             for byte in row.iter_mut() {
                 *byte = 255 - *byte;
@@ -347,21 +343,19 @@ impl MoxcmsTransformCache {
     }
 
     /// Apply a cached transform directly to an RGBA frame (zero swizzling).
-    fn apply_transform(frame: &mut BitmapWindowMut<u8>, transform: &CachedTransform) -> Result<()> {
+    fn apply_transform(frame: &mut Bitmap, transform: &CachedTransform) -> Result<()> {
         match transform {
             CachedTransform::InPlace(t) => {
-                for mut scanline in frame.scanlines() {
-                    let row = scanline.row_mut();
+                for row in frame.rows_mut() {
                     t.transform(row).map_err(|e| FlowError::from_cms_error(e).at(here!()))?;
                 }
                 Ok(())
             }
             CachedTransform::Regular(t) => {
                 // Need a scratch buffer for the regular transform path
-                let row_bytes = frame.w() as usize * frame.t_per_pixel();
+                let row_bytes = frame.w() as usize * frame.bytes_per_pixel();
                 let mut scratch = vec![0u8; row_bytes];
-                for mut scanline in frame.scanlines() {
-                    let row = scanline.row_mut();
+                for row in frame.rows_mut() {
                     scratch.copy_from_slice(row);
                     t.transform(&scratch, row)
                         .map_err(|e| FlowError::from_cms_error(e).at(here!()))?;
@@ -374,8 +368,7 @@ impl MoxcmsTransformCache {
                 // For grayscale images, R=G=B so we take R channel as gray value.
                 let w = frame.w() as usize;
                 let mut gray_alpha = vec![0u8; w * 2];
-                for mut scanline in frame.scanlines() {
-                    let row = scanline.row_mut();
+                for row in frame.rows_mut() {
                     for (pixel, ga) in
                         row.as_chunks::<4>().0.iter().zip(gray_alpha.as_chunks_mut::<2>().0)
                     {

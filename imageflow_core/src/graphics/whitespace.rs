@@ -5,7 +5,7 @@ use ::std::option::Option::*;
 
 use imageflow_types::PixelFormat;
 
-use super::bitmaps::BitmapWindowMut;
+use super::bitmaps::Bitmap;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum ScanEdge {
@@ -281,7 +281,7 @@ impl WhitespaceSearch {
     }
 }
 
-pub fn detect_content(b: &BitmapWindowMut<u8>, threshold: u32) -> Option<RectCorners> {
+pub fn detect_content(b: &Bitmap, threshold: u32) -> Option<RectCorners> {
     if b.w() > i32::MAX as u32 || b.h() > i32::MAX as u32 {
         panic!("Bitmap dimension overflow")
     }
@@ -330,12 +330,7 @@ pub fn detect_content(b: &BitmapWindowMut<u8>, threshold: u32) -> Option<RectCor
     }
 }
 
-fn check_region(
-    search: &mut WhitespaceSearch,
-    buf: &mut Buffer,
-    b: &BitmapWindowMut<u8>,
-    region: &ScanRegion,
-) {
+fn check_region(search: &mut WhitespaceSearch, buf: &mut Buffer, b: &Bitmap, region: &ScanRegion) {
     if let Some(RectCorners { x1, y1, x2, y2 }) = search.get_search_rect(region) {
         let w = x2 - x1;
         let h = y2 - y1;
@@ -418,7 +413,7 @@ fn check_region(
 
 ///
 /// Computes a fast/approximated grayscale subset of the given bitmap
-fn fill_grayscale_buffer_from_bitmap(buf: &mut Buffer, b: &BitmapWindowMut<u8>) {
+fn fill_grayscale_buffer_from_bitmap(buf: &mut Buffer, b: &Bitmap) {
     approximate_grayscale(&mut buf.pixels, buf.w as usize, buf.x, buf.y, buf.w, buf.h, b)
 }
 pub fn approximate_grayscale(
@@ -428,7 +423,7 @@ pub fn approximate_grayscale(
     y: u32,
     w: u32,
     h: u32,
-    source_bitmap: &BitmapWindowMut<u8>,
+    source_bitmap: &Bitmap,
 ) {
     /* Red: 0.299;
     Green: 0.587;
@@ -440,22 +435,20 @@ pub fn approximate_grayscale(
         panic!("Invalid grayscale_Stride")
     }
 
-    let bytes_per_pixel = b.t_per_pixel();
-    let stride = b.info().t_stride() as usize;
-    let first_pixel = stride * y as usize + bytes_per_pixel * x as usize;
+    let bytes_per_pixel = b.bytes_per_pixel();
+    let (input_bitmap, stride) = b.as_strided();
     let remnant: usize = stride - (bytes_per_pixel * w as usize);
     let gray_remnant: usize = grayscale_stride - w as usize;
 
     let bitmap_bytes_accessed =
         stride * (y + h - 1) as usize + (bytes_per_pixel * (x + w) as usize);
-    if bitmap_bytes_accessed > stride * b.h() as usize {
+    if bitmap_bytes_accessed > input_bitmap.len() {
         panic!("Out of bounds bitmap access prevented");
     }
 
-    let input_bitmap = b.underlying_slice();
     let mut input_index = stride * y as usize + bytes_per_pixel * x as usize;
 
-    let fmt = b.info().calculate_pixel_format().unwrap();
+    let fmt = b.pixel_format().unwrap();
     match fmt {
         PixelFormat::Bgra32 => {
             let mut buf_ix = 0usize;

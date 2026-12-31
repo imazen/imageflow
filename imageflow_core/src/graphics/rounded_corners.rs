@@ -185,11 +185,11 @@ impl QuadrantInfo {
 // }
 
 pub fn flow_bitmap_rgba_clear_around_rounded_corners(
-    b: &mut BitmapWindowMut<rgb::RGBA8>,
+    b: &mut Bitmap,
     round_corners_mode: RoundCornersMode,
     color: Color,
 ) -> Result<(), FlowError> {
-    if b.info().pixel_layout() != PixelLayout::RGBA {
+    if b.pixel_layout() != PixelLayout::RGBA {
         return Err(nerror!(ErrorKind::InvalidArgument, "Only RGBA supported for rounded corners"));
     }
 
@@ -268,8 +268,8 @@ pub fn flow_bitmap_rgba_clear_around_rounded_corners(
         let radius_of_solid_squared = radius_of_solid * radius_of_solid;
 
         for y in start_y..end_y {
-            let mut row_window = b.row_window(y as u32).unwrap();
-            let row_pixels = row_window.slice_mut();
+            let row_pixels =
+                bytemuck::cast_slice_mut::<u8, rgb::RGBA8>(b.row_mut(y as u32).unwrap());
             let yf = y as f32 + 0.5;
             let y_dist_from_center = (quadrant.center_y - yf).abs();
             let y_dist_squared = y_dist_from_center * y_dist_from_center;

@@ -4,7 +4,7 @@ use crate::{Context, Result};
 use super::*;
 use crate::codecs::cms;
 use crate::codecs::source_profile::SourceProfile;
-use crate::graphics::bitmaps::{row_to_rgba, Bitmap, BitmapCompositing, ColorSpace};
+use crate::graphics::bitmaps::{row_to_rgba, Bitmap, BitmapCompositing};
 use crate::io::IoProxy;
 use imageflow_types::PixelLayout;
 use std::any::Any;
@@ -790,8 +790,13 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         format: zenpixels::PixelFormat,
     ) -> std::result::Result<(), SinkError> {
         let layout = format.layout();
-        if layout.sample() != zenpixels::SampleType::U8 {
-            return Err(format!("BitmapRowSink requires U8 channels, got {:?}", format).into());
+        if layout.sample() != zenpixels::SampleType::U8
+            || layout.order() == zenpixels::ChannelOrder::Cmyk
+            || format.color().alpha() == zenpixels::AlphaMode::Premultiplied
+        {
+            return Err(
+                format!("BitmapRowSink requires straight U8 pixels, got {:?}", format).into()
+            );
         }
         self.width = width;
         self.height = height;
@@ -799,6 +804,17 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         self.needs_swizzle =
             matches!(layout.order(), zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx);
         Ok(())
+    }
+
+    fn max_buffer_rows(&self) -> core::num::NonZeroU32 {
+        if self.is_4bpp {
+            core::num::NonZeroU32::MAX
+        } else {
+            // Stream non-4bpp formats (RGB8/Gray8/GrayA8) in small strips so
+            // `self.temp` stays cache-sized instead of allocating a full-frame
+            // intermediate buffer.
+            core::num::NonZeroU32::new(64).unwrap()
+        }
     }
 
     fn provide_next_buffer(
@@ -1158,8 +1174,7 @@ impl Decoder for ZenDecoder {
             // profile, so source_profile is Srgb and this is a no-op.)
             if !matches!(source_profile, SourceProfile::Srgb) {
                 let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-                let mut window = bitmap.get_window_u8().unwrap();
-                let result = cms::transform_to_srgb(&mut window, &source_profile);
+                let result = cms::transform_to_srgb(&mut bitmap, &source_profile);
                 if let Err(e) = result
                     && !self.ignore_color_profile_errors
                 {
@@ -1255,40 +1270,35 @@ impl Decoder for ZenDecoder {
             let key = bitmaps.insert_bitmap(bitmap);
             (bitmaps, key)
         } else {
-            // For streaming push_decode, also accept native 8-bit RGB/Gray/GrayA
-            // so codecs like zenpng stream rows natively into BitmapRowSink
-            // (which expands strips via SIMD garb directly into the Bitmap)
-            // instead of falling back to full-frame buffered conversion.
-            let push_preferred = [
-                zenpixels::PixelFormat::RGBA8_SRGB,
-                zenpixels::PixelFormat::RGB8_SRGB,
-                zenpixels::PixelFormat::GRAY8_SRGB,
-                zenpixels::PixelFormat::GRAYA8_SRGB,
-            ];
+            // For PNG, pass an empty preference slice so zenpng streams its native
+            // 8-bit layout (RGBA8/RGB8/Gray8/GrayA8) directly into BitmapRowSink
+            // instead of negotiating RGB8 -> RGBA8 (which falls back to
+            // copy_decode_to_sink). Non-U8 PNGs (e.g. 16-bit) are rejected in
+            // BitmapRowSink::begin() and fall back to decode_buffered.
+            let push_preferred: &[zenpixels::PixelFormat] = match self.format {
+                zc::ImageFormat::Png => &[],
+                _ => &preferred,
+            };
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
             let bitmap_key = bitmaps
                 .create_bitmap_u8(
                     w,
                     h,
                     PixelLayout::RGBA,
-                    false,
                     has_alpha,
-                    ColorSpace::StandardRGB,
                     BitmapCompositing::ReplaceSelf,
                 )
                 .map_err(|e| e.at(here!()))?;
 
             let push_err = {
                 let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-                let mut window = bitmap.get_window_u8().unwrap();
-                let dst_stride = window.info().t_stride() as usize;
-                let dst = window.slice_mut();
+                let (dst, dst_stride) = bitmap.as_strided_mut();
 
                 let mut sink = BitmapRowSink::new(dst, dst_stride);
                 let config = &self.config;
                 let limits = effective_limits;
                 let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
-                let preferred_ref = &push_preferred;
+                let preferred_ref = push_preferred;
                 match run_pooled(c.current_security().max_threads, move || {
                     let mut job = config.dyn_job();
                     if let Some(l) = limits {
@@ -1358,8 +1368,7 @@ impl Decoder for ZenDecoder {
         // Apply CMS transform if needed
         if !matches!(source_profile, SourceProfile::Srgb) {
             let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-            let mut window = bitmap.get_window_u8().unwrap();
-            let result = cms::transform_to_srgb(&mut window, &source_profile);
+            let result = cms::transform_to_srgb(&mut bitmap, &source_profile);
             if let Err(e) = result
                 && !self.ignore_color_profile_errors
             {

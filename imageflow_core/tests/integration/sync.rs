@@ -235,12 +235,11 @@ fn load_image_guessing_format(path: &Path) -> Result<DecodedRgba, Box<dyn std::e
     let key = crate::common::decode_image(&mut ctx, 0);
     let bitmaps = ctx.borrow_bitmaps()?;
     let mut bm = bitmaps.try_borrow_mut(key)?;
-    let mut window = bm.get_window_u8().ok_or("decoded bitmap is not u8")?;
-    window.normalize_unused_alpha()?;
-    let (width, height) = (window.w(), window.h());
+    bm.normalize_unused_alpha()?;
+    let (width, height) = (bm.w(), bm.h());
     let mut pixels = Vec::with_capacity((width * height) as usize);
-    for line in window.scanlines() {
-        for px in line.row().as_chunks::<4>().0 {
+    for row in bm.rows() {
+        for px in row.as_chunks::<4>().0 {
             pixels.push([px[2], px[1], px[0], px[3]]);
         }
     }

@@ -1,7 +1,7 @@
 use rgb::RGBA8;
 
 use super::internal_prelude::*;
-use crate::graphics::{bitmaps::BitmapWindowMut, histogram::populate_histogram_from_window};
+use crate::graphics::{bitmaps::Bitmap, histogram::populate_histogram};
 // TODO: someday look into better algorithms - see http://colorconstancy.com/ and http://ipg.fer.hr/ipg/resources/color_constancy
 // http://localhost:39876/ir4/proxy_unsplash/photo-1496264057429-6a331647b69e?a.balancewhite=true&w=800
 // http://localhost:39876/ir4/proxy_unsplash/photo-1496264057429-6a331647b69e?w=800
@@ -49,7 +49,7 @@ fn create_byte_mapping(low: usize, high: usize) -> Vec<u8> {
 }
 
 fn apply_mappings(
-    bitmap: &mut BitmapWindowMut<RGBA8>,
+    bitmap: &mut Bitmap,
     map_red: &[u8],
     map_green: &[u8],
     map_blue: &[u8],
@@ -57,8 +57,8 @@ fn apply_mappings(
     if map_red.len() < 256 || map_green.len() < 256 || map_blue.len() < 256 {
         return Err(nerror!(crate::ErrorKind::InvalidState));
     }
-    for mut line in bitmap.scanlines() {
-        for pixel in line.row_mut() {
+    for row in bitmap.rows_mut() {
+        for pixel in bytemuck::cast_slice_mut::<u8, RGBA8>(row) {
             pixel.r = map_red[pixel.r as usize];
             pixel.g = map_green[pixel.g as usize];
             pixel.b = map_blue[pixel.b as usize];
@@ -68,7 +68,7 @@ fn apply_mappings(
 }
 
 fn white_balance_srgb_mut(
-    bitmap: &mut BitmapWindowMut<RGBA8>,
+    bitmap: &mut Bitmap,
     histograms: &[[u64; 256]; 3],
     pixels_sampled: u64,
     low_threshold: Option<f32>,
@@ -106,16 +106,20 @@ impl NodeDefMutateBitmap for WhiteBalanceSrgbMutDef {
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
 
-        let mut window = bitmap_bitmap.get_window_rgba32().unwrap();
-
         let mut histograms: [[u64; 256]; 3] = [[0; 256]; 3];
-        let pixels_sampled: u64 = window.w() as u64 * window.h() as u64;
+        let pixels_sampled: u64 = bitmap_bitmap.w() as u64 * bitmap_bitmap.h() as u64;
 
-        populate_histogram_from_window(&mut window, &mut histograms).map_err(|e| e.at(here!()))?;
+        populate_histogram(&bitmap_bitmap, &mut histograms).map_err(|e| e.at(here!()))?;
 
         if let NodeParams::Json(s::Node::WhiteBalanceHistogramAreaThresholdSrgb { threshold }) = *p
         {
-            white_balance_srgb_mut(&mut window, &histograms, pixels_sampled, threshold, threshold)
+            white_balance_srgb_mut(
+                &mut bitmap_bitmap,
+                &histograms,
+                pixels_sampled,
+                threshold,
+                threshold,
+            )
         } else {
             Err(nerror!(crate::ErrorKind::NodeParamsMismatch, "Need ColorMatrixSrgb, got {:?}", p))
         }
