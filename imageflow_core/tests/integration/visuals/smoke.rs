@@ -425,7 +425,7 @@ fn test_detect_whitespace_basic() {
         .create_bitmap_u8(
             10,
             10,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             false,
             true,
             ColorSpace::StandardRGB,
@@ -449,7 +449,7 @@ fn test_detect_whitespace_basic() {
         .create_bitmap_u8(
             100,
             100,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             false,
             true,
             ColorSpace::StandardRGB,
@@ -530,7 +530,7 @@ fn test_detect_whitespace_all_small_images() {
                 .create_bitmap_u8(
                     w,
                     h,
-                    PixelLayout::BGRA,
+                    PixelLayout::RGBA,
                     false,
                     true,
                     ColorSpace::StandardRGB,

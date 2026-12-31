@@ -461,10 +461,10 @@ pub fn approximate_grayscale(
             let mut buf_ix = 0usize;
             for y in 0..h {
                 for x in 0..w {
-                    let bgra = &input_bitmap[input_index..input_index + 4];
+                    let rgba = &input_bitmap[input_index..input_index + 4];
                     let gray =
-                        ((233 * bgra[0] as u32 + 1197 * bgra[1] as u32 + 610 * bgra[2] as u32)
-                            * bgra[3] as u32)
+                        ((610 * rgba[0] as u32 + 1197 * rgba[1] as u32 + 233 * rgba[2] as u32)
+                            * rgba[3] as u32)
                             .div_ceil(524288) as u16;
                     grayscale[buf_ix] = if gray > 255 { 255 } else { gray as u8 };
                     input_index += 4;
@@ -478,10 +478,10 @@ pub fn approximate_grayscale(
             let mut buf_ix = 0usize;
             for y in 0..h {
                 for x in 0..w {
-                    let bgra = &input_bitmap[input_index..input_index + 3];
+                    let rgb = &input_bitmap[input_index..input_index + 3];
                     grayscale[buf_ix] =
-                        ((233 * bgra[0] as u32 + 1197 * bgra[1] as u32 + 610 * bgra[2] as u32)
-                            / 2048) as u8;
+                        ((610 * rgb[0] as u32 + 1197 * rgb[1] as u32 + 233 * rgb[2] as u32) / 2048)
+                            as u8;
                     input_index += 3;
                     buf_ix += 1;
                 }
@@ -493,9 +493,9 @@ pub fn approximate_grayscale(
             let mut buf_ix = 0usize;
             for y in 0..h {
                 for x in 0..w {
-                    let bgra = &input_bitmap[input_index..input_index + 4];
+                    let rgba = &input_bitmap[input_index..input_index + 4];
                     grayscale[buf_ix] =
-                        ((233 * bgra[0] as u32 + 1197 * bgra[1] as u32 + 610 * bgra[2] as u32)
+                        ((610 * rgba[0] as u32 + 1197 * rgba[1] as u32 + 233 * rgba[2] as u32)
                             / 2048) as u8;
                     input_index += 4;
                     buf_ix += 1;
@@ -508,8 +508,8 @@ pub fn approximate_grayscale(
             let mut buf_ix = 0usize;
             for y in 0..h {
                 for x in 0..w {
-                    let bgra = &input_bitmap[input_index..input_index + 1];
-                    grayscale[buf_ix] = bgra[0];
+                    let gray = &input_bitmap[input_index..input_index + 1];
+                    grayscale[buf_ix] = gray[0];
                     input_index += 1;
                     buf_ix += 1;
                 }

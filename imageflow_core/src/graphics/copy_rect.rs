@@ -103,11 +103,10 @@ pub fn copy_rectangle(
         }
         Ok(())
         // The next branch is for 24->32 (of any type)
-    } else if input_fmt == PixelFormat::Bgr24 && canvas_layout == PixelLayout::BGRA {
+    } else if input_fmt == PixelFormat::Bgr24 && canvas_layout == PixelLayout::RGBA {
         for mut row in from_window.scanlines().zip(to_window.scanlines()) {
-            // Bgr24 [B, G, R] -> Bgra32 [B, G, R, 255] uses the exact same 3->4 append-0xff layout as rgb_to_rgba.
             garb::bytes::rgb_to_rgba(row.0.row(), row.1.row_mut()).map_err(|e| {
-                nerror!(crate::ErrorKind::InvalidOperation, "Bgr24 -> Bgra32 copy failed: {:?}", e)
+                nerror!(crate::ErrorKind::InvalidOperation, "Rgb24 -> Rgba32 copy failed: {:?}", e)
             })?;
         }
         Ok(())
@@ -127,11 +126,11 @@ mod tests {
     use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace};
 
     #[test]
-    fn copy_rectangle_bgr24_to_bgra32_preserves_bgr_and_sets_alpha_ff() {
+    fn copy_rectangle_rgb24_to_rgba32_preserves_rgb_and_sets_alpha_ff() {
         let mut src = Bitmap::create_u8(
             4,
             2,
-            PixelLayout::BGR,
+            PixelLayout::RGB,
             false,
             false,
             ColorSpace::StandardRGB,
@@ -140,18 +139,18 @@ mod tests {
         .unwrap();
         {
             let mut win = src.get_window_u8().unwrap();
-            let bgr_rows = [
+            let rgb_rows = [
                 [10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
                 [15u8, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125],
             ];
             for (y, mut row) in win.scanlines().enumerate() {
-                row.row_mut().copy_from_slice(&bgr_rows[y]);
+                row.row_mut().copy_from_slice(&rgb_rows[y]);
             }
         }
         let mut dst = Bitmap::create_u8(
             4,
             2,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,
@@ -178,7 +177,7 @@ mod tests {
         let mut src = Bitmap::create_u8(
             8,
             8,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,
@@ -188,7 +187,7 @@ mod tests {
         let mut dst = Bitmap::create_u8(
             8,
             8,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,

@@ -7,7 +7,7 @@ use imageflow_types::{PixelFormat, PixelLayout};
 
 // Step 2: Port flow_bitmap_bgra_flip_vertical to a safe, window-based approach
 /// Safely flip a bitmap vertically by swapping rows top-to-bottom.
-pub fn flow_bitmap_bgra_flip_vertical_safe(b: &mut Bitmap) -> Result<(), FlowError> {
+pub fn flow_bitmap_rgba_flip_vertical_safe(b: &mut Bitmap) -> Result<(), FlowError> {
     // Step 2a: Determine image size and retrieve a safe window into the bitmap
     let (width, height) = b.size();
     let mut top =
@@ -22,7 +22,7 @@ pub fn flow_bitmap_bgra_flip_vertical_safe(b: &mut Bitmap) -> Result<(), FlowErr
 
 // Step 3: Port flow_bitmap_bgra_flip_horizontal to a safe, window-based approach
 /// Safely flip a bitmap horizontally by reversing each row in place.
-pub fn flow_bitmap_bgra_flip_horizontal_safe(b: &mut Bitmap) -> Result<(), FlowError> {
+pub fn flow_bitmap_rgba_flip_horizontal_safe(b: &mut Bitmap) -> Result<(), FlowError> {
     // Step 3a: Determine image size and retrieve a safe window
     let (width, height) = b.size();
     let pixel_format = b.info().calculate_pixel_format().map_err(|e| e.at(here!()))?;
@@ -32,7 +32,7 @@ pub fn flow_bitmap_bgra_flip_horizontal_safe(b: &mut Bitmap) -> Result<(), FlowE
         b.get_window_u8().ok_or_else(|| nerror!(ErrorKind::InvalidArgument, "No valid window"))?;
 
     // Reverse the pixel in each row
-    for mut scanline in window.scanlines_bgra().unwrap() {
+    for mut scanline in window.scanlines_rgba().unwrap() {
         scanline.row_mut().reverse();
     }
     Ok(())

@@ -22,36 +22,15 @@ pub fn write_png<T: AsRef<std::path::Path>>(
     let bpp = window.t_per_pixel();
     let stride = window.info().t_stride() as usize;
     let bytes = window.get_slice();
-    let row_bytes = (w as usize) * bpp;
-
-    let (fmt, owned): (zenpixels::PixelFormat, Option<Vec<u8>>) =
-        match (bpp, window.info().alpha_meaningful()) {
-            (4, true) => (zenpixels::PixelFormat::BGRA8_SRGB, None),
-            (4, false) => (zenpixels::PixelFormat::BGRX8_SRGB, None),
-            (3, _) => {
-                let total = (w as usize)
-                    .checked_mul(h as usize)
-                    .and_then(|px| px.checked_mul(3))
-                    .ok_or_else(|| err_oom!())?;
-                let mut rgb = Vec::new();
-                rgb.try_reserve_exact(total).map_err(|_| err_oom!())?;
-                for y in 0..h as usize {
-                    let row = &bytes[y * stride..y * stride + row_bytes];
-                    for px in row.as_chunks::<3>().0 {
-                        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
-                    }
-                }
-                (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
-            }
-            (1, _) => (zenpixels::PixelFormat::GRAY8_SRGB, None),
-            _ => return Err(nerror!(ErrorKind::InvalidState, "Unsupported pixel format")),
-        };
-
-    let (src_bytes, src_stride) = match owned.as_deref() {
-        Some(v) => (v, (w as usize) * 3),
-        None => (bytes, stride),
+    let fmt = match (bpp, window.info().alpha_meaningful()) {
+        (4, true) => zenpixels::PixelFormat::RGBA8_SRGB,
+        (4, false) => zenpixels::PixelFormat::RGBX8_SRGB,
+        (3, _) => zenpixels::PixelFormat::RGB8_SRGB,
+        (1, _) => zenpixels::PixelFormat::GRAY8_SRGB,
+        _ => return Err(nerror!(ErrorKind::InvalidState, "Unsupported pixel format")),
     };
-    let view = zenpixels::PixelView::new(src_bytes, w, h, src_stride, fmt).map_err(|e| {
+
+    let view = zenpixels::PixelView::new(bytes, w, h, stride, fmt).map_err(|e| {
         FlowError::from_at_error(ErrorKind::ImageEncodingError, "zenpng pixel view", &e)
     })?;
     let config = zenpng::PngEncoderConfig::new()
@@ -1475,12 +1454,12 @@ mod enabled_codecs_size_tests {
         let pid = std::process::id();
         let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
 
-        // 4bpp opaque -> BGRX8 zero-copy -> 24-bit RGB PNG (IHDR color type 2)
+        // 4bpp opaque -> RGBX8 zero-copy -> 24-bit RGB PNG (IHDR color type 2)
         // Use 20x20 (>256 distinct non-gray colors) so zenpng doesn't auto-reduce to indexed/gray.
         let mut b_opaque = Bitmap::create_u8(
             20,
             20,
-            s::PixelLayout::BGRA,
+            s::PixelLayout::RGBA,
             false,
             false,
             ColorSpace::StandardRGB,
@@ -1502,11 +1481,11 @@ mod enabled_codecs_size_tests {
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(bytes[25], 2, "opaque 4bpp bitmap should write RGB PNG (color type 2)");
 
-        // 4bpp with meaningful alpha -> BGRA8 zero-copy -> 32-bit RGBA PNG (color type 6)
+        // 4bpp with meaningful alpha -> RGBA8 zero-copy -> 32-bit RGBA PNG (color type 6)
         let mut b_alpha = Bitmap::create_u8(
             20,
             20,
-            s::PixelLayout::BGRA,
+            s::PixelLayout::RGBA,
             false,
             true,
             ColorSpace::StandardRGB,

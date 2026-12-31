@@ -61,16 +61,16 @@ pub mod collections;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum PixelLayout {
-    BGR,
-    BGRA,
+    RGB,
+    RGBA,
     Gray,
 }
 
 impl PixelLayout {
     pub fn channels(&self) -> usize {
         match self {
-            PixelLayout::BGR => 3,
-            PixelLayout::BGRA => 4,
+            PixelLayout::RGB => 3,
+            PixelLayout::RGBA => 4,
             PixelLayout::Gray => 1,
         }
     }
@@ -96,9 +96,9 @@ pub enum PixelFormat {
 impl PixelFormat {
     pub fn pixel_layout(&self) -> PixelLayout {
         match self {
-            PixelFormat::Bgra32 => PixelLayout::BGRA,
-            PixelFormat::Bgr32 => PixelLayout::BGRA,
-            PixelFormat::Bgr24 => PixelLayout::BGR,
+            PixelFormat::Bgra32 => PixelLayout::RGBA,
+            PixelFormat::Bgr32 => PixelLayout::RGBA,
+            PixelFormat::Bgr24 => PixelLayout::RGB,
             PixelFormat::Gray8 => PixelLayout::Gray,
         }
     }
@@ -130,9 +130,9 @@ impl PixelFormat {
 
 /// Internal 2d representation of pixel slices
 pub enum PixelBuffer<'a> {
-    Bgra32(ImgRef<'a, rgb::alt::BGRA8>),
-    Bgr32(ImgRef<'a, rgb::alt::BGRA8>), // there's no BGRX support in the rgb crate
-    Bgr24(ImgRef<'a, rgb::alt::BGR8>),
+    Rgba32(ImgRef<'a, rgb::RGBA8>),
+    Rgb32(ImgRef<'a, rgb::RGBA8>), // there's no RGBX support in the rgb crate
+    Rgb24(ImgRef<'a, rgb::RGB8>),
     Gray8(ImgRef<'a, rgb::alt::Gray<u8>>),
 }
 
@@ -832,6 +832,10 @@ impl Color {
 
     pub fn to_bgra8(&self) -> std::result::Result<BGRA8, ParseColorError> {
         self.to_color_32().map(|c| c.to_bgra8())
+    }
+
+    pub fn to_rgba8(&self) -> std::result::Result<rgb::RGBA8, ParseColorError> {
+        self.to_color_32().map(|c| c.to_rgba8())
     }
 
     pub fn to_u32_rgba_big_endian(&self) -> std::result::Result<u32, ParseColorError> {

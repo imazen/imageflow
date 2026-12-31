@@ -22,7 +22,7 @@ const HASH_SEED: u64 = 0x8ed1_2ad9_483d_28a0;
 pub struct LcmsTransformCache;
 
 impl LcmsTransformCache {
-    /// Apply a color transform from `profile` to sRGB on the given BGRA frame.
+    /// Apply a color transform from `profile` to sRGB on the given RGBA frame.
     pub fn transform_to_srgb(
         frame: &mut BitmapWindowMut<u8>,
         profile: &SourceProfile,
@@ -30,22 +30,22 @@ impl LcmsTransformCache {
         if profile.is_srgb() {
             return Ok(());
         }
-        if frame.info().pixel_layout() != PixelLayout::BGRA {
+        if frame.info().pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(
                 ErrorKind::Category(ErrorCategory::InternalError),
-                "Color profile application is only supported for Bgr32 and Bgra32 canvases"
+                "Color profile application is only supported for 4-channel RGBA canvases"
             ));
         }
 
         match profile {
             SourceProfile::Srgb => Ok(()),
             SourceProfile::IccProfile(bytes) => {
-                Self::transform_icc(frame, bytes, Format::BGRA_8, Format::BGRA_8, true)
+                Self::transform_icc(frame, bytes, Format::RGBA_8, Format::RGBA_8, true)
             }
             SourceProfile::IccProfileGray(bytes) => Self::transform_icc_gray(frame, bytes),
             SourceProfile::CmykIcc(bytes) => {
                 // CMYK input: byte 3 is K (black), not alpha. Set alpha to 255 on output.
-                Self::transform_icc(frame, bytes, FORMAT_CMYK_8_REV, Format::BGRA_8, false)
+                Self::transform_icc(frame, bytes, FORMAT_CMYK_8_REV, Format::RGBA_8, false)
             }
             SourceProfile::GammaPrimaries {
                 gamma,
@@ -96,7 +96,7 @@ impl LcmsTransformCache {
             Self::create_icc_plan(icc_bytes, input_format, output_format, preserve_alpha)
                 .map(Arc::new)
         })?;
-        Self::apply_plan_bgra(frame, &plan, preserve_alpha)
+        Self::apply_plan_rgba(frame, &plan, preserve_alpha)
     }
 
     fn create_icc_plan(
@@ -107,7 +107,7 @@ impl LcmsTransformCache {
     ) -> Result<Plan> {
         let src =
             Profile::open(icc_bytes).map_err(|e| FlowError::from_lcms_error(e).at(here!()))?;
-        if input_format == Format::BGRA_8 && src.color_space() == ColorSpace::Cmyk {
+        if input_format == Format::RGBA_8 && src.color_space() == ColorSpace::Cmyk {
             return Err(nerror!(
                 ErrorKind::ColorProfileError,
                 "ICC profile has CMYK color space but image data is RGB"
@@ -120,7 +120,7 @@ impl LcmsTransformCache {
     }
 
     fn transform_icc_gray(frame: &mut BitmapWindowMut<u8>, icc_bytes: &[u8]) -> Result<()> {
-        let hash = Self::hash_icc(icc_bytes, Format::GRAY_8, Format::BGRA_8);
+        let hash = Self::hash_icc(icc_bytes, Format::GRAY_8, Format::RGBA_8);
         let plan = GRAY_TRANSFORMS
             .try_get_or_create(hash, || Self::create_gray_plan(icc_bytes).map(Arc::new))?;
         Self::apply_gray_plan(frame, &plan)
@@ -131,7 +131,7 @@ impl LcmsTransformCache {
             Profile::open(icc_bytes).map_err(|e| FlowError::from_lcms_error(e).at(here!()))?;
         let dst = Profile::srgb();
         let opts = Self::plan_options(false);
-        Plan::with_options(&src, &dst, Format::GRAY_8, Format::BGRA_8, &opts)
+        Plan::with_options(&src, &dst, Format::GRAY_8, Format::RGBA_8, &opts)
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))
     }
 
@@ -178,7 +178,7 @@ impl LcmsTransformCache {
             )
             .map(Arc::new)
         })?;
-        Self::apply_plan_bgra(frame, &plan, true)
+        Self::apply_plan_rgba(frame, &plan, true)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -205,7 +205,7 @@ impl LcmsTransformCache {
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))?;
         let dst = Profile::srgb();
         let opts = Self::plan_options(true);
-        Plan::with_options(&src, &dst, Format::BGRA_8, Format::BGRA_8, &opts)
+        Plan::with_options(&src, &dst, Format::RGBA_8, Format::RGBA_8, &opts)
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))
     }
 
@@ -225,7 +225,7 @@ impl LcmsTransformCache {
         let plan = CICP_TRANSFORMS.try_get_or_create(hash, || {
             Self::create_cicp_plan(color_primaries, transfer_characteristics).map(Arc::new)
         })?;
-        Self::apply_plan_bgra(frame, &plan, true)
+        Self::apply_plan_rgba(frame, &plan, true)
     }
 
     fn create_cicp_plan(color_primaries: u8, transfer_characteristics: u8) -> Result<Plan> {
@@ -235,11 +235,11 @@ impl LcmsTransformCache {
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))?;
         let dst = Profile::srgb();
         let opts = Self::plan_options(true);
-        Plan::with_options(&src, &dst, Format::BGRA_8, Format::BGRA_8, &opts)
+        Plan::with_options(&src, &dst, Format::RGBA_8, Format::RGBA_8, &opts)
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))
     }
 
-    fn apply_plan_bgra(
+    fn apply_plan_rgba(
         frame: &mut BitmapWindowMut<u8>,
         plan: &Plan,
         preserve_alpha: bool,
@@ -251,7 +251,7 @@ impl LcmsTransformCache {
                 plan.apply_in_place(&mut scratch, scanline.row_mut());
             }
         } else {
-            // CMYK→BGRA: input byte 3 is K (black), not alpha. Force alpha to 255.
+            // CMYK→RGBA: input byte 3 is K (black), not alpha. Force alpha to 255.
             for mut scanline in frame.scanlines() {
                 let row = scanline.row_mut();
                 plan.apply_in_place(&mut scratch, row);
@@ -460,7 +460,7 @@ mod tests {
                     LcmsTransformCache::create_icc_plan(
                         CMYK_ICC,
                         FORMAT_CMYK_8_REV,
-                        Format::BGRA_8,
+                        Format::RGBA_8,
                         false,
                     )
                     .map(|_| ())

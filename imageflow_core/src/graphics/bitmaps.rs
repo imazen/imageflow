@@ -122,12 +122,12 @@ impl BitmapsContainer {
 fn crop_bitmap() {
     let mut c = BitmapsContainer::with_capacity(2);
     let b1 =
-        c.create_bitmap_f32(10, 10, PixelLayout::BGRA, false, true, ColorSpace::LinearRGB).unwrap();
+        c.create_bitmap_f32(10, 10, PixelLayout::RGBA, false, true, ColorSpace::LinearRGB).unwrap();
     let b2 = c
         .create_bitmap_u8(
             10,
             10,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             false,
             true,
             ColorSpace::StandardRGB,
@@ -454,7 +454,7 @@ impl Bitmap {
 
         self.get_u8_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
-    pub fn get_window_bgra32(&mut self) -> Option<BitmapWindowMut<'_, rgb::alt::BGRA<u8, u8>>> {
+    pub fn get_window_rgba32(&mut self) -> Option<BitmapWindowMut<'_, rgb::RGBA8>> {
         let mut info = self.info().clone();
         if !info.t_stride.is_multiple_of(4) {
             return None;
@@ -462,10 +462,10 @@ impl Bitmap {
         info.t_stride /= 4;
         info.t_per_pixel = 1;
 
-        self.get_bgra32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
+        self.get_rgba32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
 
-    pub fn get_window_bgra_f32(&mut self) -> Option<BitmapWindowMut<'_, Bgra<f32>>> {
+    pub fn get_window_rgba_f32(&mut self) -> Option<BitmapWindowMut<'_, rgb::Rgba<f32>>> {
         let mut info = self.info().clone();
         if !info.t_stride.is_multiple_of(4) {
             return None;
@@ -473,7 +473,7 @@ impl Bitmap {
         info.t_stride /= 4;
         info.t_per_pixel = 1;
 
-        self.get_bgra_f32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
+        self.get_rgba_f32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
     pub fn get_window_f32(&mut self) -> Option<BitmapWindowMut<'_, f32>> {
         let info = self.info().clone();
@@ -488,13 +488,13 @@ impl Bitmap {
             None
         }
     }
-    fn get_bgra32_slice(&mut self) -> Option<&mut [rgb::alt::BGRA<u8, u8>]> {
+    fn get_rgba32_slice(&mut self) -> Option<&mut [rgb::RGBA8]> {
         if self.info().t_per_pixel() != 4 {
             return None;
         }
         let offset = self.offset() as usize / 4;
         if let BitmapBuffer::Bytes(buf) = &mut (self).buffer {
-            match bytemuck::try_cast_slice_mut::<u8, rgb::alt::BGRA<u8, u8>>(buf.as_slice_mut()) {
+            match bytemuck::try_cast_slice_mut::<u8, rgb::RGBA8>(buf.as_slice_mut()) {
                 Ok(slice) => Some(&mut slice[offset..]),
                 Err(_) => None,
             }
@@ -510,13 +510,13 @@ impl Bitmap {
             None
         }
     }
-    fn get_bgra_f32_slice(&mut self) -> Option<&mut [Bgra<f32>]> {
+    fn get_rgba_f32_slice(&mut self) -> Option<&mut [rgb::Rgba<f32>]> {
         if self.info().t_per_pixel() != 4 {
             return None;
         }
         let offset = self.offset() as usize / 4;
         if let BitmapBuffer::Floats(buf) = &mut (self).buffer {
-            match bytemuck::try_cast_slice_mut::<f32, Bgra<f32>>(buf.as_slice_mut()) {
+            match bytemuck::try_cast_slice_mut::<f32, rgb::Rgba<f32>>(buf.as_slice_mut()) {
                 Ok(slice) => Some(&mut slice[offset..]),
                 Err(_) => None,
             }
@@ -526,11 +526,11 @@ impl Bitmap {
     }
 
     pub fn apply_matte(&mut self, matte: imageflow_types::Color) -> Result<(), FlowError> {
-        if self.info().pixel_layout() != PixelLayout::BGRA {
-            return Err(nerror!(ErrorKind::InvalidState, "Cannot apply matte to non-BGRA bitmap"));
+        if self.info().pixel_layout() != PixelLayout::RGBA {
+            return Err(nerror!(ErrorKind::InvalidState, "Cannot apply matte to non-RGBA bitmap"));
         }
         if self.info().alpha_meaningful() {
-            let mut window = self.get_window_bgra32().unwrap();
+            let mut window = self.get_window_rgba32().unwrap();
             crate::graphics::blend::apply_matte(&mut window, matte.clone())
                 .map_err(|e| e.at(here!()))?;
             if matte.is_opaque() {
@@ -573,9 +573,9 @@ impl SurfaceInfo {
     }
     pub(crate) fn calculate_pixel_format(&self) -> Result<PixelFormat, FlowError> {
         Ok(match self.pixel_layout() {
-            PixelLayout::BGR => PixelFormat::Bgr24,
-            PixelLayout::BGRA if self.alpha_meaningful() => PixelFormat::Bgra32,
-            PixelLayout::BGRA if !self.alpha_meaningful() => PixelFormat::Bgr32,
+            PixelLayout::RGB => PixelFormat::Bgr24,
+            PixelLayout::RGBA if self.alpha_meaningful() => PixelFormat::Bgra32,
+            PixelLayout::RGBA if !self.alpha_meaningful() => PixelFormat::Bgr32,
             PixelLayout::Gray => PixelFormat::Gray8,
             _ => {
                 return Err(nerror!(ErrorKind::InvalidState));
@@ -858,8 +858,8 @@ impl Bitmap {
         Ok(())
     }
 
-    pub fn get_pixel_bgra32(&mut self, x: u32, y: u32) -> Option<rgb::alt::BGRA<u8>> {
-        self.get_window_u8().and_then(|w| w.get_pixel_bgra8(x, y))
+    pub fn get_pixel_rgba32(&mut self, x: u32, y: u32) -> Option<rgb::RGBA8> {
+        self.get_window_u8().and_then(|w| w.get_pixel_rgba8(x, y))
     }
 }
 
@@ -1280,7 +1280,7 @@ impl<'a, T> Iterator for ScanlineIterMut<'a, T> {
     }
 }
 
-impl<'a> BitmapWindowMut<'a, BGRA8> {
+impl<'a> BitmapWindowMut<'a, RGBA8> {
     pub fn to_vec_rgba(&mut self) -> Result<(Vec<rgb::RGBA8>, usize, usize), FlowError> {
         let w = self.w() as usize;
         let h = self.h() as usize;
@@ -1293,12 +1293,7 @@ impl<'a> BitmapWindowMut<'a, BGRA8> {
         let mut pixels_present = 0;
         for line in self.scanlines() {
             pixels_present += line.row.len();
-            v.extend(line.row.iter().map(|pix| rgb::RGBA8 {
-                r: pix.r,
-                g: pix.g,
-                b: pix.b,
-                a: pix.a,
-            }));
+            v.extend_from_slice(line.row);
         }
         if v.len() != w * h {
             return Err(nerror!(
@@ -1344,11 +1339,11 @@ impl<'a> BitmapWindowMut<'a, BGRA8> {
         Ok((v, w, h))
     }
     pub fn get_pixel_buffer(&self) -> Result<PixelBuffer<'_>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::BGRA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not BGRA"));
+        if self.info.pixel_layout() != PixelLayout::RGBA {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
         }
-        let imgref = self.try_cast_imgref::<BGRA8>().map_err(|e| e.at(here!()))?;
-        Ok(PixelBuffer::Bgra32(imgref))
+        let imgref = self.try_cast_imgref::<RGBA8>().map_err(|e| e.at(here!()))?;
+        Ok(PixelBuffer::Rgba32(imgref))
     }
 
     pub fn to_window_u8(&mut self) -> Result<BitmapWindowMut<'_, u8>, FlowError> {
@@ -1397,27 +1392,25 @@ impl<'a> BitmapWindowMut<'a, BGRA8> {
                 self.h()
             ));
         }
-        if self.info().pixel_layout() != PixelLayout::BGRA {
+        if self.info().pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(
                 ErrorKind::InvalidArgument,
-                "Only BGRA supported for fill_rectangle"
+                "Only RGBA supported for fill_rectangle"
             ));
         }
-        let bgra = color.to_bgra8();
+        let rgba = color.to_rgba8();
 
         let mut top = self.window(x, y, x2, y2).unwrap();
         for line in top.scanlines() {
-            line.row.fill(bgra);
+            line.row.fill(rgba);
         }
         Ok(())
     }
 }
 impl<'a> BitmapWindowMut<'a, u8> {
-    pub fn to_window_bgra32(
-        &mut self,
-    ) -> Result<BitmapWindowMut<'_, rgb::alt::BGRA<u8>>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::BGRA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not BGRA"));
+    pub fn to_window_rgba32(&mut self) -> Result<BitmapWindowMut<'_, rgb::RGBA8>, FlowError> {
+        if self.info.pixel_layout() != PixelLayout::RGBA {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
         }
 
         let buffer = FlowPixelBufferMut::try_cast_from(self.slice, &self.info, false, false)
@@ -1430,25 +1423,23 @@ impl<'a> BitmapWindowMut<'a, u8> {
         Ok(BitmapWindowMut { slice: buffer.slice, info, is_sub_window: self.is_sub_window })
     }
 
-    /// Creates an iterator over BGRA scanlines. Stride padding is not included.
-    pub fn scanlines_bgra(&mut self) -> Result<ScanlineIterMut<'_, rgb::alt::BGRA<u8>>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::BGRA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not BGRA"));
+    /// Creates an iterator over RGBA scanlines. Stride padding is not included.
+    pub fn scanlines_rgba(&mut self) -> Result<ScanlineIterMut<'_, rgb::RGBA8>, FlowError> {
+        if self.info.pixel_layout() != PixelLayout::RGBA {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
         }
         ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, false)
     }
 
-    /// Creates an iterator over BGRA scanlines in reverse order. Stride padding is not included.
-    pub fn scanlines_bgra_reverse(
-        &mut self,
-    ) -> Result<ScanlineIterMut<'_, rgb::alt::BGRA<u8>>, FlowError> {
+    /// Creates an iterator over RGBA scanlines in reverse order. Stride padding is not included.
+    pub fn scanlines_rgba_reverse(&mut self) -> Result<ScanlineIterMut<'_, rgb::RGBA8>, FlowError> {
         ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, true)
     }
 
-    /// Creates an iterator over BGRA scanlines
+    /// Creates an iterator over RGBA scanlines
     pub fn scanlines_u32(&mut self) -> Result<ScanlineIterMut<'_, u32>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::BGRA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not BGRA"));
+        if self.info.pixel_layout() != PixelLayout::RGBA {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
         }
         ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, false)
     }
@@ -1472,16 +1463,16 @@ impl<'a> BitmapWindowMut<'a, u8> {
     pub fn get_pixel_buffer(&self) -> Result<PixelBuffer<'_>, FlowError> {
         Ok(match self.pixel_format() {
             PixelFormat::Bgra32 => {
-                let imgref = self.try_cast_imgref::<BGRA8>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Bgra32(imgref)
+                let imgref = self.try_cast_imgref::<RGBA8>().map_err(|e| e.at(here!()))?;
+                PixelBuffer::Rgba32(imgref)
             }
             PixelFormat::Bgr32 => {
-                let imgref = self.try_cast_imgref::<BGRA8>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Bgr32(imgref)
+                let imgref = self.try_cast_imgref::<RGBA8>().map_err(|e| e.at(here!()))?;
+                PixelBuffer::Rgb32(imgref)
             }
             PixelFormat::Bgr24 => {
-                let imgref = self.try_cast_imgref::<BGR8>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Bgr24(imgref)
+                let imgref = self.try_cast_imgref::<RGB8>().map_err(|e| e.at(here!()))?;
+                PixelBuffer::Rgb24(imgref)
             }
             PixelFormat::Gray8 => {
                 let imgref = self.try_cast_imgref::<rgb::Gray<u8>>().map_err(|e| e.at(here!()))?;
@@ -1532,31 +1523,19 @@ impl<'a> BitmapWindowMut<'a, u8> {
                 self.h()
             ));
         }
-        if self.info().pixel_layout() != PixelLayout::BGRA {
+        if self.info().pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(
                 ErrorKind::InvalidArgument,
-                "Only BGRA supported for fill_rectangle"
+                "Only RGBA supported for fill_rectangle"
             ));
         }
-        let bgra = color.to_bgra8();
+        let rgba = color.to_rgba8();
 
         let mut top = self.window(x, y, x2, y2).unwrap();
 
-        // if y2 > y + 2{
-        //     // Supposed to be a bit faster to memcpy than memset?
-        //     let mut rest = top.split_off(1).unwrap();
-        //     for top_lines in top.scanlines_bgra().unwrap(){
-        //         top_lines.row.fill(bgra);
-        //     }
-
-        //     for line in rest.scanlines(){
-        //         line.row.copy_from_slice(&top.slice_mut()[0..line.row.len()]);
-        //     }
-        // }else{
-        for line in top.scanlines_bgra().unwrap() {
-            line.row.fill(bgra);
+        for line in top.scanlines_rgba().unwrap() {
+            line.row.fill(rgba);
         }
-        //}
 
         Ok(())
     }
@@ -1575,22 +1554,22 @@ impl<'a> BitmapWindowMut<'a, u8> {
         Ok(())
     }
 
-    pub fn slice_of_pixels_first_row(&mut self) -> Option<&mut [rgb::alt::BGRA8]> {
+    pub fn slice_of_pixels_first_row(&mut self) -> Option<&mut [rgb::RGBA8]> {
         if self.info().t_per_pixel() != 4 || !self.slice.len().is_multiple_of(4) {
             return None;
         }
         let w = self.info.w as usize;
-        let pixels = bytemuck::cast_slice_mut::<u8, rgb::alt::BGRA8>(self.slice);
+        let pixels = bytemuck::cast_slice_mut::<u8, rgb::RGBA8>(self.slice);
         let len = pixels.len().min(w);
         Some(&mut pixels[..len])
     }
 
-    pub fn get_pixel_bgra8(&self, x: u32, y: u32) -> Option<rgb::alt::BGRA<u8>> {
+    pub fn get_pixel_rgba8(&self, x: u32, y: u32) -> Option<rgb::RGBA8> {
         if self.t_per_pixel() != 4 || !self.slice.len().is_multiple_of(4) {
             return None;
         }
         let index = (y * self.info.t_stride + x * 4) as usize;
-        let pixel = bytemuck::cast_slice::<u8, rgb::alt::BGRA8>(&self.slice[index..index + 4]);
+        let pixel = bytemuck::cast_slice::<u8, rgb::RGBA8>(&self.slice[index..index + 4]);
         Some(pixel[0])
     }
 }
@@ -1617,11 +1596,11 @@ where
         Ok(ImgRef::new_stride(buffer.slice, buffer.w, buffer.h, buffer.t_stride))
     }
 
-    pub fn row_mut_bgra(&mut self, index: u32) -> Option<&mut [rgb::Bgra<T>]> {
-        if self.info.pixel_layout() != PixelLayout::BGRA {
+    pub fn row_mut_rgba(&mut self, index: u32) -> Option<&mut [rgb::Rgba<T>]> {
+        if self.info.pixel_layout() != PixelLayout::RGBA {
             return None;
         }
-        self.row_mut(index as usize).map(|r| bytemuck::cast_slice_mut::<T, rgb::Bgra<T>>(r))
+        self.row_mut(index as usize).map(|r| bytemuck::cast_slice_mut::<T, rgb::Rgba<T>>(r))
     }
 }
 
@@ -1707,7 +1686,7 @@ fn test_scanline_for_1x1() {
         .create_bitmap_u8(
             1,
             1,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             false,
             true,
             ColorSpace::StandardRGB,
@@ -1721,7 +1700,7 @@ fn test_scanline_for_1x1() {
     for scanline in window.scanlines() {
         assert_eq!(scanline.row.len(), scanline.w * scanline.t_per_pixel());
         eprintln!("{}\n{:?}", scanline, scanline.row);
-        assert_eq!(scanline.row[0], 0xFF);
+        assert_eq!(scanline.row, &[0x00, 0x00, 0xFF, 0xFF]);
         row_count += 1;
     }
     assert_eq!(row_count, window.info().height() as usize);
@@ -1729,13 +1708,13 @@ fn test_scanline_for_1x1() {
 
 // Example usage test
 #[test]
-fn test_scanline_iterator_bgra32() {
+fn test_scanline_iterator_rgba32() {
     let mut c = BitmapsContainer::with_capacity(1);
     let b1 = c
         .create_bitmap_u8(
             5,
             5,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             false,
             true,
             ColorSpace::StandardRGB,
@@ -1751,34 +1730,28 @@ fn test_scanline_iterator_bgra32() {
             window.fill_rectangle(color, x, y, x + 1, y + 1).unwrap();
         }
     }
-    // for (i, pixel) in window.slice_mut().iter_mut().enumerate(){
-    //     *pixel = i as u8;
-    // }
     // Test u8 scanlines
     for scanline in window.scanlines() {
         assert_eq!(scanline.row.len(), scanline.w * scanline.t_per_pixel());
         println!("{}\n{:?}", scanline, scanline.row);
         for x in (0..scanline.w).step_by(4) {
-            assert_eq!(scanline.row[x..x + 4], [0, scanline.y as u8, (x / 4) as u8, 255]);
+            assert_eq!(scanline.row[x..x + 4], [(x / 4) as u8, scanline.y as u8, 0, 255]);
         }
     }
     let mut row_count = 0;
-    for scanline in window.scanlines_bgra().unwrap() {
+    for scanline in window.scanlines_rgba().unwrap() {
         assert_eq!(scanline.row.len(), scanline.w);
         row_count += 1;
     }
     assert_eq!(row_count, window.info().height() as usize);
-    // Test BGRA scanlines
-    for scanline in window.scanlines_bgra().unwrap() {
+    // Test RGBA scanlines
+    for scanline in window.scanlines_rgba().unwrap() {
         assert_eq!(scanline.row.len(), scanline.w);
-        // Each item is one BGRA pixel
+        // Each item is one RGBA pixel
         println!("{}\n{:?}", scanline, scanline.row);
         for x in 0..scanline.w {
             print!("{} ", scanline.row[x]);
-            assert_eq!(
-                scanline.row[x],
-                rgb::alt::BGRA8::new_bgra(0x00, scanline.y as u8, x as u8, 0xFF)
-            );
+            assert_eq!(scanline.row[x], rgb::RGBA8::new(x as u8, scanline.y as u8, 0x00, 0xFF));
         }
     }
 }
@@ -1787,7 +1760,7 @@ fn test_scanline_iterator_bgra32() {
 fn test_scanline_iterator_f32_reverse() {
     let mut c = BitmapsContainer::with_capacity(1);
     let b1 = c
-        .create_bitmap_f32(10, 10, PixelLayout::BGRA, false, true, ColorSpace::StandardRGB)
+        .create_bitmap_f32(10, 10, PixelLayout::RGBA, false, true, ColorSpace::StandardRGB)
         .unwrap();
 
     let mut bitmap = c.try_borrow_mut(b1).unwrap();

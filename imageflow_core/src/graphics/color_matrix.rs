@@ -1,9 +1,9 @@
-use rgb::alt::BGRA8;
+use rgb::RGBA8;
 
 use crate::graphics::prelude::*;
 
-pub fn window_bgra32_apply_color_matrix(
-    window: &mut BitmapWindowMut<BGRA8>,
+pub fn window_rgba32_apply_color_matrix(
+    window: &mut BitmapWindowMut<RGBA8>,
     m: &[[f32; 5]; 5],
 ) -> Result<(), FlowError> {
     let m40: f32 = m[4][0] * 255.0f32;

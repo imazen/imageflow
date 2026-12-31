@@ -137,11 +137,11 @@ fn transform_both(frame: &mut BitmapWindowMut<u8>, profile: &SourceProfile) -> R
                 let l_row = &lcms_out[y * row_bytes..(y + 1) * row_bytes];
                 let m_row = &line.row()[..row_bytes];
                 for (l_px, m_px) in l_row.as_chunks::<4>().0.iter().zip(m_row.as_chunks::<4>().0) {
-                    let db = l_px[0].abs_diff(m_px[0]);
+                    let dr = l_px[0].abs_diff(m_px[0]);
                     let dg = l_px[1].abs_diff(m_px[1]);
-                    let dr = l_px[2].abs_diff(m_px[2]);
+                    let db = l_px[2].abs_diff(m_px[2]);
                     let da = l_px[3].abs_diff(m_px[3]);
-                    let rgb_max = db.max(dg).max(dr);
+                    let rgb_max = dr.max(dg).max(db);
                     if rgb_max > 0 {
                         diff_pixels += 1;
                     }
