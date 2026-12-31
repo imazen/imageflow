@@ -48,3 +48,6 @@ forbid-unsafe = []
 json-schema = ["dep:schemars"]
 schema-export = ["dep:utoipa"]
 
+
+[lints]
+workspace = true

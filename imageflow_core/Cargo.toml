@@ -125,6 +125,9 @@ forbid-unsafe = [
     "imageflow_types/forbid-unsafe",
     "imageflow_helpers/forbid-unsafe",
 ]
+# Forward `mimalloc` so workspace `--features=mimalloc` builds (e.g. Linux musl CI)
+# can coordinate `#[global_allocator]` with `imageflow_helpers`.
+mimalloc = ["imageflow_helpers/mimalloc"]
 # Optional alternative pure-Rust CMS backend (`CmsBackend::Moxcms` and `CmsBackend::Both` comparison).
 moxcms = ["dep:moxcms"]
 # Feature to enable OpenAPI schema generation capabilities
@@ -151,3 +154,6 @@ harness = false
 name = "whitespace_and_swizzle"
 path = "benches/whitespace_and_swizzle.rs"
 harness = false
+
+[lints]
+workspace = true

@@ -138,8 +138,7 @@ fn bench_whitespace_and_swizzle(suite: &mut Suite) {
 
     #[cfg(feature = "zen-codecs")]
     {
-        let png_rgb24: &'static [u8] =
-            Box::leak(make_textured_rgb_png(128, 128).into_boxed_slice());
+        let png_rgb24 = make_textured_rgb_png(128, 128);
         suite.group("zen_decoder_rgb24_128x128", |g| {
             g.throughput(Throughput::Elements(128 * 128));
             g.throughput_unit("px");
@@ -181,8 +180,7 @@ fn bench_whitespace_and_swizzle(suite: &mut Suite) {
             c.min_iterations = 1;
             c.max_iterations = 1;
         }
-        let png_rgb24: &'static [u8] =
-            Box::leak(make_textured_rgb_png(128, 128).into_boxed_slice());
+        let png_rgb24 = make_textured_rgb_png(128, 128);
         g.bench("trim_step_pipeline", move |b| {
             b.iter(|| {
                 let mut ctx = Context::create().unwrap();

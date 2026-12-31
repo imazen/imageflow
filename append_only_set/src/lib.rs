@@ -25,6 +25,9 @@ unsafe impl<T: Sync> Sync for OwnedRaw<T> {}
 
 impl<T> OwnedRaw<T> {
     #[inline]
+    // Audited raw ownership for Miri Stacked/Tree Borrows soundness; unconditionally
+    // reclaimed via `Box::from_raw` in `Drop for OwnedRaw<T>`.
+    #[allow(clippy::disallowed_methods)]
     fn new(value: T) -> Self {
         let raw = Box::into_raw(Box::new(value));
         // SAFETY: `Box::into_raw` always returns a non-null, aligned pointer.

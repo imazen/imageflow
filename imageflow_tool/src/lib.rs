@@ -23,8 +23,9 @@ fn artifact_source() -> hlp::process_capture::IncludeBinary {
 
 pub fn main_with_exit_code() -> i32 {
     imageflow_helpers::debug::set_panic_hook_once();
-    let str: &'static str = Box::leak(s::version::one_line_version().into_boxed_str());
-    let app = Command::new("imageflow_tool").version(str)
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let version: &'static str = VERSION.get_or_init(s::version::one_line_version).as_str();
+    let app = Command::new("imageflow_tool").version(version)
         .arg(  Arg::new("capture-to").long("capture-to").num_args(1).value_parser(clap::value_parser!(PathBuf)).global(true)
             .help("Run whatever you're doing in a sub-process, capturing output, input, and version detail")
         ).subcommand_required(true).arg_required_else_help(true)

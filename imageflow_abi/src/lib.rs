@@ -414,6 +414,9 @@ pub extern "C" fn imageflow_abi_version_minor() -> u32 {
 /// This function is safe to call from multiple threads simultaneously. Each call creates an
 /// independent context.
 #[unsafe(no_mangle)]
+// Audited FFI ownership handoff: caller owns the returned `*mut ThreadSafeContext`
+// and frees it via `imageflow_context_destroy` (`Box::from_raw`).
+#[allow(clippy::disallowed_methods)]
 pub extern "C" fn imageflow_context_create(
     imageflow_abi_ver_major: u32,
     imageflow_abi_ver_minor: u32,
@@ -478,10 +481,13 @@ pub unsafe extern "C" fn imageflow_context_begin_terminate(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn imageflow_context_destroy(context: *mut ThreadSafeContext) {
     if !context.is_null() {
-        unsafe {
-            // Let it drop, the drop iml will sync locks.
-            let _ = Box::from_raw(context);
-        }
+        // Catch any panic during context teardown so we never unwind across FFI.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            unsafe {
+                // Let it drop; the Drop impl will sync locks and release resources.
+                let _ = Box::from_raw(context);
+            }
+        }));
     }
 }
 
@@ -1390,6 +1396,9 @@ pub unsafe extern "C" fn imageflow_context_take_output_buffer(
         let vec = inner_context_guard.take_output_buffer(io_id).map_err(|e| e.at(here!()))?;
         let len = vec.len();
         let boxed = vec.into_boxed_slice();
+        // Audited FFI ownership handoff: caller frees this `(ptr, len)` via
+        // `imageflow_buffer_free` (`Box::from_raw`).
+        #[allow(clippy::disallowed_methods)]
         let ptr = Box::into_raw(boxed) as *mut u8;
         unsafe {
             (*result_buffer) = ptr;
@@ -2224,4 +2233,47 @@ fn test_abi_unlocked_inline_limit_raise_then_host_lock_clamps() {
 #[test]
 fn test_file_macro_for_this_build() {
     assert!(file!().starts_with(env!("CARGO_PKG_NAME")))
+}
+
+#[test]
+fn test_abi_create_build_take_destroy_repeated() {
+    let method = static_char!("v1/build");
+    let req = br#"{"io":[{"io_id":1,"direction":"out","io":"output_buffer"}],"framewise":{"steps":[{"create_canvas":{"w":16,"h":16,"format":"bgra_32","color":{"srgb":{"hex":"112233ff"}}}},{"encode":{"io_id":1,"preset":{"lodepng":{}}}}]}}"#;
+    let bad_req = br#"{"io":[]"#;
+
+    unsafe {
+        // Null destroy and null buffer free must be safe no-ops.
+        imageflow_context_destroy(std::ptr::null_mut());
+        assert!(imageflow_buffer_free(std::ptr::null_mut(), 0));
+
+        for _ in 0..8 {
+            let c = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
+            assert!(!c.is_null());
+
+            let resp = imageflow_context_send_json(c, method, req.as_ptr(), req.len());
+            assert!(!resp.is_null());
+            assert!(!imageflow_context_has_error(c));
+            assert!(imageflow_json_response_destroy(c, resp.cast_mut()));
+
+            let mut buf_ptr: *mut u8 = std::ptr::null_mut();
+            let mut buf_len: usize = 0;
+            assert!(imageflow_context_take_output_buffer(c, 1, &mut buf_ptr, &mut buf_len));
+            assert!(!buf_ptr.is_null() && buf_len > 0);
+            assert!(imageflow_buffer_free(buf_ptr, buf_len));
+
+            assert!(imageflow_context_begin_terminate(c));
+            imageflow_context_destroy(c);
+
+            // Error path lifecycle must also tear down cleanly.
+            let c_err = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
+            assert!(!c_err.is_null());
+            let err_resp =
+                imageflow_context_send_json(c_err, method, bad_req.as_ptr(), bad_req.len());
+            assert!(imageflow_context_has_error(c_err));
+            if !err_resp.is_null() {
+                assert!(imageflow_json_response_destroy(c_err, err_resp.cast_mut()));
+            }
+            imageflow_context_destroy(c_err);
+        }
+    }
 }

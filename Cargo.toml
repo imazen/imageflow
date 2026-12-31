@@ -12,6 +12,10 @@ members = [
 ]
 resolver = "2"
 
+[workspace.lints.clippy]
+mem_forget = "warn"
+rc_mutex = "warn"
+
 [profile.release]
 debug = true
 split-debuginfo = "packed"

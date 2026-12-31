@@ -29,3 +29,6 @@ enum_derive= { git="https://github.com/DanielKeep/rust-custom-derive.git" }
 option-filter = "1"
 
 [dev-dependencies]
+
+[lints]
+workspace = true

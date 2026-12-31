@@ -4,7 +4,6 @@ use crate::internal_prelude::external_without_std::io::{BufReader, Cursor};
 use crate::{ffi, FlowError};
 use crate::{Context, ErrorKind, JsonResponse, Result};
 use imageflow_types::IoDirection;
-use std::rc::Rc;
 use uuid::Uuid;
 
 enum IoBackend {
@@ -91,18 +90,6 @@ impl io::Write for IoProxy {
     }
     fn flush(&mut self) -> io::Result<()> {
         self.backend.get_write().expect("cannot write from reader").flush()
-    }
-}
-
-/// Allows access to Write trait through an Rc<RefCell<>>
-pub struct IoProxyProxy(pub Rc<RefCell<IoProxy>>);
-impl Write for IoProxyProxy {
-    fn write(&mut self, buf: &[u8]) -> ::std::io::Result<usize> {
-        self.0.borrow_mut().write(buf)
-    }
-
-    fn flush(&mut self) -> ::std::io::Result<()> {
-        self.0.borrow_mut().flush()
     }
 }
 
