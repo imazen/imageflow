@@ -674,6 +674,41 @@ impl ZenDecoder {
         job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
         job
     }
+
+    /// Run a buffered `into_decoder().decode()` inside the bounded thread pool.
+    fn decode_buffered(
+        &self,
+        c: &Context,
+        data: &[u8],
+        limits: Option<zc::ResourceLimits>,
+        decode_policy: Option<zc::decode::DecodePolicy>,
+        preferred: &[zenpixels::PixelFormat],
+        prior_push_err: Option<FlowError>,
+    ) -> Result<zc::decode::DecodeOutput> {
+        let ext = self.format.extension();
+        let config = &self.config;
+        let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
+        run_pooled(c.current_security().max_threads, move || {
+            let mut job = config.dyn_job();
+            if let Some(l) = limits {
+                job.set_limits(l);
+            }
+            job.set_pulse(pulse);
+            if let Some(p) = decode_policy {
+                let _ = job.try_set_policy(p);
+            }
+            job.into_decoder(Cow::Borrowed(data), preferred)?.decode()
+        })
+        .map_err(|e| {
+            let mut err =
+                map_codec_error(ErrorKind::ImageDecodingError, &format!("{ext} decode"), &*e);
+            if let Some(pe) = prior_push_err {
+                err.message.push_str("\n  prior push_decode error: ");
+                err.message.push_str(&pe.message);
+            }
+            err
+        })
+    }
 }
 
 // ─── BitmapRowSink ───────────────────────────────────────────────────────────
@@ -1199,24 +1234,8 @@ impl Decoder for ZenDecoder {
         // pre-allocating a duplicate Bitmap — decode directly into a PixelBuf
         // and adopt it zero-copy.
         let (bitmaps, bitmap_key) = if prefers_buffered_decode(self.format) {
-            let ext = self.format.extension();
-            let config = &self.config;
-            let limits = effective_limits;
-            let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
-            let output = run_pooled(c.current_security().max_threads, move || {
-                let mut job = config.dyn_job();
-                if let Some(l) = limits {
-                    job.set_limits(l);
-                }
-                job.set_pulse(pulse);
-                if let Some(p) = decode_policy {
-                    let _ = job.try_set_policy(p);
-                }
-                job.into_decoder(Cow::Borrowed(data), &preferred)?.decode()
-            })
-            .map_err(|e| {
-                map_codec_error(ErrorKind::ImageDecodingError, &format!("{ext} decode"), &*e)
-            })?;
+            let output =
+                self.decode_buffered(c, data, effective_limits, decode_policy, &preferred, None)?;
 
             let buf = output.into_buffer();
             if buf.width() != w || buf.height() != h {
@@ -1236,6 +1255,16 @@ impl Decoder for ZenDecoder {
             let key = bitmaps.insert_bitmap(bitmap);
             (bitmaps, key)
         } else {
+            // For streaming push_decode, also accept native 8-bit RGB/Gray/GrayA
+            // so codecs like zenpng stream rows natively into BitmapRowSink
+            // (which expands strips via SIMD garb directly into the Bitmap)
+            // instead of falling back to full-frame buffered conversion.
+            let push_preferred = [
+                zenpixels::PixelFormat::RGBA8_SRGB,
+                zenpixels::PixelFormat::RGB8_SRGB,
+                zenpixels::PixelFormat::GRAY8_SRGB,
+                zenpixels::PixelFormat::GRAYA8_SRGB,
+            ];
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
             let bitmap_key = bitmaps
                 .create_bitmap_u8(
@@ -1259,7 +1288,7 @@ impl Decoder for ZenDecoder {
                 let config = &self.config;
                 let limits = effective_limits;
                 let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
-                let preferred_ref = &preferred;
+                let preferred_ref = &push_preferred;
                 match run_pooled(c.current_security().max_threads, move || {
                     let mut job = config.dyn_job();
                     if let Some(l) = limits {
@@ -1295,31 +1324,14 @@ impl Decoder for ZenDecoder {
                 bitmaps.free(bitmap_key);
                 drop(bitmaps);
 
-                let ext = self.format.extension();
-                let config = &self.config;
-                let limits = effective_limits;
-                let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
-                let output = run_pooled(c.current_security().max_threads, move || {
-                    let mut job = config.dyn_job();
-                    if let Some(l) = limits {
-                        job.set_limits(l);
-                    }
-                    job.set_pulse(pulse);
-                    if let Some(p) = decode_policy {
-                        let _ = job.try_set_policy(p);
-                    }
-                    job.into_decoder(Cow::Borrowed(data), &preferred)?.decode()
-                })
-                .map_err(|e| {
-                    let mut err = map_codec_error(
-                        ErrorKind::ImageDecodingError,
-                        &format!("{ext} decode"),
-                        &*e,
-                    );
-                    err.message.push_str("\n  prior push_decode error: ");
-                    err.message.push_str(&pe.message);
-                    err
-                })?;
+                let output = self.decode_buffered(
+                    c,
+                    data,
+                    effective_limits,
+                    decode_policy,
+                    &preferred,
+                    Some(pe),
+                )?;
 
                 let buf = output.into_buffer();
                 if buf.width() != w || buf.height() != h {

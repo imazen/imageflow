@@ -1,4 +1,6 @@
 use super::internal_prelude::*;
+use zenpixels::Orientation;
+use zenpixels_convert::{ConvertError, StopOnly, StopReason};
 
 pub static FLIP_V_PRIMITIVE: FlipVerticalMutNodeDef = FlipVerticalMutNodeDef {};
 pub static FLIP_H_PRIMITIVE: FlipHorizontalMutNodeDef = FlipHorizontalMutNodeDef {};
@@ -12,7 +14,35 @@ pub static ROTATE_90: Rotate90Def = Rotate90Def {};
 pub static ROTATE_180: Rotate180Def = Rotate180Def {};
 pub static ROTATE_270: Rotate270Def = Rotate270Def {};
 pub static TRANSPOSE: TransposeDef = TransposeDef {};
-pub static TRANSPOSE_MUT: TransposeMutDef = TransposeMutDef {};
+pub static TRANSVERSE: TransverseDef = TransverseDef {};
+
+pub static TRANSPOSE_MUT: OrientMutDef =
+    OrientMutDef { orientation: Orientation::Transpose, fqn: "imazen.transpose_mut" };
+pub static ROTATE_90_MUT: OrientMutDef =
+    OrientMutDef { orientation: Orientation::Rotate90, fqn: "imazen.rotate_90_mut" };
+pub static ROTATE_270_MUT: OrientMutDef =
+    OrientMutDef { orientation: Orientation::Rotate270, fqn: "imazen.rotate_270_mut" };
+pub static TRANSVERSE_MUT: OrientMutDef =
+    OrientMutDef { orientation: Orientation::Transverse, fqn: "imazen.transverse_mut" };
+
+fn expand_to_orient(
+    ctx: &mut OpCtxMut,
+    ix: NodeIndex,
+    parent: FrameInfo,
+    orient_node: &'static OrientMutDef,
+) -> Result<()> {
+    let canvas_params = s::Node::CreateCanvas {
+        w: parent.h as usize,
+        h: parent.w as usize,
+        format: parent.fmt,
+        color: s::Color::Transparent,
+    };
+    let canvas = ctx.graph.add_node(Node::n(&CREATE_CANVAS, NodeParams::Json(canvas_params)));
+    let orient = ctx.graph.add_node(Node::n(orient_node, NodeParams::None));
+    ctx.graph.add_edge(canvas, orient, EdgeKind::Canvas).unwrap();
+    ctx.replace_node_with_existing(ix, orient);
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct ApplyOrientationDef;
@@ -45,11 +75,11 @@ impl NodeDefOneInputExpand for ApplyOrientationDef {
         ctx: &mut OpCtxMut,
         ix: NodeIndex,
         p: NodeParams,
-        parent: FrameInfo,
+        _parent: FrameInfo,
     ) -> Result<()> {
         if let NodeParams::Json(s::Node::ApplyOrientation { flag }) = p {
             let replacement_nodes: Vec<&'static dyn NodeDef> = match flag {
-                7 => vec![&ROTATE_180, &TRANSPOSE],
+                7 => vec![&TRANSVERSE],
                 8 => vec![&ROTATE_270],
                 6 => vec![&ROTATE_90],
                 5 => vec![&TRANSPOSE],
@@ -80,28 +110,42 @@ impl NodeDefOneInputExpand for TransposeDef {
     fn fqn(&self) -> &'static str {
         "imazen.transpose"
     }
-    fn estimate(&self, p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
+    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
         Ok(input.transpose())
     }
-
     fn expand(
         &self,
         ctx: &mut OpCtxMut,
         ix: NodeIndex,
-        p: NodeParams,
+        _p: NodeParams,
         parent: FrameInfo,
     ) -> Result<()> {
-        let canvas_params = s::Node::CreateCanvas {
-            w: parent.h as usize,
-            h: parent.w as usize,
-            format: parent.fmt,
-            color: s::Color::Transparent,
-        };
-        let canvas = ctx.graph.add_node(Node::n(&CREATE_CANVAS, NodeParams::Json(canvas_params)));
-        let copy = ctx.graph.add_node(Node::n(&TRANSPOSE_MUT, NodeParams::None));
-        ctx.graph.add_edge(canvas, copy, EdgeKind::Canvas).unwrap();
-        ctx.replace_node_with_existing(ix, copy);
-        Ok(())
+        expand_to_orient(ctx, ix, parent, &TRANSPOSE_MUT)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TransverseDef;
+impl NodeDef for TransverseDef {
+    fn as_one_input_expand(&self) -> Option<&dyn NodeDefOneInputExpand> {
+        Some(self)
+    }
+}
+impl NodeDefOneInputExpand for TransverseDef {
+    fn fqn(&self) -> &'static str {
+        "imazen.transverse"
+    }
+    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
+        Ok(input.transpose())
+    }
+    fn expand(
+        &self,
+        ctx: &mut OpCtxMut,
+        ix: NodeIndex,
+        _p: NodeParams,
+        parent: FrameInfo,
+    ) -> Result<()> {
+        expand_to_orient(ctx, ix, parent, &TRANSVERSE_MUT)
     }
 }
 
@@ -116,15 +160,15 @@ impl NodeDefOneInputExpand for NoOpDef {
     fn fqn(&self) -> &'static str {
         "imazen.noop"
     }
-    fn estimate(&self, p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
+    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
         Ok(input)
     }
     fn expand(
         &self,
         ctx: &mut OpCtxMut,
         ix: NodeIndex,
-        p: NodeParams,
-        parent: FrameInfo,
+        _p: NodeParams,
+        _parent: FrameInfo,
     ) -> Result<()> {
         ctx.replace_node(ix, vec![]);
         Ok(())
@@ -132,19 +176,22 @@ impl NodeDefOneInputExpand for NoOpDef {
 }
 
 #[derive(Debug, Clone)]
-pub struct TransposeMutDef;
+pub struct OrientMutDef {
+    orientation: Orientation,
+    fqn: &'static str,
+}
 
-impl NodeDef for TransposeMutDef {
+impl NodeDef for OrientMutDef {
     fn as_one_input_one_canvas(&self) -> Option<&dyn NodeDefOneInputOneCanvas> {
         Some(self)
     }
 }
 
-impl NodeDefOneInputOneCanvas for TransposeMutDef {
+impl NodeDefOneInputOneCanvas for OrientMutDef {
     fn fqn(&self) -> &'static str {
-        "imazen.transpose_mut"
+        self.fqn
     }
-    fn validate_params(&self, p: &NodeParams) -> Result<()> {
+    fn validate_params(&self, _p: &NodeParams) -> Result<()> {
         Ok(())
     }
 
@@ -153,23 +200,42 @@ impl NodeDefOneInputOneCanvas for TransposeMutDef {
         c: &Context,
         canvas_key: BitmapKey,
         input_key: BitmapKey,
-        p: &NodeParams,
+        _p: &NodeParams,
     ) -> Result<()> {
         if input_key == canvas_key {
-            panic!("Canvas and input must be different bitmaps for transpose to work!")
+            panic!("Canvas and input must be different bitmaps for orientation transform!")
         }
 
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut canvas_bitmap = bitmaps.try_borrow_mut(canvas_key).map_err(|e| e.at(here!()))?;
-        let mut canvas_window = canvas_bitmap.get_window_u8().unwrap();
+        let input_bitmap = bitmaps
+            .get(input_key)
+            .ok_or_else(|| nerror!(crate::ErrorKind::BitmapKeyNotFound))?
+            .try_borrow()
+            .map_err(|_| nerror!(crate::ErrorKind::FailedBorrow))?;
 
-        let mut input_bitmap = bitmaps.try_borrow_mut(input_key).map_err(|e| e.at(here!()))?;
-        let mut input_window = input_bitmap.get_window_u8().unwrap();
+        let stop = c.stop();
+        let pulse = StopOnly::borrowed(&stop);
+        let src_view = input_bitmap.as_pixel_view();
+        let mut dst_view = canvas_bitmap.pixel_buf_mut().as_view_mut();
 
-        crate::graphics::transpose::bitmap_window_transpose(&mut input_window, &mut canvas_window)
-            .map_err(|e| e.at(here!()))?;
-
-        Ok(())
+        zenpixels_convert::orient::apply_orientation_into_with_pulse(
+            &src_view,
+            self.orientation,
+            &mut dst_view,
+            Some(&pulse),
+        )
+        .map_err(|e| {
+            let kind = match e.error() {
+                ConvertError::Cancelled(StopReason::TimedOut) => {
+                    crate::ErrorKind::OperationTimedOut
+                }
+                ConvertError::Cancelled(_) => crate::ErrorKind::OperationCancelled,
+                ConvertError::DimensionMismatch => crate::ErrorKind::InvalidArgument,
+                _ => crate::ErrorKind::InvalidOperation,
+            };
+            nerror!(kind.clone(), "Orientation {:?} failed: {}", self.orientation, e)
+        })
     }
 }
 
@@ -184,7 +250,7 @@ impl NodeDefMutateBitmap for FlipVerticalMutNodeDef {
     fn fqn(&self) -> &'static str {
         "imazen.flip_vertical_mutate"
     }
-    fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
+    fn mutate(&self, c: &Context, bitmap_key: BitmapKey, _p: &NodeParams) -> Result<()> {
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
 
@@ -194,6 +260,7 @@ impl NodeDefMutateBitmap for FlipVerticalMutNodeDef {
         Ok(())
     }
 }
+
 #[derive(Debug, Clone)]
 pub struct FlipHorizontalMutNodeDef;
 impl NodeDef for FlipHorizontalMutNodeDef {
@@ -203,9 +270,9 @@ impl NodeDef for FlipHorizontalMutNodeDef {
 }
 impl NodeDefMutateBitmap for FlipHorizontalMutNodeDef {
     fn fqn(&self) -> &'static str {
-        "imazen.flip_vertical_mutate"
+        "imazen.flip_horizontal_mutate"
     }
-    fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
+    fn mutate(&self, c: &Context, bitmap_key: BitmapKey, _p: &NodeParams) -> Result<()> {
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
         crate::graphics::flip::flow_bitmap_rgba_flip_horizontal_safe(&mut bitmap)
@@ -226,22 +293,17 @@ impl NodeDefOneInputExpand for Rotate90Def {
     fn fqn(&self) -> &'static str {
         "imazen.rotate_90"
     }
-    fn estimate(&self, p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
+    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
         Ok(input.transpose())
     }
-
     fn expand(
         &self,
         ctx: &mut OpCtxMut,
         ix: NodeIndex,
-        p: NodeParams,
+        _p: NodeParams,
         parent: FrameInfo,
     ) -> Result<()> {
-        ctx.replace_node(
-            ix,
-            vec![Node::n(&FLIP_V, NodeParams::None), Node::n(&TRANSPOSE, NodeParams::None)],
-        );
-        Ok(())
+        expand_to_orient(ctx, ix, parent, &ROTATE_90_MUT)
     }
 }
 
@@ -256,22 +318,17 @@ impl NodeDefOneInputExpand for Rotate270Def {
     fn fqn(&self) -> &'static str {
         "imazen.rotate_270"
     }
-    fn estimate(&self, p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
+    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
         Ok(input.transpose())
     }
-
     fn expand(
         &self,
         ctx: &mut OpCtxMut,
         ix: NodeIndex,
-        p: NodeParams,
+        _p: NodeParams,
         parent: FrameInfo,
     ) -> Result<()> {
-        ctx.replace_node(
-            ix,
-            vec![Node::n(&TRANSPOSE, NodeParams::None), Node::n(&FLIP_V, NodeParams::None)],
-        );
-        Ok(())
+        expand_to_orient(ctx, ix, parent, &ROTATE_270_MUT)
     }
 }
 
@@ -286,7 +343,7 @@ impl NodeDefOneInputExpand for Rotate180Def {
     fn fqn(&self) -> &'static str {
         "imazen.rotate_180"
     }
-    fn estimate(&self, p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
+    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
         Ok(input)
     }
 
@@ -294,8 +351,8 @@ impl NodeDefOneInputExpand for Rotate180Def {
         &self,
         ctx: &mut OpCtxMut,
         ix: NodeIndex,
-        p: NodeParams,
-        parent: FrameInfo,
+        _p: NodeParams,
+        _parent: FrameInfo,
     ) -> Result<()> {
         ctx.replace_node(
             ix,

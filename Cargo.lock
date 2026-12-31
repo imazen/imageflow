@@ -1450,6 +1450,7 @@ dependencies = [
  "zenjpeg",
  "zenjxl",
  "zenpixels",
+ "zenpixels-convert",
  "zenpng",
  "zenresize",
  "zensim",
