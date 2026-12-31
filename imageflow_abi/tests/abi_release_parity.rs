@@ -2,7 +2,7 @@
 //!
 //! Loads pinned `libimageflow.{so,dylib}` binaries from local NuGet cache or GitHub Releases
 //! (verified by SHA-256) using `dlopen(..., RTLD_NOW | RTLD_LOCAL [| RTLD_DEEPBIND])`,
-//! executes the full 4-layer `graph_corpus` side-by-side via `v1/execute` JSON over the C ABI,
+//! executes the full 5-layer `graph_corpus` side-by-side via `v1/execute` JSON over the C ABI,
 //! decodes lossless PNG/GIF/JPEG/WebP outputs back to RGBA8 pixels, and reports & asserts
 //! pixel parity against current `HEAD` (both `imageflow_core::Context` and current `cdylib`).
 
@@ -1030,7 +1030,7 @@ fn test_abi_side_by_side_vs_v2_2_0_rc01() {
         expected_prior_release_pixel_diffs: &[],
         // v2.2.0-rc01 had the unfixed `blend_matte` bug on transparent pixels, so allow
         // resampling/matte pixel deltas up to 255 while still enforcing ExactPixels 0-LSB,
-        // exact dimensions, frame counts, and error parity across all 354 cases.
+        // exact dimensions, frame counts, and error parity across all 425 cases.
         max_allowed_vis_delta: 255,
     };
     let _ = dyn_abi::compare_side_by_side(&baseline, spec.tag, &cases, &policy);

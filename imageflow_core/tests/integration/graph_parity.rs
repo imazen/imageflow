@@ -1,25 +1,28 @@
 //! Pre-refactor Pure safe-Rust graph & compositing parity suite.
 //!
-//! Covers all 4 layers from `graph_corpus`:
+//! Covers all 5 layers from `graph_corpus`:
 //! 1. Exhaustive `BitmapCompositing` & `DrawImageExact` state-transition matrix
 //! 2. Imageflow Server `CommandString` (RIAPI ir4) pairwise matrix (watermarks, trim, pad, GIF)
 //! 3. Multi-branch DAG topology, fan-out ownership, pyramids, diamonds, & invalid-graph errors
 //! 4. 200 seeded deterministic random DAGs & `CommandString` pipelines
+//! 5. Nonsensical, self-cancelling, no-op-collapsing, dead-branch, multi-pass `InvalidateGraph`,
+//!    6-way `MutProtect`, and invalid-topology/cycle stress tests
 //!
 //! Also verifies `CaptureBitmapKey` raw in-memory pixels match lossless PNG output 0-LSB,
-//! and locks canonical per-frame SHA-256 pixel hashes in `graph_parity.snapshots`
-//! (set `UPDATE_GRAPH_SNAPSHOTS=1` to intentionally regenerate snapshots).
+//! verifies 0-LSB algebraic equivalence between complex/nonsensical graphs and their canonical
+//! simplified equivalents, and locks canonical per-frame SHA-256 pixel hashes in
+//! `graph_parity.snapshots` (set `UPDATE_GRAPH_SNAPSHOTS=1` to intentionally regenerate snapshots).
 
 #![cfg(feature = "zen-codecs")]
 
 use crate::common::test_init;
 use crate::graph_corpus::{
-    build_all_cases, canonical_frame_hash, compare_frames, decode_any_frames, CaseCategory,
-    DecodedFrame, Fixtures, GraphCase,
+    build_all_cases, build_equivalence_pairs, canonical_frame_hash, compare_frames,
+    decode_any_frames, CaseCategory, DecodedFrame, Fixtures, GraphCase,
 };
 use imageflow_core::Context;
 use imageflow_types::{Edge, EdgeKind, Execute001, Framewise, Node};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 const SNAPSHOT_REL_PATH: &str = "tests/integration/graph_parity.snapshots";
@@ -327,4 +330,103 @@ fn test_capture_bitmap_key_matches_lossless_png_bit_identical() {
 
     assert!(checked >= 150, "expected >=150 raw-capture parity checks, got {checked}");
     eprintln!("CaptureBitmapKey vs lossless PNG: {checked} cases matched 0-LSB exact");
+}
+
+/// Verifies every nonsensical, self-cancelling, no-op-collapsing, overwritten, dead-branch,
+/// and multi-pass `InvalidateGraph` case produces 0-LSB identical RGBA pixels to its
+/// simplified canonical equivalent, AND verifies that 6 simultaneous `MutProtect`-wrapped
+/// mutators fanning out from a single `Decode` leave the untouched 7th output bit-identical
+/// to `l5_ref_alpha_identity`.
+#[test]
+fn test_nonsensical_graphs_match_canonical_equivalents_bit_identical() {
+    test_init();
+    let cases = build_all_cases();
+    let by_name: HashMap<&str, &GraphCase> = cases.iter().map(|c| (c.name.as_str(), c)).collect();
+
+    let mut decoded_cache: HashMap<&str, Vec<(i32, DecodedFrame)>> = HashMap::new();
+    let mut get_outputs = |name: &'static str| -> Vec<(i32, DecodedFrame)> {
+        if let Some(cached) = decoded_cache.get(name) {
+            return cached.clone();
+        }
+        let case = by_name
+            .get(name)
+            .unwrap_or_else(|| panic!("EquivalencePair references unknown case `{name}`"));
+        let raw_outs = run_case_via_core_json(case)
+            .unwrap_or_else(|(st, body)| panic!("{name}: unexpected HTTP {st}: {body}"));
+        let decoded: Vec<(i32, DecodedFrame)> = raw_outs
+            .into_iter()
+            .map(|(io_id, bytes)| {
+                let mut frames = decode_any_frames(&bytes)
+                    .unwrap_or_else(|e| panic!("{name}#{io_id}: decode failed: {e}"));
+                assert_eq!(frames.len(), 1, "{name}#{io_id}: expected single-frame output");
+                (io_id, frames.pop().unwrap())
+            })
+            .collect();
+        decoded_cache.insert(name, decoded.clone());
+        decoded
+    };
+
+    let pairs = build_equivalence_pairs();
+    assert!(pairs.len() >= 30, "expected >=30 algebraic equivalence pairs, got {}", pairs.len());
+
+    let mut failures: Vec<String> = Vec::new();
+    for pair in &pairs {
+        let complex = get_outputs(pair.complex_case);
+        let canonical = get_outputs(pair.canonical_case);
+        assert_eq!(
+            complex.len(),
+            1,
+            "{}: expected 1 output from complex case {}",
+            pair.name,
+            pair.complex_case
+        );
+        assert_eq!(
+            canonical.len(),
+            1,
+            "{}: expected 1 output from canonical case {}",
+            pair.name,
+            pair.canonical_case
+        );
+        let diff = compare_frames(&canonical[0].1, &complex[0].1);
+        if !diff.dims_match || diff.max_delta != 0 || diff.differing_pixels != 0 {
+            failures.push(format!(
+                "{} (`{}` vs `{}`): dims_match={} max_ch={:?} vis={} diff_px={}/{} zensim={:.2}",
+                pair.name,
+                pair.complex_case,
+                pair.canonical_case,
+                diff.dims_match,
+                diff.max_ch_delta,
+                diff.max_vis_delta,
+                diff.differing_pixels,
+                diff.total_pixels,
+                diff.zensim_score
+            ));
+        }
+    }
+
+    // Verify 6-way MutProtect fan-out did not corrupt the untouched 7th output (io_id = 7)
+    let fanout = get_outputs("l5_mutprotect_all_6_simultaneous_fanout");
+    let ref_alpha = get_outputs("l5_ref_alpha_identity");
+    let untouched = fanout
+        .iter()
+        .find(|(io_id, _)| *io_id == 7)
+        .expect("l5_mutprotect_all_6_simultaneous_fanout missing output io_id=7");
+    let fanout_diff = compare_frames(&ref_alpha[0].1, &untouched.1);
+    if !fanout_diff.dims_match || fanout_diff.max_delta != 0 || fanout_diff.differing_pixels != 0 {
+        failures.push(format!(
+            "l5_mutprotect_all_6_simultaneous_fanout#7 mutated untouched source! diff={fanout_diff:?}"
+        ));
+    }
+
+    assert!(
+        failures.is_empty(),
+        "Algebraic equivalence failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    eprintln!(
+        "Algebraic graph equivalences: {}/{} pairs + 6-way MutProtect non-mutation matched 0-LSB exact",
+        pairs.len(),
+        pairs.len()
+    );
 }

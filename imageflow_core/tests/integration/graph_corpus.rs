@@ -584,7 +584,7 @@ pub fn compare_frames(expected: &DecodedFrame, actual: &DecodedFrame) -> FrameDi
 }
 
 // ============================================================================
-// GraphCase definition and 4-layer corpus builder
+// GraphCase definition and 5-layer corpus builder
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -670,12 +670,192 @@ fn graph_from(nodes_list: Vec<(i32, Node)>, edges: Vec<(i32, i32, EdgeKind)>) ->
 }
 
 pub fn build_all_cases() -> Vec<GraphCase> {
-    let mut cases = Vec::with_capacity(400);
+    let mut cases = Vec::with_capacity(500);
     build_layer1_compositing_matrix(&mut cases);
     build_layer2_server_command_strings(&mut cases);
     build_layer3_dag_topology_and_errors(&mut cases);
     build_layer4_random_dags(&mut cases);
+    build_layer5_nonsensical_and_graph_stress(&mut cases);
     cases
+}
+
+/// An algebraic equivalence assertion: `complex_case` (a nonsensical, redundant,
+/// self-cancelling, or dead-branch graph) MUST produce 0-LSB identical RGBA pixels
+/// to its simplified `canonical_case`.
+#[derive(Debug, Clone, Copy)]
+pub struct EquivalencePair {
+    pub name: &'static str,
+    pub complex_case: &'static str,
+    pub canonical_case: &'static str,
+}
+
+pub fn build_equivalence_pairs() -> Vec<EquivalencePair> {
+    vec![
+        // Self-cancelling geometric & EXIF orientation identities
+        EquivalencePair {
+            name: "flip_h_twice == identity",
+            complex_case: "l5_cancel_flip_h_twice",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "flip_v_twice == identity",
+            complex_case: "l5_cancel_flip_v_twice",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "flip_h + flip_v + rot180 == identity",
+            complex_case: "l5_cancel_flip_hv_rot180",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "rot90 + rot270 == identity",
+            complex_case: "l5_cancel_rot90_rot270",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "rot90 x4 == identity",
+            complex_case: "l5_cancel_rot90_x4",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "rot180 x2 == identity",
+            complex_case: "l5_cancel_rot180_twice",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "transpose x2 == identity",
+            complex_case: "l5_cancel_transpose_twice",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "apply_orientation(7) x2 == identity",
+            complex_case: "l5_cancel_apply_orient_involution_7",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "apply_orientation(6) + apply_orientation(8) == identity",
+            complex_case: "l5_cancel_apply_orient_6_then_8",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "apply_orientation(5) x2 == identity",
+            complex_case: "l5_cancel_apply_orient_5_then_5",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "apply_orientation(0,1,9,-1) collapse == identity",
+            complex_case: "l5_cancel_apply_orient_all_noops",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "dihedral soup == identity",
+            complex_case: "l5_cancel_dihedral_soup",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        // Redundant / no-op collapse cascades
+        EquivalencePair {
+            name: "invert x2 == identity",
+            complex_case: "l5_noop_invert_twice",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "identity color matrix x3 == identity",
+            complex_case: "l5_noop_identity_color_matrix_x3",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "zero color filters == identity",
+            complex_case: "l5_noop_zero_color_filters",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "round_corners(0%, 0px) == identity",
+            complex_case: "l5_noop_round_corners_zero_radius",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "expand_canvas(0,0,0,0) x3 == identity",
+            complex_case: "l5_noop_expand_zero_x3",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "full crop/region/region_percent chain == identity",
+            complex_case: "l5_noop_full_crop_and_region_chain",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "5x no-op resample2d cascade == identity",
+            complex_case: "l5_noop_resample_cascade_x5",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "no-op constrain(Within,LargerThan,WithinCrop,WithinPad) == identity",
+            complex_case: "l5_noop_constrain_within_and_larger_than",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "4x degenerate skipped watermarks == identity",
+            complex_case: "l5_noop_degenerate_watermarks_cascade",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "double enable_transparency on jpeg == jpeg identity",
+            complex_case: "l5_noop_double_enable_transparency_on_jpeg",
+            canonical_case: "l5_ref_jpeg_identity",
+        },
+        // Overwritten, dead-upstream, and disconnected-subgraph collapses
+        EquivalencePair {
+            name: "positive OOB region severs upstream == solid magenta canvas",
+            complex_case: "l5_dead_region_positive_oob_disconnects_chain",
+            canonical_case: "l5_ref_canvas_magenta_21x15",
+        },
+        EquivalencePair {
+            name: "negative OOB region severs upstream == solid teal canvas",
+            complex_case: "l5_dead_region_negative_oob_disconnects_chain",
+            canonical_case: "l5_ref_canvas_teal_20x17",
+        },
+        EquivalencePair {
+            name: "full FillRect overwrites upstream == solid slate canvas",
+            complex_case: "l5_dead_overwritten_by_full_fill_rect",
+            canonical_case: "l5_ref_canvas_slate_25x19",
+        },
+        EquivalencePair {
+            name: "full CopyRectToCanvas overwrites canvas == alpha identity",
+            complex_case: "l5_dead_overwritten_by_copy_rect_full",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        EquivalencePair {
+            name: "opaque DrawImageExact(Overwrite) overwrites canvas + FillRect",
+            complex_case: "l5_dead_overwritten_by_draw_image_exact_opaque",
+            canonical_case: "l5_ref_draw_exact_opaque_clean",
+        },
+        EquivalencePair {
+            name: "unreferenced dead leaf branch == rot90 ref",
+            complex_case: "l5_dead_unreferenced_leaf_branch",
+            canonical_case: "l5_ref_alpha_rot90",
+        },
+        EquivalencePair {
+            name: "disconnected canvas island == fliph ref",
+            complex_case: "l5_dead_disconnected_canvas_island",
+            canonical_case: "l5_ref_alpha_fliph",
+        },
+        EquivalencePair {
+            name: "multiple unused decodes == alpha identity",
+            complex_case: "l5_dead_multiple_unused_decodes",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+        // Multi-pass InvalidateGraph equivalences
+        EquivalencePair {
+            name: "trim -> expand white -> trim again == trim core",
+            complex_case: "l5_multipass_trim_expand_white_trim_again",
+            canonical_case: "l5_ref_trim_core",
+        },
+        EquivalencePair {
+            name: "empty CommandString -> Encode == alpha identity",
+            complex_case: "l5_multipass_command_string_empty_then_encode",
+            canonical_case: "l5_ref_alpha_identity",
+        },
+    ]
 }
 
 // ============================================================================
@@ -2571,4 +2751,1326 @@ fn gen_random_dag_case(idx: u32, rng: &mut SplitMix64, source_fixtures: &[Fixtur
         framewise: graph_from(nodes, edges),
         supports_raw_capture,
     }
+}
+
+// ============================================================================
+// Layer 5: Nonsensical, self-cancelling, no-op-collapsing, dead-branch,
+//          multi-pass InvalidateGraph, 6-way MutProtect, & cycle/topology stress
+// ============================================================================
+
+fn build_layer5_nonsensical_and_graph_stress(out: &mut Vec<GraphCase>) {
+    // 5A. Reference canonical cases used as 0-LSB algebraic equivalence targets
+    out.push(GraphCase {
+        name: "l5_ref_alpha_identity".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_jpeg_identity".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::QuadRgbOpaqueJpg)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_trim_core".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::TrimWhitespaceAsymPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::CropWhitespace { threshold: 20, percent_padding: 0.0 },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_canvas_magenta_21x15".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::CreateCanvas {
+                format: PixelFormat::Bgra32,
+                w: 21,
+                h: 15,
+                color: hex_color("FF2080FF"),
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_canvas_teal_20x17".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::CreateCanvas {
+                format: PixelFormat::Bgra32,
+                w: 20,
+                h: 17,
+                color: hex_color("10C0A080"),
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_canvas_slate_25x19".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::CreateCanvas {
+                format: PixelFormat::Bgra32,
+                w: 25,
+                h: 19,
+                color: hex_color("336699CC"),
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_alpha_rot90".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Rotate90,
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_alpha_fliph".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::FlipH,
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+    out.push(GraphCase {
+        name: "l5_ref_draw_exact_opaque_clean".to_owned(),
+        category: CaseCategory::ResampleComposite,
+        inputs: vec![(0, FixtureId::QuadRgbOpaqueJpg)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (
+                    1,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 37,
+                        h: 23,
+                        color: Color::Black,
+                    },
+                ),
+                // Put canvas in BlendWithSelf state with all-black pixels so this reference
+                // takes the exact same DrawImageExact path as `l5_dead_overwritten_by_draw_image_exact_opaque`
+                // (whose canvas is magenta + green rect), proving 0-LSB complete overwrite.
+                (2, Node::FillRect { x1: 0, y1: 0, x2: 1, y2: 1, color: Color::Black }),
+                (
+                    3,
+                    Node::DrawImageExact {
+                        x: 0,
+                        y: 0,
+                        w: 37,
+                        h: 23,
+                        blend: Some(CompositingMode::Overwrite),
+                        hints: hints_basic(Some(ScalingFloatspace::Linear), None, None, None, None),
+                    },
+                ),
+                (4, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![
+                (1, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (2, 3, EdgeKind::Canvas),
+                (3, 4, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: true,
+    });
+
+    // 5B. Self-cancelling geometric & EXIF orientation identities
+    let cancel_chains: Vec<(&str, Vec<Node>)> = vec![
+        ("l5_cancel_flip_h_twice", vec![Node::FlipH, Node::FlipH]),
+        ("l5_cancel_flip_v_twice", vec![Node::FlipV, Node::FlipV]),
+        ("l5_cancel_flip_hv_rot180", vec![Node::FlipH, Node::FlipV, Node::Rotate180]),
+        ("l5_cancel_rot90_rot270", vec![Node::Rotate90, Node::Rotate270]),
+        (
+            "l5_cancel_rot90_x4",
+            vec![Node::Rotate90, Node::Rotate90, Node::Rotate90, Node::Rotate90],
+        ),
+        ("l5_cancel_rot180_twice", vec![Node::Rotate180, Node::Rotate180]),
+        ("l5_cancel_transpose_twice", vec![Node::Transpose, Node::Transpose]),
+        (
+            "l5_cancel_apply_orient_involution_7",
+            vec![Node::ApplyOrientation { flag: 7 }, Node::ApplyOrientation { flag: 7 }],
+        ),
+        (
+            "l5_cancel_apply_orient_6_then_8",
+            vec![Node::ApplyOrientation { flag: 6 }, Node::ApplyOrientation { flag: 8 }],
+        ),
+        (
+            "l5_cancel_apply_orient_5_then_5",
+            vec![Node::ApplyOrientation { flag: 5 }, Node::ApplyOrientation { flag: 5 }],
+        ),
+        (
+            "l5_cancel_apply_orient_all_noops",
+            vec![
+                Node::ApplyOrientation { flag: 0 },
+                Node::ApplyOrientation { flag: 1 },
+                Node::ApplyOrientation { flag: 9 },
+                Node::ApplyOrientation { flag: -1 },
+            ],
+        ),
+        (
+            "l5_cancel_dihedral_soup",
+            vec![
+                Node::FlipH,
+                Node::Rotate90,
+                Node::Transpose,
+                Node::FlipV,
+                Node::FlipV,
+                Node::Transpose,
+                Node::Rotate270,
+                Node::FlipH,
+            ],
+        ),
+    ];
+
+    for (name, ops) in cancel_chains {
+        let mut steps = Vec::with_capacity(ops.len() + 2);
+        steps.push(Node::Decode { io_id: 0, commands: None });
+        steps.extend(ops);
+        steps.push(Node::Encode { io_id: 1, preset: lodepng_fast() });
+        out.push(GraphCase {
+            name: name.to_owned(),
+            category: CaseCategory::ExactPixels,
+            inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+            output_ids: vec![1],
+            framewise: Framewise::Steps(steps),
+            supports_raw_capture: true,
+        });
+    }
+
+    // Individual ApplyOrientation flags 2..=8
+    for flag in 2..=8 {
+        out.push(GraphCase {
+            name: format!("l5_apply_orient_flag_{flag}"),
+            category: CaseCategory::ExactPixels,
+            inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+            output_ids: vec![1],
+            framewise: Framewise::Steps(vec![
+                Node::Decode { io_id: 0, commands: None },
+                Node::ApplyOrientation { flag },
+                Node::Encode { io_id: 1, preset: lodepng_fast() },
+            ]),
+            supports_raw_capture: true,
+        });
+    }
+
+    // 5C. Redundant / no-op collapse cascades
+    let identity_matrix = [
+        [1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 1.0],
+    ];
+
+    let noop_chains: Vec<(&str, FixtureId, Vec<Node>)> = vec![
+        (
+            "l5_noop_invert_twice",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::ColorFilterSrgb(ColorFilterSrgb::Invert),
+                Node::ColorFilterSrgb(ColorFilterSrgb::Invert),
+            ],
+        ),
+        (
+            "l5_noop_identity_color_matrix_x3",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::ColorMatrixSrgb { matrix: identity_matrix },
+                Node::ColorMatrixSrgb { matrix: identity_matrix },
+                Node::ColorMatrixSrgb { matrix: identity_matrix },
+            ],
+        ),
+        (
+            "l5_noop_zero_color_filters",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::ColorFilterSrgb(ColorFilterSrgb::Alpha(1.0)),
+                Node::ColorFilterSrgb(ColorFilterSrgb::Brightness(0.0)),
+                Node::ColorFilterSrgb(ColorFilterSrgb::Contrast(0.0)),
+                Node::ColorFilterSrgb(ColorFilterSrgb::Saturation(0.0)),
+            ],
+        ),
+        (
+            "l5_noop_round_corners_zero_radius",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::RoundImageCorners {
+                    radius: RoundCornersMode::Percentage(0.0),
+                    background_color: Color::Transparent,
+                },
+                Node::RoundImageCorners {
+                    radius: RoundCornersMode::Pixels(0.0),
+                    background_color: Color::Transparent,
+                },
+            ],
+        ),
+        (
+            "l5_noop_expand_zero_x3",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::ExpandCanvas {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                    color: Color::Transparent,
+                },
+                Node::ExpandCanvas {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                    color: Color::Transparent,
+                },
+                Node::ExpandCanvas {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                    color: Color::Transparent,
+                },
+            ],
+        ),
+        (
+            "l5_noop_full_crop_and_region_chain",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::Crop { x1: 0, y1: 0, x2: 37, y2: 23 },
+                Node::Region { x1: 0, y1: 0, x2: 37, y2: 23, background_color: Color::Transparent },
+                Node::RegionPercent {
+                    x1: 0.0,
+                    y1: 0.0,
+                    x2: 100.0,
+                    y2: 100.0,
+                    background_color: Color::Transparent,
+                },
+                Node::Crop { x1: 0, y1: 0, x2: 37, y2: 23 },
+            ],
+        ),
+        (
+            "l5_noop_resample_cascade_x5",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::Resample2D {
+                    w: 37,
+                    h: 23,
+                    hints: hints_basic(None, None, Some(ResampleWhen::SizeDiffers), None, None),
+                },
+                Node::Resample2D {
+                    w: 37,
+                    h: 23,
+                    hints: hints_basic(
+                        None,
+                        None,
+                        Some(ResampleWhen::SizeDiffersOrSharpeningRequested),
+                        Some(15.0),
+                        Some(SharpenWhen::Downscaling),
+                    ),
+                },
+                Node::ApplyOrientation { flag: 1 },
+                Node::Resample2D {
+                    w: 37,
+                    h: 23,
+                    hints: hints_basic(
+                        None,
+                        None,
+                        Some(ResampleWhen::SizeDiffersOrSharpeningRequested),
+                        Some(15.0),
+                        Some(SharpenWhen::Upscaling),
+                    ),
+                },
+                Node::Resample2D {
+                    w: 37,
+                    h: 23,
+                    hints: hints_basic(
+                        None,
+                        None,
+                        Some(ResampleWhen::SizeDiffersOrSharpeningRequested),
+                        Some(15.0),
+                        Some(SharpenWhen::SizeDiffers),
+                    ),
+                },
+                Node::Resample2D {
+                    w: 37,
+                    h: 23,
+                    hints: hints_basic(None, None, Some(ResampleWhen::SizeDiffers), None, None),
+                },
+            ],
+        ),
+        (
+            "l5_noop_constrain_within_and_larger_than",
+            FixtureId::AlphaStressDirtyRgbPng,
+            vec![
+                Node::Constrain(Constraint {
+                    mode: ConstraintMode::Within,
+                    w: Some(100),
+                    h: Some(100),
+                    hints: None,
+                    gravity: None,
+                    canvas_color: None,
+                }),
+                Node::Constrain(Constraint {
+                    mode: ConstraintMode::LargerThan,
+                    w: Some(10),
+                    h: Some(10),
+                    hints: None,
+                    gravity: None,
+                    canvas_color: None,
+                }),
+                Node::Constrain(Constraint {
+                    mode: ConstraintMode::WithinCrop,
+                    w: Some(100),
+                    h: Some(100),
+                    hints: None,
+                    gravity: Some(ConstraintGravity::Center),
+                    canvas_color: None,
+                }),
+                Node::Constrain(Constraint {
+                    mode: ConstraintMode::WithinPad,
+                    w: Some(100),
+                    h: Some(100),
+                    hints: None,
+                    gravity: Some(ConstraintGravity::Center),
+                    canvas_color: None,
+                }),
+            ],
+        ),
+        (
+            "l5_noop_double_enable_transparency_on_jpeg",
+            FixtureId::QuadRgbOpaqueJpg,
+            vec![
+                Node::ColorFilterSrgb(ColorFilterSrgb::Alpha(1.0)),
+                Node::ColorFilterSrgb(ColorFilterSrgb::Alpha(1.0)),
+                Node::RoundImageCorners {
+                    radius: RoundCornersMode::Pixels(0.0),
+                    background_color: Color::Transparent,
+                },
+            ],
+        ),
+    ];
+
+    for (name, fix, ops) in noop_chains {
+        let mut steps = Vec::with_capacity(ops.len() + 2);
+        steps.push(Node::Decode { io_id: 0, commands: None });
+        steps.extend(ops);
+        steps.push(Node::Encode { io_id: 1, preset: lodepng_fast() });
+        out.push(GraphCase {
+            name: name.to_owned(),
+            category: CaseCategory::ExactPixels,
+            inputs: vec![(0, fix)],
+            output_ids: vec![1],
+            framewise: Framewise::Steps(steps),
+            supports_raw_capture: true,
+        });
+    }
+
+    // 4 consecutive degenerate watermarks that all collapse via delete_node_and_snap_together
+    out.push(GraphCase {
+        name: "l5_noop_degenerate_watermarks_cascade".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng), (2, FixtureId::TinyWatermarkBadgePng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Watermark(Watermark {
+                io_id: 2,
+                gravity: Some(ConstraintGravity::Center),
+                fit_box: None,
+                fit_mode: Some(WatermarkConstraintMode::Within),
+                min_canvas_width: Some(999),
+                min_canvas_height: None,
+                opacity: Some(1.0),
+                hints: None,
+            }),
+            Node::Watermark(Watermark {
+                io_id: 2,
+                gravity: Some(ConstraintGravity::Center),
+                fit_box: Some(WatermarkConstraintBox::ImageMargins {
+                    left: 20,
+                    top: 0,
+                    right: 20,
+                    bottom: 0,
+                }),
+                fit_mode: Some(WatermarkConstraintMode::Within),
+                min_canvas_width: None,
+                min_canvas_height: None,
+                opacity: Some(1.0),
+                hints: None,
+            }),
+            Node::Watermark(Watermark {
+                io_id: 2,
+                gravity: Some(ConstraintGravity::Center),
+                fit_box: Some(WatermarkConstraintBox::CanvasMargins {
+                    left: 0,
+                    top: 15,
+                    right: 0,
+                    bottom: 15,
+                }),
+                fit_mode: Some(WatermarkConstraintMode::Within),
+                min_canvas_width: None,
+                min_canvas_height: None,
+                opacity: Some(1.0),
+                hints: None,
+            }),
+            Node::Watermark(Watermark {
+                io_id: 2,
+                gravity: Some(ConstraintGravity::Center),
+                fit_box: Some(WatermarkConstraintBox::ImagePercentage {
+                    x1: 60.0,
+                    y1: 10.0,
+                    x2: 40.0,
+                    y2: 90.0,
+                }),
+                fit_mode: Some(WatermarkConstraintMode::Within),
+                min_canvas_width: None,
+                min_canvas_height: None,
+                opacity: Some(1.0),
+                hints: None,
+            }),
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    // 5D. Completely overwritten, dead-upstream, and disconnected-subgraph graphs
+    out.push(GraphCase {
+        name: "l5_dead_region_positive_oob_disconnects_chain".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::FlipH,
+            Node::ColorFilterSrgb(ColorFilterSrgb::Invert),
+            Node::Resample2D { w: 19, h: 13, hints: None },
+            Node::Region {
+                x1: 50,
+                y1: 50,
+                x2: 71,
+                y2: 65,
+                background_color: hex_color("FF2080FF"),
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_region_negative_oob_disconnects_chain".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Rotate90,
+            Node::ColorFilterSrgb(ColorFilterSrgb::Sepia),
+            Node::Region {
+                x1: -30,
+                y1: -25,
+                x2: -10,
+                y2: -8,
+                background_color: hex_color("10C0A080"),
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_overwritten_by_full_fill_rect".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Resample2D { w: 25, h: 19, hints: None },
+            Node::ColorFilterSrgb(ColorFilterSrgb::Invert),
+            Node::FillRect { x1: 0, y1: 0, x2: 25, y2: 19, color: hex_color("336699CC") },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_overwritten_by_copy_rect_full".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (
+                    1,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 37,
+                        h: 23,
+                        color: hex_color("FF00FFFF"),
+                    },
+                ),
+                (2, Node::FillRect { x1: 0, y1: 0, x2: 37, y2: 23, color: hex_color("00FF0080") }),
+                (3, Node::CopyRectToCanvas { from_x: 0, from_y: 0, w: 37, h: 23, x: 0, y: 0 }),
+                (4, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![
+                (1, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (2, 3, EdgeKind::Canvas),
+                (3, 4, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_overwritten_by_draw_image_exact_opaque".to_owned(),
+        category: CaseCategory::ResampleComposite,
+        inputs: vec![(0, FixtureId::QuadRgbOpaqueJpg)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (
+                    1,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 37,
+                        h: 23,
+                        color: hex_color("FF00FFFF"),
+                    },
+                ),
+                (2, Node::FillRect { x1: 2, y1: 2, x2: 30, y2: 20, color: hex_color("00FF0080") }),
+                (
+                    3,
+                    Node::DrawImageExact {
+                        x: 0,
+                        y: 0,
+                        w: 37,
+                        h: 23,
+                        blend: Some(CompositingMode::Overwrite),
+                        hints: hints_basic(Some(ScalingFloatspace::Linear), None, None, None, None),
+                    },
+                ),
+                (4, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![
+                (1, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (2, 3, EdgeKind::Canvas),
+                (3, 4, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_unreferenced_leaf_branch".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                // Live branch
+                (1, Node::Rotate90),
+                (2, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+                // Dead unencoded branch (still executes & frees bitmaps cleanly)
+                (3, Node::FlipV),
+                (4, Node::ColorFilterSrgb(ColorFilterSrgb::Invert)),
+                (5, Node::Resample2D { w: 11, h: 7, hints: None }),
+            ],
+            vec![
+                (0, 1, EdgeKind::Input),
+                (1, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (3, 4, EdgeKind::Input),
+                (4, 5, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_disconnected_canvas_island".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                // Live component
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::FlipH),
+                (2, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+                // Completely disconnected island
+                (
+                    10,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 15,
+                        h: 11,
+                        color: hex_color("FF0000FF"),
+                    },
+                ),
+                (11, Node::FillRect { x1: 1, y1: 1, x2: 10, y2: 8, color: hex_color("00FF00FF") }),
+            ],
+            vec![(0, 1, EdgeKind::Input), (1, 2, EdgeKind::Input), (10, 11, EdgeKind::Input)],
+        ),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_dead_multiple_unused_decodes".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![
+            (0, FixtureId::AlphaStressDirtyRgbPng),
+            (1, FixtureId::QuadRgbOpaqueJpg),
+            (2, FixtureId::AlphaOverlayPerpPng),
+        ],
+        output_ids: vec![10],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::Encode { io_id: 10, preset: lodepng_fast() }),
+                (2, Node::Decode { io_id: 1, commands: None }),
+                (3, Node::FlipV),
+                (4, Node::Decode { io_id: 2, commands: None }),
+                (5, Node::Resample2D { w: 10, h: 10, hints: None }),
+            ],
+            vec![(0, 1, EdgeKind::Input), (2, 3, EdgeKind::Input), (4, 5, EdgeKind::Input)],
+        ),
+        supports_raw_capture: true,
+    });
+
+    // 5E. Deep graph-rewrite, MutProtect, multi-pass InvalidateGraph, & remaining ConstraintModes
+    out.push(GraphCase {
+        name: "l5_collapse_fanout_multi_outgoing".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1, 2, 3],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::ApplyOrientation { flag: 1 }),
+                (2, Node::FlipH),
+                (3, Node::FlipV),
+                (4, Node::Rotate90),
+                (5, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+                (6, Node::Encode { io_id: 2, preset: lodepng_fast() }),
+                (7, Node::Encode { io_id: 3, preset: lodepng_fast() }),
+            ],
+            vec![
+                (0, 1, EdgeKind::Input),
+                (1, 2, EdgeKind::Input),
+                (1, 3, EdgeKind::Input),
+                (1, 4, EdgeKind::Input),
+                (2, 5, EdgeKind::Input),
+                (3, 6, EdgeKind::Input),
+                (4, 7, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_collapse_on_canvas_edge".to_owned(),
+        category: CaseCategory::ResampleComposite,
+        inputs: vec![(0, FixtureId::AlphaOverlayPerpPng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (
+                    1,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 31,
+                        h: 21,
+                        color: hex_color("FF00FFFF"),
+                    },
+                ),
+                (2, Node::ApplyOrientation { flag: 1 }),
+                (
+                    3,
+                    Node::DrawImageExact {
+                        x: 3,
+                        y: 2,
+                        w: 23,
+                        h: 15,
+                        blend: Some(CompositingMode::Compose),
+                        hints: hints_basic(Some(ScalingFloatspace::Linear), None, None, None, None),
+                    },
+                ),
+                (4, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![
+                (1, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (2, 3, EdgeKind::Canvas),
+                (3, 4, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_collapse_noop_resample_on_canvas_edge".to_owned(),
+        category: CaseCategory::ResampleComposite,
+        inputs: vec![(0, FixtureId::AlphaOverlayPerpPng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (
+                    1,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 31,
+                        h: 21,
+                        color: Color::Transparent,
+                    },
+                ),
+                (
+                    2,
+                    Node::Resample2D {
+                        w: 31,
+                        h: 21,
+                        hints: hints_basic(None, None, Some(ResampleWhen::SizeDiffers), None, None),
+                    },
+                ),
+                (
+                    3,
+                    Node::DrawImageExact {
+                        x: 3,
+                        y: 2,
+                        w: 23,
+                        h: 15,
+                        blend: Some(CompositingMode::Compose),
+                        hints: hints_basic(Some(ScalingFloatspace::Linear), None, None, None, None),
+                    },
+                ),
+                (4, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![
+                (1, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (2, 3, EdgeKind::Canvas),
+                (3, 4, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: true,
+    });
+
+    // All 6 MutProtect-wrapped nodes simultaneously fanning out from 1 Decode + 7th untouched output
+    out.push(GraphCase {
+        name: "l5_mutprotect_all_6_simultaneous_fanout".to_owned(),
+        category: CaseCategory::DagOwnership,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1, 2, 3, 4, 5, 6, 7],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::Crop { x1: 3, y1: 2, x2: 29, y2: 19 }),
+                (2, Node::FlipH),
+                (3, Node::FlipV),
+                (
+                    4,
+                    Node::ColorMatrixSrgb {
+                        matrix: [
+                            [0.7, 0.3, 0.0, 0.0, 0.0],
+                            [0.0, 0.8, 0.2, 0.0, 0.0],
+                            [0.2, 0.0, 0.8, 0.0, 0.0],
+                            [0.0, 0.0, 0.0, 0.9, 0.0],
+                            [0.0, 0.0, 0.0, 0.0, 1.0],
+                        ],
+                    },
+                ),
+                (
+                    5,
+                    Node::RoundImageCorners {
+                        radius: RoundCornersMode::Percentage(20.0),
+                        background_color: Color::Transparent,
+                    },
+                ),
+                (6, Node::WhiteBalanceHistogramAreaThresholdSrgb { threshold: Some(0.05) }),
+                (11, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+                (12, Node::Encode { io_id: 2, preset: lodepng_fast() }),
+                (13, Node::Encode { io_id: 3, preset: lodepng_fast() }),
+                (14, Node::Encode { io_id: 4, preset: lodepng_fast() }),
+                (15, Node::Encode { io_id: 5, preset: lodepng_fast() }),
+                (16, Node::Encode { io_id: 6, preset: lodepng_fast() }),
+                (17, Node::Encode { io_id: 7, preset: lodepng_fast() }),
+            ],
+            vec![
+                (0, 1, EdgeKind::Input),
+                (0, 2, EdgeKind::Input),
+                (0, 3, EdgeKind::Input),
+                (0, 4, EdgeKind::Input),
+                (0, 5, EdgeKind::Input),
+                (0, 6, EdgeKind::Input),
+                (0, 17, EdgeKind::Input),
+                (1, 11, EdgeKind::Input),
+                (2, 12, EdgeKind::Input),
+                (3, 13, EdgeKind::Input),
+                (4, 14, EdgeKind::Input),
+                (5, 15, EdgeKind::Input),
+                (6, 16, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: false,
+    });
+
+    // Multi-pass InvalidateGraph cases
+    out.push(GraphCase {
+        name: "l5_multipass_chained_command_strings".to_owned(),
+        category: CaseCategory::ServerCommandString,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::CommandString {
+                kind: CommandStringKind::ImageResizer4,
+                value: "srotate=90&crop=2,2,20,30".to_owned(),
+                decode: Some(0),
+                encode: None,
+                watermarks: None,
+            },
+            Node::CommandString {
+                kind: CommandStringKind::ImageResizer4,
+                value: "w=24&h=24&mode=pad&bgcolor=204060&format=png".to_owned(),
+                decode: None,
+                encode: Some(1),
+                watermarks: None,
+            },
+        ]),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_multipass_crop_whitespace_into_command_string".to_owned(),
+        category: CaseCategory::ServerCommandString,
+        inputs: vec![(0, FixtureId::TrimWhitespaceAsymPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::CropWhitespace { threshold: 20, percent_padding: 0.0 },
+            Node::CommandString {
+                kind: CommandStringKind::ImageResizer4,
+                value: "w=20&h=20&mode=pad&bgcolor=112233&format=png".to_owned(),
+                decode: None,
+                encode: Some(1),
+                watermarks: None,
+            },
+        ]),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_multipass_trim_expand_white_trim_again".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::TrimWhitespaceAsymPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::CropWhitespace { threshold: 20, percent_padding: 0.0 },
+            Node::ExpandCanvas {
+                left: 7,
+                top: 5,
+                right: 9,
+                bottom: 4,
+                color: hex_color("FFFFFFFF"),
+            },
+            Node::CropWhitespace { threshold: 20, percent_padding: 0.0 },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    out.push(GraphCase {
+        name: "l5_multipass_command_string_empty_then_encode".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::CommandString {
+                kind: CommandStringKind::ImageResizer4,
+                value: String::new(),
+                decode: Some(0),
+                encode: None,
+                watermarks: None,
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: false,
+    });
+
+    // Nested crop/expand/region offset cascade
+    out.push(GraphCase {
+        name: "l5_cascade_nested_crop_expand_region_offsets".to_owned(),
+        category: CaseCategory::ExactPixels,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::ExpandCanvas {
+                left: 3,
+                top: 2,
+                right: 4,
+                bottom: 5,
+                color: hex_color("FF008899"),
+            },
+            Node::Crop { x1: 2, y1: 1, x2: 40, y2: 26 },
+            Node::Region {
+                x1: -3,
+                y1: -2,
+                x2: 41,
+                y2: 27,
+                background_color: hex_color("10E0A066"),
+            },
+            Node::Crop { x1: 1, y1: 1, x2: 42, y2: 28 },
+            Node::ExpandCanvas { left: 2, top: 3, right: 1, bottom: 2, color: Color::Transparent },
+            Node::Region { x1: 4, y1: 2, x2: 36, y2: 24, background_color: Color::Black },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    // Resize ping-pong + trailing SizeDiffers no-op collapse
+    out.push(GraphCase {
+        name: "l5_cascade_resize_pingpong".to_owned(),
+        category: CaseCategory::ResampleComposite,
+        inputs: vec![(0, FixtureId::AlphaStressDirtyRgbPng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Resample2D {
+                w: 53,
+                h: 35,
+                hints: hints_basic(
+                    Some(ScalingFloatspace::Linear),
+                    None,
+                    Some(ResampleWhen::Always),
+                    None,
+                    None,
+                ),
+            },
+            Node::Resample2D {
+                w: 13,
+                h: 9,
+                hints: hints_basic(
+                    Some(ScalingFloatspace::Srgb),
+                    None,
+                    Some(ResampleWhen::Always),
+                    None,
+                    None,
+                ),
+            },
+            Node::Resample2D {
+                w: 29,
+                h: 19,
+                hints: hints_basic(
+                    Some(ScalingFloatspace::Linear),
+                    None,
+                    Some(ResampleWhen::Always),
+                    None,
+                    None,
+                ),
+            },
+            Node::Resample2D {
+                w: 29,
+                h: 19,
+                hints: hints_basic(None, None, Some(ResampleWhen::SizeDiffers), None, None),
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: true,
+    });
+
+    // Remaining ConstraintMode variants not yet covered individually in Layer 3
+    let constrain_cases: Vec<(&str, FixtureId, Constraint, CaseCategory)> = vec![
+        (
+            "l5_constrain_within_pad",
+            FixtureId::AlphaStressDirtyRgbPng,
+            Constraint {
+                mode: ConstraintMode::WithinPad,
+                w: Some(24),
+                h: Some(24),
+                hints: None,
+                gravity: Some(ConstraintGravity::Center),
+                canvas_color: Some(hex_color("204080CC")),
+            },
+            CaseCategory::ResampleComposite,
+        ),
+        (
+            "l5_constrain_fit_pad",
+            FixtureId::AlphaOverlayPerpPng,
+            Constraint {
+                mode: ConstraintMode::FitPad,
+                w: Some(40),
+                h: Some(40),
+                hints: None,
+                gravity: Some(ConstraintGravity::Percentage { x: 25.0, y: 75.0 }),
+                canvas_color: Some(hex_color("FF8800AA")),
+            },
+            CaseCategory::ResampleComposite,
+        ),
+        (
+            "l5_constrain_larger_than",
+            FixtureId::AlphaOverlayPerpPng,
+            Constraint {
+                mode: ConstraintMode::LargerThan,
+                w: Some(40),
+                h: Some(30),
+                hints: None,
+                gravity: None,
+                canvas_color: None,
+            },
+            CaseCategory::ResampleComposite,
+        ),
+        (
+            "l5_constrain_aspect_crop",
+            FixtureId::AlphaStressDirtyRgbPng,
+            Constraint {
+                mode: ConstraintMode::AspectCrop,
+                w: Some(1),
+                h: Some(1),
+                hints: None,
+                gravity: Some(ConstraintGravity::Percentage { x: 30.0, y: 50.0 }),
+                canvas_color: None,
+            },
+            CaseCategory::ExactPixels,
+        ),
+        (
+            "l5_constrain_within_crop",
+            FixtureId::AlphaStressDirtyRgbPng,
+            Constraint {
+                mode: ConstraintMode::WithinCrop,
+                w: Some(20),
+                h: Some(20),
+                hints: None,
+                gravity: Some(ConstraintGravity::Center),
+                canvas_color: None,
+            },
+            CaseCategory::ResampleComposite,
+        ),
+        (
+            "l5_constrain_fit",
+            FixtureId::AlphaOverlayPerpPng,
+            Constraint {
+                mode: ConstraintMode::Fit,
+                w: Some(44),
+                h: Some(44),
+                hints: None,
+                gravity: None,
+                canvas_color: None,
+            },
+            CaseCategory::ResampleComposite,
+        ),
+    ];
+
+    for (name, fix, constraint, cat) in constrain_cases {
+        out.push(GraphCase {
+            name: name.to_owned(),
+            category: cat,
+            inputs: vec![(0, fix)],
+            output_ids: vec![1],
+            framewise: Framewise::Steps(vec![
+                Node::Decode { io_id: 0, commands: None },
+                Node::Constrain(constraint),
+                Node::Encode { io_id: 1, preset: lodepng_fast() },
+            ]),
+            supports_raw_capture: true,
+        });
+    }
+
+    // 5F. Graph-system invalid-topology & cycle negative cases
+    out.push(GraphCase {
+        name: "l5_err_graph_cycle".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::FlipH),
+                (2, Node::FlipV),
+                (3, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![
+                (0, 1, EdgeKind::Input),
+                (1, 2, EdgeKind::Input),
+                (2, 1, EdgeKind::Input),
+                (2, 3, EdgeKind::Input),
+            ],
+        ),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_encode_with_outgoing_edge".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+                (2, Node::FlipH),
+            ],
+            vec![(0, 1, EdgeKind::Input), (1, 2, EdgeKind::Input)],
+        ),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_decode_with_incoming_edge".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (
+                    0,
+                    Node::CreateCanvas {
+                        format: PixelFormat::Bgra32,
+                        w: 16,
+                        h: 16,
+                        color: Color::Black,
+                    },
+                ),
+                (1, Node::Decode { io_id: 0, commands: None }),
+                (2, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![(0, 1, EdgeKind::Input), (1, 2, EdgeKind::Input)],
+        ),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_copy_rect_same_input_and_canvas".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: graph_from(
+            vec![
+                (0, Node::Decode { io_id: 0, commands: None }),
+                (1, Node::CopyRectToCanvas { from_x: 0, from_y: 0, w: 10, h: 10, x: 2, y: 2 }),
+                (2, Node::Encode { io_id: 1, preset: lodepng_fast() }),
+            ],
+            vec![(0, 1, EdgeKind::Input), (0, 1, EdgeKind::Canvas), (1, 2, EdgeKind::Input)],
+        ),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_command_string_decode_with_parent".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::CommandString {
+                kind: CommandStringKind::ImageResizer4,
+                value: "w=20&format=png".to_owned(),
+                decode: Some(0),
+                encode: Some(1),
+                watermarks: None,
+            },
+        ]),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_command_string_no_decode_no_parent".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![Node::CommandString {
+            kind: CommandStringKind::ImageResizer4,
+            value: "w=20&format=png".to_owned(),
+            decode: None,
+            encode: Some(1),
+            watermarks: None,
+        }]),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_crop_inverted_coords".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Crop { x1: 20, y1: 10, x2: 10, y2: 15 },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_region_inverted_coords".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Region { x1: 25, y1: 5, x2: 10, y2: 15, background_color: Color::Black },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: false,
+    });
+
+    out.push(GraphCase {
+        name: "l5_err_region_percent_inverted_coords".to_owned(),
+        category: CaseCategory::ExpectedError,
+        inputs: vec![(0, FixtureId::QuadRgbOpaquePng)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::RegionPercent {
+                x1: 80.0,
+                y1: 10.0,
+                x2: 20.0,
+                y2: 90.0,
+                background_color: Color::Black,
+            },
+            Node::Encode { io_id: 1, preset: lodepng_fast() },
+        ]),
+        supports_raw_capture: false,
+    });
 }
