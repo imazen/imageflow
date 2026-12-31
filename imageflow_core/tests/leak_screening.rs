@@ -5,6 +5,11 @@
 //! `#[test]` entrypoint so process-wide `#[global_allocator]` counts are never
 //! perturbed by unrelated parallel test threads.
 
+// When `mimalloc` is active (and not overridden by `forbid-unsafe`), `imageflow_helpers`
+// already installs `#[global_allocator] static GLOBAL: MiMalloc`, which conflicts with
+// this binary's `CountingAlloc` global allocator.
+#![cfg(not(all(feature = "mimalloc", not(feature = "forbid-unsafe"))))]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{fence, AtomicIsize, Ordering};
