@@ -29,7 +29,8 @@
     <IncludeTargets Condition=" '$(IsWindowsRid)' == 'true' ">true</IncludeTargets>
     <IncludeTargets Condition=" '$(IncludeTargets)' == '' ">false</IncludeTargets>
     <!-- Determine if .targets file should be included in '/buildTransitive/' (Windows x86/x64/arm64) -->
-    <IncludeTransitiveTargets Condition=" '$(IncludeTransitiveTargets)' == 'true' ">true</IncludeTransitiveTargets>
+    <IncludeTransitiveTargets Condition=" '$(IsWindowsRid)' == 'true' ">true</IncludeTransitiveTargets>
+    <IncludeTransitiveTargets Condition=" '$(IncludeTransitiveTargets)' == '' ">false</IncludeTransitiveTargets>
 
     
     <!-- disable CS2008: No source files specified -->

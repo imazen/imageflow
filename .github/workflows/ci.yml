@@ -896,7 +896,7 @@ jobs:
             PackageVersion        = "${{ env.NUGET_PACKAGE_VERSION }}"
             ImageflowNetVersion   = "*"
             NativeArtifactBasePath = "$(pwd)/artifacts/native_binaries" # Base path containing all downloaded RID subdirs
-            PackOutputDirectory   = "${{ env.REL_NUGET_OUTPUT_DIR }}"    # Final output directory
+            PackOutputDirectory   = "$(pwd)/${{ env.REL_NUGET_OUTPUT_DIR }}" # Final output directory
             SkipTest              = $false
             TargetRid             = "linux-x64"
             # Push switches added conditionally below
@@ -920,3 +920,41 @@ jobs:
           NUGET_UPLOAD_NUGET: ${{ env.NUGET_UPLOAD_NUGET }} # Needed for conditional check above
           NUGET_UPLOAD_GITHUB: ${{ env.NUGET_UPLOAD_GITHUB }} # Needed for conditional check above
           REL_NUGET_OUTPUT_DIR: ${{ env.REL_NUGET_OUTPUT_DIR }} # Define where final packages go
+
+      - name: Upload packed NuGet packages artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-packages
+          path: ${{ env.REL_NUGET_OUTPUT_DIR }}*.nupkg
+          if-no-files-found: error
+          retention-days: 14
+
+  verify-nuget-windows:
+    needs: [pack-and-publish-nuget]
+    runs-on: windows-2022
+    name: "Verify NuGet packages across Windows (.NET Core, SDK net472, Legacy PR/packages.config, WebApp)"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Parse version
+        uses: ./.github/actions/parse-version
+        id: parse_version
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Download packed NuGet packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nuget-packages
+          path: artifacts/nuget
+
+      - name: Run Windows cross-environment NuGet verification matrix
+        shell: pwsh
+        run: |
+          ./dotnet/nuget/scripts/verify-nuget-matrix.ps1 `
+            -FeedDir "$(pwd)/artifacts/nuget" `
+            -PackageVersion "${{ steps.parse_version.outputs.version }}"
