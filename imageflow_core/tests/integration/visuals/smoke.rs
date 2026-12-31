@@ -1,5 +1,5 @@
 use crate::common::*;
-use imageflow_core::graphics::bitmaps::{BitmapCompositing, ColorSpace};
+use imageflow_core::graphics::bitmaps::BitmapCompositing;
 use imageflow_core::{Context, ErrorKind};
 use imageflow_types::{
     Color, ColorSrgb, CommandStringKind, EncoderPreset, Execute001, Filter, Framewise, Node,
@@ -426,9 +426,7 @@ fn test_detect_whitespace_basic() {
             10,
             10,
             PixelLayout::RGBA,
-            false,
             true,
-            ColorSpace::StandardRGB,
             BitmapCompositing::BlendWithMatte(Color::Black),
         )
         .unwrap();
@@ -437,11 +435,10 @@ fn test_detect_whitespace_basic() {
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key_a).unwrap();
 
         bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
-        let mut window = bitmap.get_window_u8().unwrap();
 
-        window.fill_rect(1, 1, 9, 9, &red).unwrap();
+        bitmap.fill_rect(1, 1, 9, 9, &red).unwrap();
 
-        let r = ::imageflow_core::graphics::whitespace::detect_content(&window, 1).unwrap();
+        let r = ::imageflow_core::graphics::whitespace::detect_content(&bitmap, 1).unwrap();
         assert_eq!((r.x1, r.y1, r.x2, r.y2), (1, 1, 9, 9));
     }
 
@@ -450,9 +447,7 @@ fn test_detect_whitespace_basic() {
             100,
             100,
             PixelLayout::RGBA,
-            false,
             true,
-            ColorSpace::StandardRGB,
             BitmapCompositing::BlendWithMatte(Color::Black),
         )
         .unwrap();
@@ -460,9 +455,8 @@ fn test_detect_whitespace_basic() {
     {
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key_b).unwrap();
         bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
-        let mut window = bitmap.get_window_u8().unwrap();
-        window.fill_rect(2, 3, 70, 70, &red).unwrap();
-        let r = ::imageflow_core::graphics::whitespace::detect_content(&window, 1).unwrap();
+        bitmap.fill_rect(2, 3, 70, 70, &red).unwrap();
+        let r = ::imageflow_core::graphics::whitespace::detect_content(&bitmap, 1).unwrap();
         assert_eq!(r.x1, 2);
         assert_eq!(r.y1, 3);
         assert_eq!(r.x2, 70);
@@ -531,18 +525,14 @@ fn test_detect_whitespace_all_small_images() {
                     w,
                     h,
                     PixelLayout::RGBA,
-                    false,
                     true,
-                    ColorSpace::StandardRGB,
                     BitmapCompositing::BlendWithMatte(Color::Black),
                 )
                 .unwrap();
 
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).unwrap();
+            let mut b = bitmaps.try_borrow_mut(bitmap_key).unwrap();
 
-            bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
-
-            let mut b = bitmap.get_window_u8().unwrap();
+            b.set_compositing(BitmapCompositing::BlendWithSelf);
 
             for (x, y, size_w, size_h) in on_canvas {
                 b.fill_rect(0, 0, w, h, &Color::Transparent).unwrap();

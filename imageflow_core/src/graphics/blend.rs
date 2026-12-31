@@ -100,13 +100,9 @@ pub fn apply_matte_rgba_to_rgb_strided(
     Ok(())
 }
 
-//noinspection RsBorrowChecker,RsBorrowChecker
-pub fn apply_matte(
-    b: &mut BitmapWindowMut<RGBA8>,
-    matte_color: imageflow_types::Color,
-) -> Result<(), FlowError> {
+pub fn apply_matte(b: &mut Bitmap, matte_color: imageflow_types::Color) -> Result<(), FlowError> {
     // There's nothing to do unless alpha is meaningful
-    if !b.info().alpha_meaningful() {
+    if !b.alpha_meaningful() {
         return Ok(());
     }
 
@@ -121,8 +117,8 @@ pub fn apply_matte(
     let matte_g = colorcontext.srgb_to_floatspace(matte.g);
     let matte_b = colorcontext.srgb_to_floatspace(matte.b);
 
-    for mut row in b.scanlines() {
-        for pixel in row.row_mut() {
+    for row in b.rows_mut() {
+        for pixel in bytemuck::cast_slice_mut::<u8, RGBA8>(row) {
             blend_matte_pixel(pixel, matte, matte_a, matte_r, matte_g, matte_b, &colorcontext);
         }
     }

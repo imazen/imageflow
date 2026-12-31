@@ -2,8 +2,8 @@ use rgb::RGBA8;
 
 use crate::graphics::prelude::*;
 
-pub fn window_rgba32_apply_color_matrix(
-    window: &mut BitmapWindowMut<RGBA8>,
+pub fn bitmap_rgba32_apply_color_matrix(
+    bitmap: &mut Bitmap,
     m: &[[f32; 5]; 5],
 ) -> Result<(), FlowError> {
     let m40: f32 = m[4][0] * 255.0f32;
@@ -11,8 +11,8 @@ pub fn window_rgba32_apply_color_matrix(
     let m42: f32 = m[4][2] * 255.0f32;
     let m43: f32 = m[4][3] * 255.0f32;
 
-    for mut line in window.scanlines() {
-        for pixel in line.row_mut() {
+    for row in bitmap.rows_mut() {
+        for pixel in bytemuck::cast_slice_mut::<u8, RGBA8>(row) {
             let r = pixel.r as f32;
             let g = pixel.g as f32;
             let b = pixel.b as f32;

@@ -17,30 +17,13 @@ fn benchmark_transpose(ctx: &mut Criterion) {
     ];
 
     for &(w, h) in sizes {
-        let mut a = Bitmap::create_u8(
-            w,
-            h,
-            PixelLayout::RGBA,
-            true,
-            true,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
-        let mut b = Bitmap::create_u8(
-            h,
-            w,
-            PixelLayout::RGBA,
-            true,
-            true,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
-        a.get_window_u8()
-            .unwrap()
-            .fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string())))
-            .unwrap();
+        let mut a =
+            Bitmap::create_u8(w, h, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        let mut b =
+            Bitmap::create_u8(h, w, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        a.fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string()))).unwrap();
 
         let mut group = ctx.benchmark_group(format!("transpose w={} && h={}", w, h));
         group.measurement_time(Duration::from_secs(3));
@@ -69,19 +52,9 @@ fn benchmark_flip_v(ctx: &mut Criterion) {
     for &fmt in fmts.iter() {
         for w in (500u32..3000u32).step_by(2373) {
             for h in (500u32..3000u32).step_by(2373) {
-                let mut bitmap_a = Bitmap::create_u8(
-                    w,
-                    h,
-                    fmt,
-                    true,
-                    true,
-                    ColorSpace::StandardRGB,
-                    BitmapCompositing::ReplaceSelf,
-                )
-                .unwrap();
+                let mut bitmap_a =
+                    Bitmap::create_u8(w, h, fmt, true, BitmapCompositing::ReplaceSelf).unwrap();
                 bitmap_a
-                    .get_window_u8()
-                    .unwrap()
                     .fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string())))
                     .unwrap();
 
@@ -110,19 +83,9 @@ fn benchmark_flip_h(ctx: &mut Criterion) {
     for &fmt in fmts.iter() {
         for w in (500u32..3000u32).step_by(2373) {
             for h in (500u32..3000u32).step_by(2373) {
-                let mut a = Bitmap::create_u8(
-                    w,
-                    h,
-                    fmt,
-                    true,
-                    true,
-                    ColorSpace::StandardRGB,
-                    BitmapCompositing::ReplaceSelf,
-                )
-                .unwrap();
-                let mut a_window = a.get_window_u8().unwrap();
-                a_window
-                    .fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string())))
+                let mut a =
+                    Bitmap::create_u8(w, h, fmt, true, BitmapCompositing::ReplaceSelf).unwrap();
+                a.fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string())))
                     .unwrap();
 
                 let mut group =
@@ -150,13 +113,11 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
         for &fmt in fmts.iter() {
             for w in (500u32..4000u32).step_by(2400) {
                 for h in (500u32..4000u32).step_by(2400) {
-                    let mut bitmap_a = Bitmap::create_u8(
+                    let bitmap_a = Bitmap::create_u8(
                         w,
                         h,
                         PixelLayout::RGBA,
                         true,
-                        true,
-                        ColorSpace::LinearRGB,
                         BitmapCompositing::ReplaceSelf,
                     )
                     .unwrap();
@@ -166,8 +127,6 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
                         800u32,
                         PixelLayout::RGBA,
                         true,
-                        true,
-                        ColorSpace::LinearRGB,
                         BitmapCompositing::ReplaceSelf,
                     )
                     .unwrap();
@@ -193,8 +152,9 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
                         b.iter(|| {
                             assert_eq!(
                                 imageflow_core::graphics::scaling::scale_and_render(
-                                    bitmap_a.get_window_u8().unwrap(),
-                                    bitmap_b.get_window_u8().unwrap(),
+                                    &bitmap_a,
+                                    &mut bitmap_b,
+                                    BitmapCompositing::ReplaceSelf,
                                     &scale_rust
                                 ),
                                 Ok(())
@@ -358,25 +318,18 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
             src_h,
             PixelLayout::RGBA,
             true,
-            true,
-            ColorSpace::StandardRGB,
             BitmapCompositing::ReplaceSelf,
         )
         .unwrap();
 
         // Fill with gradient data
-        {
-            let mut window = src_bitmap.get_window_u8().unwrap();
-            for y in 0..src_h {
-                if let Some(row) = window.row_mut(y as usize) {
-                    for x in 0..src_w {
-                        let idx = (x * 4) as usize;
-                        row[idx] = (x % 256) as u8;
-                        row[idx + 1] = (y % 256) as u8;
-                        row[idx + 2] = ((x + y) % 256) as u8;
-                        row[idx + 3] = 255;
-                    }
-                }
+        for (y, row) in src_bitmap.rows_mut().enumerate() {
+            for x in 0..src_w {
+                let idx = (x * 4) as usize;
+                row[idx] = (x % 256) as u8;
+                row[idx + 1] = (y % 256) as u8;
+                row[idx + 2] = ((x + y as u32) % 256) as u8;
+                row[idx + 3] = 255;
             }
         }
 
@@ -385,8 +338,6 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
             dst_h,
             PixelLayout::RGBA,
             true,
-            true,
-            ColorSpace::StandardRGB,
             BitmapCompositing::ReplaceSelf,
         )
         .unwrap();
@@ -408,8 +359,9 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
         group.bench_function(name, |b| {
             b.iter(|| {
                 imageflow_core::graphics::scaling::scale_and_render(
-                    src_bitmap.get_window_u8().unwrap(),
-                    dst_bitmap.get_window_u8().unwrap(),
+                    &src_bitmap,
+                    &mut dst_bitmap,
+                    BitmapCompositing::ReplaceSelf,
                     &params,
                 )
                 .unwrap();

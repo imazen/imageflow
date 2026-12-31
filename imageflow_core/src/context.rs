@@ -16,7 +16,7 @@ use std::sync::*;
 use crate::allocation_container::AllocationContainer;
 use crate::codecs::CodecInstanceContainer;
 use crate::codecs::EnabledCodecs;
-use crate::graphics::bitmaps::{Bitmap, BitmapKey, BitmapWindowMut, BitmapsContainer};
+use crate::graphics::bitmaps::{Bitmap, BitmapKey, BitmapsContainer};
 use imageflow_types::ImageInfo;
 use itertools::Itertools;
 

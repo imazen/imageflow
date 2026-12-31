@@ -1,10 +1,7 @@
 use crate::internal_prelude::works_everywhere::*;
-use ::std::option::Option;
 
-use ::std::cmp;
-use ::std::option::Option::*;
-
-use imageflow_types::{CompositingMode, PixelFormat, PixelLayout};
+use imageflow_types::{PixelFormat, PixelLayout};
+use zenpixels::PixelRect;
 
 use super::bitmaps::Bitmap;
 
@@ -19,93 +16,82 @@ pub fn copy_rectangle(
     w: u32,
     h: u32,
 ) -> Result<()> {
-    if input.w() <= from_x
+    if w == 0
+        || h == 0
+        || input.w() <= from_x
         || input.h() <= from_y
         || from_x.checked_add(w).is_none_or(|end| input.w() < end)
         || from_y.checked_add(h).is_none_or(|end| input.h() < end)
         || to_x.checked_add(w).is_none_or(|end| canvas.w() < end)
         || to_y.checked_add(h).is_none_or(|end| canvas.h() < end)
     {
-        return Err(nerror!(crate::ErrorKind::InvalidArgument, "Invalid argument to copy_rect. Canvas is {}x{}, Input is {}x{}, Arguments provided: {:?}",
-                         canvas.w(),
-                         canvas.h(),
-                         input.w(),
-                         input.h(),
-                         (from_x,from_y,to_x,to_y,w,h)));
+        return Err(nerror!(
+            crate::ErrorKind::InvalidArgument,
+            "Invalid argument to copy_rect. Canvas is {}x{}, Input is {}x{}, Arguments provided: {:?}",
+            canvas.w(),
+            canvas.h(),
+            input.w(),
+            input.h(),
+            (from_x, from_y, to_x, to_y, w, h)
+        ));
     }
 
     canvas.set_compositing(super::bitmaps::BitmapCompositing::BlendWithSelf);
 
-    let (canvas_layout, canvas_alpha_used) =
-        (canvas.info().pixel_layout(), canvas.info().alpha_meaningful());
-    let (input_layout, input_alpha_used) =
-        (input.info().pixel_layout(), input.info().alpha_meaningful());
+    let canvas_layout = canvas.pixel_layout();
     let (mut canvas_fmt, input_fmt) = (
-        canvas.info().calculate_pixel_format().map_err(|e| e.at(here!()))?,
-        input.info().calculate_pixel_format().map_err(|e| e.at(here!()))?,
+        canvas.pixel_format().map_err(|e| e.at(here!()))?,
+        input.pixel_format().map_err(|e| e.at(here!()))?,
     );
     if canvas_fmt == PixelFormat::Bgr32 && input_fmt == PixelFormat::Bgra32 {
-        // Normalize alpha, make alpha meaningful
-        let mut window = canvas.get_window_u8().unwrap();
-        window.normalize_unused_alpha().map_err(|e| e.at(here!()))?;
+        canvas.normalize_unused_alpha().map_err(|e| e.at(here!()))?;
         canvas.set_alpha_meaningful(true);
-        // Then update the canvas fmt
-        canvas_fmt = canvas.info().calculate_pixel_format().map_err(|e| e.at(here!()))?;
+        canvas_fmt = canvas.pixel_format().map_err(|e| e.at(here!()))?;
     }
-    let canvas_stride = canvas.info().t_stride();
-    let input_stride = input.info().t_stride();
-    let (canvas_w, canvas_h) = canvas.size();
-    let (input_w, input_h) = input.size();
-    let mut cropping_happened = input.is_cropped() || canvas.is_cropped();
-
-    let (mut canvas_window, mut input_window) =
-        (canvas.get_window_u8().unwrap(), input.get_window_u8().unwrap());
-
     if input_fmt == PixelFormat::Bgr32 && canvas_fmt == PixelFormat::Bgra32 {
-        input_window.normalize_unused_alpha()?;
+        input.normalize_unused_alpha()?;
     }
 
-    let from_x2 = from_x
-        .checked_add(w)
-        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Input window X overflow"))?;
-    let from_y2 = from_y
-        .checked_add(h)
-        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Input window Y overflow"))?;
-    let to_x2 = to_x
-        .checked_add(w)
-        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Canvas window X overflow"))?;
-    let to_y2 = to_y
-        .checked_add(h)
-        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Canvas window Y overflow"))?;
-
-    let mut from_window = input_window
-        .window(from_x, from_y, from_x2, from_y2)
-        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Input window is not valid"))?;
-    let mut to_window = canvas_window
-        .window(to_x, to_y, to_x2, to_y2)
-        .ok_or_else(|| nerror!(crate::ErrorKind::InvalidArgument, "Canvas window is not valid"))?;
-    cropping_happened = cropping_happened || from_window.is_cropped() || to_window.is_cropped();
+    let canvas_stride = canvas.stride();
+    let input_stride = input.stride();
+    let is_subrect = (from_x, from_y, w, h) != (0, 0, input.w(), input.h())
+        || (to_x, to_y, w, h) != (0, 0, canvas.w(), canvas.h());
+    let cropping_happened = input.is_cropped() || canvas.is_cropped() || is_subrect;
 
     if canvas_fmt == input_fmt
         || (canvas_fmt == PixelFormat::Bgra32 && input_fmt == PixelFormat::Bgr32)
     {
-        let bytes_pp = input_fmt.bytes() as u32;
-        //This optimization has the side effect of copying irrelevant data, so we don't want to do it if windowed, only
-        // if padded or permanently cropped.
+        // Fast whole-buffer copy only when neither bitmap is cropped/windowed and strides match.
         if !cropping_happened && input_stride == canvas_stride {
-            let from_slice = from_window.slice_mut();
-            let to_slice = to_window.slice_mut();
+            let (from_slice, _) = input.as_strided();
+            let (to_slice, _) = canvas.as_strided_mut();
             to_slice.copy_from_slice(from_slice);
         } else {
-            for mut row in from_window.scanlines().zip(to_window.scanlines()) {
-                row.1.row_mut().copy_from_slice(row.0.row());
+            let from_view =
+                input.as_pixel_view().crop(PixelRect::new(from_x, from_y, w, h)).map_err(|_| {
+                    nerror!(crate::ErrorKind::InvalidArgument, "Input window is not valid")
+                })?;
+            let mut canvas_view = canvas.as_pixel_view_mut();
+            let mut to_view =
+                canvas_view.crop_mut(PixelRect::new(to_x, to_y, w, h)).map_err(|_| {
+                    nerror!(crate::ErrorKind::InvalidArgument, "Canvas window is not valid")
+                })?;
+            for (src_row, dst_row) in from_view.rows().zip(to_view.rows_mut()) {
+                dst_row.copy_from_slice(src_row);
             }
         }
         Ok(())
-        // The next branch is for 24->32 (of any type)
     } else if input_fmt == PixelFormat::Bgr24 && canvas_layout == PixelLayout::RGBA {
-        for mut row in from_window.scanlines().zip(to_window.scanlines()) {
-            garb::bytes::rgb_to_rgba(row.0.row(), row.1.row_mut()).map_err(|e| {
+        let from_view = input
+            .as_pixel_view()
+            .crop(PixelRect::new(from_x, from_y, w, h))
+            .map_err(|_| nerror!(crate::ErrorKind::InvalidArgument, "Input window is not valid"))?;
+        let mut canvas_view = canvas.as_pixel_view_mut();
+        let mut to_view = canvas_view.crop_mut(PixelRect::new(to_x, to_y, w, h)).map_err(|_| {
+            nerror!(crate::ErrorKind::InvalidArgument, "Canvas window is not valid")
+        })?;
+        for (src_row, dst_row) in from_view.rows().zip(to_view.rows_mut()) {
+            garb::bytes::rgb_to_rgba(src_row, dst_row).map_err(|e| {
                 nerror!(crate::ErrorKind::InvalidOperation, "Rgb24 -> Rgba32 copy failed: {:?}", e)
             })?;
         }
@@ -123,45 +109,27 @@ pub fn copy_rectangle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace};
+    use crate::graphics::bitmaps::BitmapCompositing;
 
     #[test]
     fn copy_rectangle_rgb24_to_rgba32_preserves_rgb_and_sets_alpha_ff() {
-        let mut src = Bitmap::create_u8(
-            4,
-            2,
-            PixelLayout::RGB,
-            false,
-            false,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
-        {
-            let mut win = src.get_window_u8().unwrap();
-            let rgb_rows = [
-                [10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
-                [15u8, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125],
-            ];
-            for (y, mut row) in win.scanlines().enumerate() {
-                row.row_mut().copy_from_slice(&rgb_rows[y]);
-            }
+        let mut src =
+            Bitmap::create_u8(4, 2, PixelLayout::RGB, false, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        let rgb_rows = [
+            [10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+            [15u8, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125],
+        ];
+        for (y, row) in src.rows_mut().enumerate() {
+            row.copy_from_slice(&rgb_rows[y]);
         }
-        let mut dst = Bitmap::create_u8(
-            4,
-            2,
-            PixelLayout::RGBA,
-            true,
-            true,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
+        let mut dst =
+            Bitmap::create_u8(4, 2, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
 
         copy_rectangle(&mut src, &mut dst, 0, 0, 0, 0, 4, 2).unwrap();
 
-        let mut win = dst.get_window_u8().unwrap();
-        let rows: Vec<Vec<u8>> = win.scanlines().map(|r| r.row().to_vec()).collect();
+        let rows: Vec<Vec<u8>> = dst.rows().map(|r| r.to_vec()).collect();
         assert_eq!(
             rows[0],
             vec![10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255]
@@ -174,26 +142,12 @@ mod tests {
 
     #[test]
     fn copy_rectangle_rejects_u32_overflow_without_panicking() {
-        let mut src = Bitmap::create_u8(
-            8,
-            8,
-            PixelLayout::RGBA,
-            true,
-            true,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
-        let mut dst = Bitmap::create_u8(
-            8,
-            8,
-            PixelLayout::RGBA,
-            true,
-            true,
-            ColorSpace::StandardRGB,
-            BitmapCompositing::ReplaceSelf,
-        )
-        .unwrap();
+        let mut src =
+            Bitmap::create_u8(8, 8, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        let mut dst =
+            Bitmap::create_u8(8, 8, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
 
         let err = copy_rectangle(&mut src, &mut dst, 4, 0, 0, 0, u32::MAX - 2, 1)
             .expect_err("wrapping from_x + w must return InvalidArgument");

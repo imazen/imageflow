@@ -106,9 +106,9 @@ pub fn print_graph(
         let dimensions = match weight.result {
             NodeResult::Frame(bitmap_key) => {
                 let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-                let bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+                let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
 
-                let format_name = bitmap.info().calculate_pixel_format()?.debug_name();
+                let format_name = bitmap.pixel_format()?.debug_name();
                 format!("frame {}x{} {}", bitmap.w(), bitmap.h(), format_name)
             }
             _ => match weight.frame_est {

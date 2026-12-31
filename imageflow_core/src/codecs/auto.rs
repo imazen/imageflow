@@ -1115,11 +1115,10 @@ fn build_auto_encoder_details(
     let source_image_info_copy = source_image_info.clone();
 
     let bitmaps = ctx.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-    let final_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+    let final_bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
 
-    let needs_alpha = final_bitmap.info().alpha_meaningful() && !matte_is_opaque;
-    let final_pixel_count =
-        final_bitmap.info().width() as u64 * final_bitmap.info().height() as u64;
+    let needs_alpha = final_bitmap.alpha_meaningful() && !matte_is_opaque;
+    let final_pixel_count = final_bitmap.w() as u64 * final_bitmap.h() as u64;
 
     let source_mime_format =
         source_image_info.as_ref().and_then(|i| OutputImageFormat::parse(&i.preferred_mime_type));

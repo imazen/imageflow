@@ -104,16 +104,14 @@ fn compare_rgba(expected: &RgbaImage, actual: &RgbaImage) -> DiffMetrics {
 fn capture_from_ctx(ctx: &Context, capture_id: i32) -> RgbaImage {
     let key = ctx.get_captured_bitmap_key(capture_id).expect("missing captured bitmap");
     let bitmaps = ctx.borrow_bitmaps().unwrap();
-    let mut bm = bitmaps.try_borrow_mut(key).unwrap();
-    let alpha_meaningful = bm.info().alpha_meaningful();
-    let win = bm.get_window_u8().unwrap();
-    let w = win.w();
-    let h = win.h();
-    let bpp = win.t_per_pixel();
+    let bm = bitmaps.try_borrow(key).unwrap();
+    let alpha_meaningful = bm.alpha_meaningful();
+    let w = bm.w();
+    let h = bm.h();
+    let bpp = bm.bytes_per_pixel();
     assert_eq!(bpp, 4, "expected 4bpp RGBA/RGBX bitmap, got {bpp}");
     let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
-    for y in 0..h as usize {
-        let row = win.row(y).unwrap();
+    for row in bm.rows() {
         if alpha_meaningful {
             rgba.extend_from_slice(&row[..(w as usize) * 4]);
         } else {

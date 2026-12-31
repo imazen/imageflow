@@ -1,5 +1,5 @@
 use super::internal_prelude::*;
-use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace, PixelLayout};
+use crate::graphics::bitmaps::{BitmapCompositing, PixelLayout};
 
 pub static CREATE_CANVAS: CreateCanvasNodeDef = CreateCanvasNodeDef {};
 
@@ -90,9 +90,7 @@ impl NodeDef for CreateCanvasNodeDef {
                         w as u32,
                         h as u32,
                         format.pixel_layout(),
-                        false,
                         format == PixelFormat::Bgra32,
-                        ColorSpace::StandardRGB,
                         compose,
                     )
                     .map_err(|e| e.at(here!()))?;

@@ -17,7 +17,7 @@ mod prelude {
     pub(crate) use crate::errors::ErrorKind;
     pub(crate) use crate::FlowError;
 
-    pub(crate) use crate::graphics::bitmaps::{Bitmap, BitmapWindowMut, ColorSpace, PixelLayout};
+    pub(crate) use crate::graphics::bitmaps::{Bitmap, PixelLayout};
     pub(crate) use crate::graphics::color::{uchar_clamp_ff, ColorContext, WorkingFloatspace};
 
     pub(crate) use imageflow_types::PixelFormat;

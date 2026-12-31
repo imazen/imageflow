@@ -72,10 +72,8 @@ impl NodeDefMutateBitmap for RoundImageCornersMut {
             bitmap_bitmap
                 .set_compositing(crate::graphics::bitmaps::BitmapCompositing::BlendWithSelf);
 
-            let mut bitmap_window = bitmap_bitmap.get_window_rgba32().unwrap();
-
             crate::graphics::rounded_corners::flow_bitmap_rgba_clear_around_rounded_corners(
-                &mut bitmap_window,
+                &mut bitmap_bitmap,
                 *radius,
                 background_color.to_owned(),
             )

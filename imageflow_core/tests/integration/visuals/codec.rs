@@ -405,18 +405,17 @@ fn test_jpeg_alpha_is_opaque() {
     let bitmap_key = context.get_captured_bitmap_key(capture_id).expect("no bitmap produced");
     let bitmaps = context.borrow_bitmaps().unwrap();
     let mut bm = bitmaps.try_borrow_mut(bitmap_key).unwrap();
-    let mut window = bm.get_window_u8().unwrap();
 
     // Normalize alpha (same as the test framework does before checksumming)
-    window.normalize_unused_alpha().unwrap();
+    bm.normalize_unused_alpha().unwrap();
 
     // Verify every pixel's alpha is 255
-    for line in window.scanlines_rgba().unwrap() {
-        for pix in line.row() {
+    for row in bm.rows() {
+        for pix in row.as_chunks::<4>().0 {
             assert_eq!(
-                pix.a, 255,
+                pix[3], 255,
                 "JPEG-sourced pixel has alpha={}, expected 255 after normalization.",
-                pix.a
+                pix[3]
             );
         }
     }

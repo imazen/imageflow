@@ -126,9 +126,7 @@ impl NodeDefMutateBitmap for FillRectNodeDef {
                     p
                 ));
             }
-            let mut window = bitmap.get_window_u8().unwrap();
-
-            window.fill_rect(x1, y1, x2, y2, color).map_err(|e| e.at(here!()))?;
+            bitmap.fill_rect(x1, y1, x2, y2, color).map_err(|e| e.at(here!()))?;
 
             Ok(())
         } else {
@@ -604,13 +602,10 @@ impl NodeDefOneInputExpand for CropWhitespaceDef {
             let (x1, y1, x2, y2) = match ctx.first_parent_input_weight(ix).unwrap().result {
                 NodeResult::Frame(bitmap_key) => {
                     let bitmaps = ctx.c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-                    let mut bitmap =
-                        bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-
-                    let frame = bitmap.get_window_u8().unwrap();
+                    let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
 
                     if let Some(rect) =
-                        crate::graphics::whitespace::detect_content(&frame, threshold)
+                        crate::graphics::whitespace::detect_content(&bitmap, threshold)
                     {
                         if rect.x2 <= rect.x1 || rect.y2 <= rect.y1 {
                             return Err(nerror!(

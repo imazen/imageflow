@@ -642,11 +642,9 @@ impl<'a> Engine<'a> {
                         let _ = std::fs::create_dir("node_frames");
 
                         let bitmaps = self.c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-                        let mut bitmap =
-                            bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+                        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
 
-                        crate::codecs::write_png(&path, &mut bitmap.get_window_u8().unwrap())
-                            .map_err(|e| e.at(here!()))?;
+                        crate::codecs::write_png(&path, &bitmap).map_err(|e| e.at(here!()))?;
                     }
 
                     self.free_dead_bitmaps();
@@ -766,7 +764,7 @@ pub fn inputs_estimates(g: &Graph, node_id: NodeIndex) -> Vec<FrameEstimate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace, PixelLayout};
+    use crate::graphics::bitmaps::{BitmapCompositing, PixelLayout};
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
     #[test]
@@ -777,15 +775,7 @@ mod tests {
         let pre_existing = ctx
             .borrow_bitmaps_mut()
             .unwrap()
-            .create_bitmap_u8(
-                8,
-                8,
-                PixelLayout::RGBA,
-                false,
-                true,
-                ColorSpace::StandardRGB,
-                BitmapCompositing::ReplaceSelf,
-            )
+            .create_bitmap_u8(8, 8, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
             .unwrap();
         ctx.insert_captured_bitmap_key(1, pre_existing);
 
@@ -796,15 +786,7 @@ mod tests {
                 .c
                 .borrow_bitmaps_mut()
                 .unwrap()
-                .create_bitmap_u8(
-                    16,
-                    16,
-                    PixelLayout::RGBA,
-                    false,
-                    true,
-                    ColorSpace::StandardRGB,
-                    BitmapCompositing::ReplaceSelf,
-                )
+                .create_bitmap_u8(16, 16, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
                 .unwrap();
             assert_eq!(engine.ctx().c.borrow_bitmaps().unwrap().len(), 2);
             panic!("simulated mid-frame panic");

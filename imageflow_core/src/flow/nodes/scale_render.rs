@@ -230,14 +230,14 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
             let mut canvas_bitmap =
                 bitmaps.try_borrow_mut(canvas_key).map_err(|e| e.at(here!()))?;
 
-            let mut input_bitmap = bitmaps.try_borrow_mut(input_key).map_err(|e| e.at(here!()))?;
+            let input_bitmap = bitmaps.try_borrow(input_key).map_err(|e| e.at(here!()))?;
 
             let hints = hints.as_ref();
             if x + w > canvas_bitmap.w() || y + h > canvas_bitmap.h() {
                 return Err(nerror!(crate::ErrorKind::InvalidNodeParams, "DrawImageExact target rect x1={},y1={},w={},h={} does not fit canvas size {}x{}.",
                     x,y,  w, h, canvas_bitmap.w(), canvas_bitmap.h()));
             }
-            if input_bitmap.info().t_per_pixel() != 4 || canvas_bitmap.info().t_per_pixel() != 4 {
+            if input_bitmap.bytes_per_pixel() != 4 || canvas_bitmap.bytes_per_pixel() != 4 {
                 return Err(nerror!(crate::ErrorKind::InvalidNodeConnections,
                     "DrawImageExact can only operate on Rgb32 and Rgba32 bitmaps. Input pixel format {:?}. Canvas pixel format {:?}.", input_bitmap.frame_info().fmt, canvas_bitmap.frame_info().fmt));
             }
@@ -279,15 +279,7 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
             let compose = blend.unwrap_or(::imageflow_types::CompositingMode::Compose)
                 == s::CompositingMode::Compose;
 
-            if canvas_bitmap.info().compose() == &BitmapCompositing::ReplaceSelf && compose {
-                canvas_bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
-            }
-            if matches!(canvas_bitmap.info().compose(), BitmapCompositing::BlendWithMatte(_))
-                && !compose
-                && canvas_bitmap.frame_info().fmt == PixelFormat::Bgra32
-            {
-                canvas_bitmap.set_compositing(BitmapCompositing::ReplaceSelf);
-            }
+            let compositing = canvas_bitmap.resolve_draw_compositing(compose);
 
             let scale_and_render = ScaleAndRenderParams {
                 x,
@@ -301,17 +293,13 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
                 },
                 h,
             };
-            match crate::graphics::scaling::scale_and_render(
-                input_bitmap.get_window_u8().unwrap(),
-                canvas_bitmap.get_window_u8().unwrap(),
+            crate::graphics::scaling::scale_and_render(
+                &input_bitmap,
+                &mut canvas_bitmap,
+                compositing,
                 &scale_and_render,
-            ) {
-                Ok(_) => {}
-                Err(e) => {
-                    return Err(e.at(here!()));
-                }
-            }
-            canvas_bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
+            )
+            .map_err(|e| e.at(here!()))?;
 
             Ok(())
         } else {

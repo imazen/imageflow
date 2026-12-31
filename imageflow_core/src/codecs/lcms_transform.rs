@@ -1,7 +1,7 @@
 use crate::codecs::source_profile::SourceProfile;
 use crate::codecs::tiny_lru::TinyLru;
 use crate::errors::{ErrorCategory, ErrorKind, FlowError, Result};
-use crate::graphics::bitmaps::BitmapWindowMut;
+use crate::graphics::bitmaps::Bitmap;
 use imageflow_types::PixelLayout;
 use lcms::api::{
     flags, CiexyY, CiexyYTriple, ColorSpace, Format, Intent, Plan, PlanOptions, Profile, ToneCurve,
@@ -23,14 +23,11 @@ pub struct LcmsTransformCache;
 
 impl LcmsTransformCache {
     /// Apply a color transform from `profile` to sRGB on the given RGBA frame.
-    pub fn transform_to_srgb(
-        frame: &mut BitmapWindowMut<u8>,
-        profile: &SourceProfile,
-    ) -> Result<()> {
+    pub fn transform_to_srgb(frame: &mut Bitmap, profile: &SourceProfile) -> Result<()> {
         if profile.is_srgb() {
             return Ok(());
         }
-        if frame.info().pixel_layout() != PixelLayout::RGBA {
+        if frame.pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(
                 ErrorKind::Category(ErrorCategory::InternalError),
                 "Color profile application is only supported for 4-channel RGBA canvases"
@@ -85,7 +82,7 @@ impl LcmsTransformCache {
     }
 
     fn transform_icc(
-        frame: &mut BitmapWindowMut<u8>,
+        frame: &mut Bitmap,
         icc_bytes: &[u8],
         input_format: Format,
         output_format: Format,
@@ -119,7 +116,7 @@ impl LcmsTransformCache {
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))
     }
 
-    fn transform_icc_gray(frame: &mut BitmapWindowMut<u8>, icc_bytes: &[u8]) -> Result<()> {
+    fn transform_icc_gray(frame: &mut Bitmap, icc_bytes: &[u8]) -> Result<()> {
         let hash = Self::hash_icc(icc_bytes, Format::GRAY_8, Format::RGBA_8);
         let plan = GRAY_TRANSFORMS
             .try_get_or_create(hash, || Self::create_gray_plan(icc_bytes).map(Arc::new))?;
@@ -135,13 +132,12 @@ impl LcmsTransformCache {
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))
     }
 
-    fn apply_gray_plan(frame: &mut BitmapWindowMut<u8>, plan: &Plan) -> Result<()> {
+    fn apply_gray_plan(frame: &mut Bitmap, plan: &Plan) -> Result<()> {
         let w = frame.w() as usize;
         let mut gray_buf = vec![0u8; w];
         let mut alphas = vec![0u8; w];
         let mut scratch = plan.scratch();
-        for mut scanline in frame.scanlines() {
-            let row = scanline.row_mut();
+        for row in frame.rows_mut() {
             for ((px, g), a) in
                 row.as_chunks::<4>().0.iter().zip(gray_buf.iter_mut()).zip(alphas.iter_mut())
             {
@@ -158,7 +154,7 @@ impl LcmsTransformCache {
 
     #[allow(clippy::too_many_arguments)]
     fn transform_gama(
-        frame: &mut BitmapWindowMut<u8>,
+        frame: &mut Bitmap,
         gamma: f64,
         white_x: f64,
         white_y: f64,
@@ -210,7 +206,7 @@ impl LcmsTransformCache {
     }
 
     fn transform_cicp(
-        frame: &mut BitmapWindowMut<u8>,
+        frame: &mut Bitmap,
         color_primaries: u8,
         transfer_characteristics: u8,
         matrix_coefficients: u8,
@@ -239,21 +235,16 @@ impl LcmsTransformCache {
             .map_err(|e| FlowError::from_lcms_error(e).at(here!()))
     }
 
-    fn apply_plan_rgba(
-        frame: &mut BitmapWindowMut<u8>,
-        plan: &Plan,
-        preserve_alpha: bool,
-    ) -> Result<()> {
+    fn apply_plan_rgba(frame: &mut Bitmap, plan: &Plan, preserve_alpha: bool) -> Result<()> {
         let mut scratch = plan.scratch();
         if preserve_alpha {
             // `flags::COPY_ALPHA` preserves the alpha channel in-place.
-            for mut scanline in frame.scanlines() {
-                plan.apply_in_place(&mut scratch, scanline.row_mut());
+            for row in frame.rows_mut() {
+                plan.apply_in_place(&mut scratch, row);
             }
         } else {
             // CMYK→RGBA: input byte 3 is K (black), not alpha. Force alpha to 255.
-            for mut scanline in frame.scanlines() {
-                let row = scanline.row_mut();
+            for row in frame.rows_mut() {
                 plan.apply_in_place(&mut scratch, row);
                 for px in row.as_chunks_mut::<4>().0 {
                     px[3] = 255;

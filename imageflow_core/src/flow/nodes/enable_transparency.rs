@@ -71,14 +71,13 @@ impl NodeDefMutateBitmap for EnableTransparencyMutDef {
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
 
-        if bitmap_bitmap.info().alpha_meaningful() {
+        if bitmap_bitmap.alpha_meaningful() {
             Err(nerror!(
                 crate::ErrorKind::InvalidNodeConnections,
                 "Need Bgr32 input image to convert to bgra32"
             ))
         } else {
-            let mut window = bitmap_bitmap.get_window_u8().unwrap();
-            window.normalize_unused_alpha()?;
+            bitmap_bitmap.normalize_unused_alpha()?;
             bitmap_bitmap.set_alpha_meaningful(true);
             bitmap_bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
             Ok(())
