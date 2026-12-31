@@ -161,7 +161,7 @@ fn test_graph_copy_rect_to_canvas() {
     assert!(png_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]), "Output should be PNG");
 
     // Decode and verify dimensions
-    let decoded = lodepng::decode32(&png_bytes).unwrap();
+    let decoded = decode_png_rgba32(&png_bytes);
     assert_eq!(decoded.width, 300, "Canvas width should be 300");
     assert_eq!(decoded.height, 300, "Canvas height should be 300");
 }
@@ -236,7 +236,7 @@ fn test_graph_draw_image_exact() {
 
     let png_bytes = ctx.take_output_buffer(2).unwrap();
     assert!(png_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]), "Output should be PNG");
-    let decoded = lodepng::decode32(&png_bytes).unwrap();
+    let decoded = decode_png_rgba32(&png_bytes);
     assert_eq!(decoded.width, 400);
     assert_eq!(decoded.height, 400);
 }
@@ -373,13 +373,13 @@ fn test_pyramid_multi_output() {
         })
         .unwrap();
         let check_png = ctx2.take_output_buffer(1).unwrap();
-        let decoded = lodepng::decode32(&check_png).unwrap();
+        let decoded = decode_png_rgba32(&check_png);
         assert_eq!((decoded.width, decoded.height), (1600, 1200), "JPEG should be 1600x1200");
     }
 
     // PNG → should be 400x300
     {
-        let decoded = lodepng::decode32(&png_bytes).unwrap();
+        let decoded = decode_png_rgba32(&png_bytes);
         assert_eq!((decoded.width, decoded.height), (400, 300), "PNG should be 400x300");
     }
 

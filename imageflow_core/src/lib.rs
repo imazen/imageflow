@@ -1,16 +1,7 @@
-#![cfg_attr(
-    any(not(feature = "c-codecs"), feature = "forbid-c", feature = "forbid-unsafe"),
-    forbid(unsafe_code)
-)]
+#![forbid(unsafe_code)]
 #![allow(unused_imports)]
 #![allow(dead_code)]
 #![allow(unused_variables)]
-
-// Required to force linkage of native C library — the crate has no Rust API,
-// only provides C object files. `extern crate` is needed to prevent the linker
-// from stripping the unused (from Rust's perspective) native library.
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-extern crate imageflow_c_components;
 
 #[macro_use]
 pub mod errors;
@@ -92,8 +83,6 @@ mod internal_prelude {
         #[doc(no_inline)]
         pub use crate::{Context, Graph, JsonResponse};
     }
-    #[doc(hidden)]
-    pub mod c_components {}
 }
 #[doc(hidden)]
 pub mod for_other_imageflow_crates {

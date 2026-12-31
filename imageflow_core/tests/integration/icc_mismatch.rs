@@ -87,11 +87,21 @@ fn encode_jpeg_gray(samples: &[u8]) -> Vec<u8> {
 
 #[cfg(not(feature = "zen-codecs"))]
 fn encode_raw_bgra_png(bgra: &[u8], w: u32, h: u32) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity(bgra.len());
-    for px in bgra.as_chunks::<4>().0 {
-        rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-    }
-    lodepng::encode32(&rgba, w as usize, h as usize).unwrap()
+    let rgba: Vec<rgb::RGBA8> = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|px| rgb::RGBA8::new(px[2], px[1], px[0], px[3]))
+        .collect();
+    let img = imgref::Img::new(rgba.as_slice(), w as usize, h as usize);
+    zenpng::encode_rgba8(
+        img,
+        None,
+        &zenpng::EncodeConfig::default(),
+        &enough::Unstoppable,
+        &enough::Unstoppable,
+    )
+    .unwrap()
 }
 
 fn decoded_pixels(bytes: &[u8]) -> Vec<u8> {

@@ -1,13 +1,19 @@
 fn main() {
     let a_path = std::env::args().nth(1).unwrap();
     let b_path = std::env::args().nth(2).unwrap();
-    let ai = lodepng::decode32(std::fs::read(&a_path).unwrap()).unwrap();
-    let bi = lodepng::decode32(std::fs::read(&b_path).unwrap()).unwrap();
-    assert_eq!((ai.width, ai.height), (bi.width, bi.height));
+    let ai = zenpng::PngDecodeConfig::default()
+        .decode_rgba8(&std::fs::read(&a_path).unwrap(), &enough::Unstoppable)
+        .unwrap();
+    let bi = zenpng::PngDecodeConfig::default()
+        .decode_rgba8(&std::fs::read(&b_path).unwrap(), &enough::Unstoppable)
+        .unwrap();
+    assert_eq!((ai.width(), ai.height()), (bi.width(), bi.height()));
     let mut diff = 0usize;
     let mut hist = [0u32; 256];
     let (mut dr, mut dg, mut db, mut da) = (0i32, 0i32, 0i32, 0i32);
-    for (p, q) in ai.buffer.iter().zip(bi.buffer.iter()) {
+    let (a_buf, _, _) = ai.into_contiguous_buf();
+    let (b_buf, _, _) = bi.into_contiguous_buf();
+    for (p, q) in a_buf.iter().zip(b_buf.iter()) {
         let r = (p.r as i32 - q.r as i32).abs();
         let g = (p.g as i32 - q.g as i32).abs();
         let b = (p.b as i32 - q.b as i32).abs();
@@ -22,8 +28,8 @@ fn main() {
         db = db.max(b);
         da = da.max(a_);
     }
-    let total = ai.buffer.len();
-    println!("{}x{} = {} pixels", ai.width, ai.height, total);
+    let total = a_buf.len();
+    println!("{} pixels", total);
     println!("differing: {} ({:.2}%)", diff, 100.0 * diff as f64 / total as f64);
     println!("max deltas: R={} G={} B={} A={}", dr, dg, db, da);
     println!("max-channel-delta histogram (only showing non-zero bins):");

@@ -45,11 +45,3 @@ pub enum BitmapCompositingMode {
     BlendWithSelf = 1,
     BlendWithMatte = 2,
 }
-
-// --- Everything below requires C codec libraries ---
-
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod c_interop;
-
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-pub use c_interop::*;

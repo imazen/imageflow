@@ -1,16 +1,4 @@
-//! Comparative codec benchmarks — zen (pure Rust) vs c (native) paths.
-//!
-//! Decoder comparisons are driven by `Context.enabled_codecs`, which
-//! `prefer_decoder` / `disable_decoder` manipulate at runtime. The
-//! `create_decoder_for_magic_bytes` iterator picks the first enabled
-//! decoder whose magic matches, so runtime swaps are honoured.
-//!
-//! Encoder comparisons are limited: when both `c-codecs` and `zen-codecs`
-//! are compiled in, the `#[cfg]` gates in `codecs/auto.rs` bind the
-//! format-specific presets (Libpng, Mozjpeg, WebPLossy, WebPLossless) to
-//! the C backend. The zen / mozjpeg-rs encoder paths are therefore only
-//! reachable via a build without `c-codecs` — this bench exercises the
-//! reachable encoders in the current build (c-codecs when available).
+//! Codec benchmarks for Pure safe-Rust zen decoders and encoders.
 
 use imageflow_core::{Context, NamedDecoders};
 use imageflow_types as s;
@@ -94,38 +82,7 @@ fn png_fixture(w: u32, h: u32) -> Vec<u8> {
     )
 }
 
-/// JPEG fixture with **standard 4:2:0 chroma** (Cb=2,2 / Cr=2,2 — matched).
-///
-/// Uses mozjpeg-rs directly to bypass imageflow's `MozjpegEncoder`, which
-/// runs `evalchroma::adjust_sampling` and can pick mismatched Cb/Cr (e.g.
-/// 2x2,1x1,2x2). zenjpeg's three fast decode paths all require Cb/Cr to
-/// match — mismatched chroma falls through to the f32 generic pipeline
-/// which is 15-30× slower. Keeping the fixture on standard 4:2:0 makes
-/// the bench measure decode performance, not chroma-fallback performance.
-/// (See zenjpeg fast-paths in `output.rs:133` and `output.rs:165` — both
-/// gated on `cb_h == cr_h && cb_v == cr_v`.)
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 fn jpeg_fixture(w: u32, h: u32) -> Vec<u8> {
-    let bgra = make_bgra_gradient(w, h);
-    let mut buf = Vec::new();
-    let mut cinfo = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_EXT_BGRA);
-    cinfo.set_size(w as usize, h as usize);
-    cinfo.set_quality(85.0);
-    cinfo.set_optimize_coding(false);
-    // Force standard 4:2:0 (matched Cb/Cr) — bypass evalchroma.
-    cinfo.set_chroma_sampling_pixel_sizes((2, 2), (2, 2));
-    let mut compressor = cinfo.start_compress(&mut buf).expect("start_compress");
-    compressor.write_scanlines(&bgra).expect("write_scanlines");
-    compressor.finish().expect("finish");
-    buf
-}
-
-#[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-fn jpeg_fixture(w: u32, h: u32) -> Vec<u8> {
-    // mozjpeg-rs is in zen-codecs deps too, but go through the imageflow
-    // path here since c-codecs isn't compiled. This may produce mismatched
-    // chroma via evalchroma — zen-only bench numbers should be interpreted
-    // with that caveat.
     encode_fixture(
         w,
         h,
@@ -133,15 +90,8 @@ fn jpeg_fixture(w: u32, h: u32) -> Vec<u8> {
     )
 }
 
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
 fn webp_fixture(w: u32, h: u32) -> Vec<u8> {
     encode_fixture(w, h, s::EncoderPreset::WebPLossy { quality: 80.0 })
-}
-
-#[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-fn webp_fixture(_w: u32, _h: u32) -> Vec<u8> {
-    // Without c-codecs the zen path handles WebPLossy.
-    encode_fixture(_w, _h, s::EncoderPreset::WebPLossy { quality: 80.0 })
 }
 
 fn gif_fixture(w: u32, h: u32) -> Vec<u8> {
@@ -214,33 +164,7 @@ fn bench_jpeg_decode(suite: &mut Suite) {
             {
                 let f = fixture.clone();
                 g.bench(format!("zen_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::ZenJpegDecoder,
-                            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                            &[NamedDecoders::MozJpegRsDecoder],
-                            #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-                            &[],
-                        )
-                    })
-                });
-            }
-
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            {
-                let f = fixture.clone();
-                g.bench(format!("mozjpeg_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::MozJpegRsDecoder,
-                            #[cfg(feature = "zen-codecs")]
-                            &[NamedDecoders::ZenJpegDecoder],
-                            #[cfg(not(feature = "zen-codecs"))]
-                            &[],
-                        )
-                    })
+                    b.iter(|| decode_with_config(&f, NamedDecoders::ZenJpegDecoder, &[]))
                 });
             }
         }
@@ -258,33 +182,7 @@ fn bench_png_decode(suite: &mut Suite) {
             {
                 let f = fixture.clone();
                 g.bench(format!("zen_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::ZenPngDecoder,
-                            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                            &[NamedDecoders::LibPngRsDecoder],
-                            #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-                            &[],
-                        )
-                    })
-                });
-            }
-
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            {
-                let f = fixture.clone();
-                g.bench(format!("libpng_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::LibPngRsDecoder,
-                            #[cfg(feature = "zen-codecs")]
-                            &[NamedDecoders::ZenPngDecoder],
-                            #[cfg(not(feature = "zen-codecs"))]
-                            &[],
-                        )
-                    })
+                    b.iter(|| decode_with_config(&f, NamedDecoders::ZenPngDecoder, &[]))
                 });
             }
         }
@@ -302,33 +200,7 @@ fn bench_webp_decode(suite: &mut Suite) {
             {
                 let f = fixture.clone();
                 g.bench(format!("zen_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::ZenWebPDecoder,
-                            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                            &[NamedDecoders::WebPDecoder],
-                            #[cfg(any(not(feature = "c-codecs"), feature = "forbid-c"))]
-                            &[],
-                        )
-                    })
-                });
-            }
-
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            {
-                let f = fixture.clone();
-                g.bench(format!("libwebp_{w}x{h}"), move |b| {
-                    b.iter(|| {
-                        decode_with_config(
-                            &f,
-                            NamedDecoders::WebPDecoder,
-                            #[cfg(feature = "zen-codecs")]
-                            &[NamedDecoders::ZenWebPDecoder],
-                            #[cfg(not(feature = "zen-codecs"))]
-                            &[],
-                        )
-                    })
+                    b.iter(|| decode_with_config(&f, NamedDecoders::ZenWebPDecoder, &[]))
                 });
             }
         }
@@ -356,20 +228,6 @@ fn bench_gif_decode(suite: &mut Suite) {
 // ---------------------------------------------------------------------------
 // Encode benches
 // ---------------------------------------------------------------------------
-//
-// When both `c-codecs` and `zen-codecs` are enabled the `#[cfg]` gates in
-// `codecs/auto.rs` route format-specific presets (Libpng, Mozjpeg,
-// WebPLossy, etc.) to the C backend. Runtime swapping through
-// `enabled_codecs.encoders` is not honoured by the preset path.
-//
-// Consequently, these benches measure whichever backend the current build
-// resolves each preset to:
-//   * default + both features:      Libpng = libpng-sys, Mozjpeg = mozjpeg(-sys),
-//                                   WebPLossy = libwebp-sys
-//   * --no-default-features --features zen-codecs:
-//                                   Libpng = zenpng, Mozjpeg = mozjpeg-rs,
-//                                   WebPLossy = zenwebp
-//   * Always pure-Rust: Lodepng, Pngquant, Gif
 
 fn bench_jpeg_encode(suite: &mut Suite) {
     suite.group("jpeg_encode", |g| {
@@ -377,10 +235,7 @@ fn bench_jpeg_encode(suite: &mut Suite) {
             let pixels = (w as u64) * (h as u64);
             g.throughput(Throughput::Elements(pixels));
 
-            // LibjpegTurbo preset uses `MozjpegEncoder::create_classic`,
-            // bypassing the `enabled_codecs` gate. Resolves to the
-            // mozjpeg C encoder when c-codecs is on; fails otherwise.
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
+            #[cfg(feature = "zen-codecs")]
             g.bench(format!("libjpegturbo_q85_{w}x{h}"), move |b| {
                 b.iter(|| {
                     encode_job(
@@ -399,29 +254,13 @@ fn bench_jpeg_encode(suite: &mut Suite) {
     });
 }
 
-/// JPEG via the `Mozjpeg` preset. When both features are compiled in,
-/// `codecs/auto.rs` routes this to the C mozjpeg crate AND the gate
-/// `enabled_codecs.encoders.contains(MozJpegEncoder)` must be satisfied.
-/// The default `EnabledCodecs` only lists `MozJpegEncoder` when c-codecs
-/// is enabled without zen-codecs — so with both features on this path
-/// fails at runtime. The bench is registered anyway so the group is
-/// visible; each iteration is a no-op when the encoder is unreachable.
 fn bench_jpeg_encode_mozjpegrs(suite: &mut Suite) {
     suite.group("jpeg_encode_mozjpegrs", |g| {
         for &(w, h) in SIZES {
             let pixels = (w as u64) * (h as u64);
             g.throughput(Throughput::Elements(pixels));
 
-            // Only register when the encoder is actually reachable
-            // (either c-codecs+no-zen → C mozjpeg, or
-            //  zen-codecs+no-c → mozjpeg-rs).
-            #[cfg(any(
-                all(
-                    all(feature = "c-codecs", not(feature = "forbid-c")),
-                    not(feature = "zen-codecs")
-                ),
-                all(feature = "zen-codecs", any(not(feature = "c-codecs"), feature = "forbid-c")),
-            ))]
+            #[cfg(feature = "zen-codecs")]
             g.bench(format!("mozjpeg_preset_q85_{w}x{h}"), move |b| {
                 b.iter(|| {
                     encode_job(
@@ -433,20 +272,6 @@ fn bench_jpeg_encode_mozjpegrs(suite: &mut Suite) {
                             matte: None,
                         },
                     )
-                })
-            });
-
-            // When both features are enabled, the preset fails — register
-            // a stub so the group appears in the report.
-            #[cfg(all(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs"
-            ))]
-            g.bench(format!("unreachable_both_features_{w}x{h}"), move |b| {
-                b.iter(|| {
-                    // No-op: neither path reachable via public preset API
-                    // when both features are compiled together.
-                    let _ = (w, h);
                 })
             });
         }

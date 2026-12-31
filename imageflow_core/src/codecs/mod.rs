@@ -8,14 +8,8 @@ use std::any::Any;
 use std::borrow::BorrowMut;
 use std::ops::DerefMut;
 use uuid::Uuid;
-#[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-mod lode;
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod pngquant;
-#[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-pub use lode::write_png;
 
-#[cfg(all(any(not(feature = "lodepng"), feature = "forbid-unsafe"), feature = "zen-codecs"))]
+#[cfg(feature = "zen-codecs")]
 pub fn write_png<T: AsRef<std::path::Path>>(
     path: T,
     window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
@@ -88,15 +82,12 @@ pub fn write_png<T: AsRef<std::path::Path>>(
     Ok(())
 }
 
-#[cfg(all(any(not(feature = "lodepng"), feature = "forbid-unsafe"), not(feature = "zen-codecs")))]
+#[cfg(not(feature = "zen-codecs"))]
 pub fn write_png<T: AsRef<std::path::Path>>(
     _path: T,
     _window: &mut crate::graphics::bitmaps::BitmapWindowMut<u8>,
 ) -> Result<()> {
-    Err(nerror!(
-        ErrorKind::CodecDisabledError,
-        "PNG writing requires the 'zen-codecs' or 'lodepng' feature"
-    ))
+    Err(nerror!(ErrorKind::CodecDisabledError, "PNG writing requires the 'zen-codecs' feature"))
 }
 
 mod auto;
@@ -107,20 +98,6 @@ pub(crate) mod lcms_transform;
 pub(crate) mod moxcms_transform;
 pub(crate) mod source_profile;
 mod tiny_lru;
-
-// C codec modules — require c-codecs feature
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod libpng_decoder;
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod libpng_encoder;
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod mozjpeg;
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod mozjpeg_decoder;
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod mozjpeg_decoder_helpers;
-#[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-mod webp;
 
 // Zen codec adapters (zencodec dyn dispatch). The decoder bridge is also
 // needed by `bmp` and `gif` (both implied by `zen-codecs`).
@@ -245,12 +222,6 @@ enum CodecState {
 
 #[derive(PartialEq, Copy, Clone, Debug)]
 pub enum NamedDecoders {
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    MozJpegRsDecoder,
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    LibPngRsDecoder,
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    WebPDecoder,
     #[cfg(feature = "zen-codecs")]
     ZenJpegDecoder,
     #[cfg(feature = "zen-codecs")]
@@ -265,12 +236,7 @@ pub enum NamedDecoders {
     ZenJxlDecoder,
     #[cfg(feature = "bmp")]
     ZenBmpDecoder,
-    #[cfg(not(any(
-        all(feature = "c-codecs", not(feature = "forbid-c")),
-        feature = "zen-codecs",
-        feature = "bmp",
-        feature = "gif"
-    )))]
+    #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
     #[doc(hidden)]
     None,
 }
@@ -282,36 +248,15 @@ impl Default for NamedDecoders {
         {
             NamedDecoders::ZenJpegDecoder
         }
-        #[cfg(all(
-            not(feature = "zen-codecs"),
-            all(feature = "c-codecs", not(feature = "forbid-c"))
-        ))]
-        {
-            NamedDecoders::MozJpegRsDecoder
-        }
-        #[cfg(all(
-            not(feature = "zen-codecs"),
-            any(not(feature = "c-codecs"), feature = "forbid-c"),
-            feature = "gif"
-        ))]
+        #[cfg(all(not(feature = "zen-codecs"), feature = "gif"))]
         {
             NamedDecoders::ZenGifDecoder
         }
-        #[cfg(all(
-            not(feature = "zen-codecs"),
-            any(not(feature = "c-codecs"), feature = "forbid-c"),
-            not(feature = "gif"),
-            feature = "bmp"
-        ))]
+        #[cfg(all(not(feature = "zen-codecs"), not(feature = "gif"), feature = "bmp"))]
         {
             NamedDecoders::ZenBmpDecoder
         }
-        #[cfg(not(any(
-            all(feature = "c-codecs", not(feature = "forbid-c")),
-            feature = "zen-codecs",
-            feature = "bmp",
-            feature = "gif"
-        )))]
+        #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
         {
             NamedDecoders::None
         }
@@ -322,12 +267,6 @@ impl NamedDecoders {
     /// Canonical `zencodec` format decoded by this implementation.
     pub fn zencodec_format(&self) -> zc::ImageFormat {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::MozJpegRsDecoder => zc::ImageFormat::Jpeg,
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::LibPngRsDecoder => zc::ImageFormat::Png,
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::WebPDecoder => zc::ImageFormat::WebP,
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => zc::ImageFormat::Jpeg,
             #[cfg(feature = "zen-codecs")]
@@ -342,12 +281,7 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => zc::ImageFormat::Jxl,
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => zc::ImageFormat::Bmp,
-            #[cfg(not(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs",
-                feature = "bmp",
-                feature = "gif"
-            )))]
+            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
             NamedDecoders::None => zc::ImageFormat::Unknown,
         }
     }
@@ -360,12 +294,6 @@ impl NamedDecoders {
     /// Lower-case name of the format this decoder reads (`jpeg`, `png`, ...).
     pub fn format_name(&self) -> &'static str {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::MozJpegRsDecoder => "jpeg",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::LibPngRsDecoder => "png",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::WebPDecoder => "webp",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => "jpeg",
             #[cfg(feature = "zen-codecs")]
@@ -380,25 +308,14 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => "jxl",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "bmp",
-            #[cfg(not(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs",
-                feature = "bmp",
-                feature = "gif"
-            )))]
+            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
             NamedDecoders::None => "none",
         }
     }
 
-    /// Name of the implementation behind this decoder (`mozjpeg`, `zenjpeg`, ...).
+    /// Name of the implementation behind this decoder (`zenjpeg`, `zenpng`, ...).
     pub fn implementation_name(&self) -> &'static str {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::MozJpegRsDecoder => "mozjpeg",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::LibPngRsDecoder => "libpng",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::WebPDecoder => "libwebp",
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => "zenjpeg",
             #[cfg(feature = "zen-codecs")]
@@ -413,17 +330,12 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => "zenjxl",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zenbitmaps",
-            #[cfg(not(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs",
-                feature = "bmp",
-                feature = "gif"
-            )))]
+            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
             NamedDecoders::None => "none",
         }
     }
 
-    /// `v2` for the C / classic pipeline decoders, `zen` for the pure safe-Rust zen codecs.
+    /// Backend family name (`zen` for the Pure safe-Rust zen codecs).
     pub fn backend_name(&self) -> &'static str {
         match self {
             #[cfg(feature = "zen-codecs")]
@@ -436,32 +348,14 @@ impl NamedDecoders {
             NamedDecoders::ZenGifDecoder => "zen",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zen",
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                not(any(
-                    all(feature = "c-codecs", not(feature = "forbid-c")),
-                    feature = "zen-codecs",
-                    feature = "bmp",
-                    feature = "gif"
-                ))
-            ))]
-            _ => "v2",
+            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+            NamedDecoders::None => "none",
         }
     }
 
     pub fn create(&self, c: &Context, io: IoProxy, io_id: i32) -> Result<Box<dyn Decoder>> {
         return_if_cancelled!(c);
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::MozJpegRsDecoder => {
-                Ok(Box::new(mozjpeg_decoder::MozJpegDecoder::create(c, io, io_id)?))
-            }
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::LibPngRsDecoder => {
-                Ok(Box::new(libpng_decoder::LibPngDecoder::create(c, io, io_id)?))
-            }
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedDecoders::WebPDecoder => Ok(Box::new(webp::WebPDecoder::create(c, io, io_id)?)),
             #[cfg(feature = "zen-codecs")]
             NamedDecoders::ZenJpegDecoder => {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_jpeg(c, io, io_id)?))
@@ -490,12 +384,7 @@ impl NamedDecoders {
             NamedDecoders::ZenBmpDecoder => {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_bmp(c, io, io_id)?))
             }
-            #[cfg(not(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                feature = "zen-codecs",
-                feature = "bmp",
-                feature = "gif"
-            )))]
+            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
             NamedDecoders::None => {
                 let _ = (io, io_id);
                 Err(nerror!(ErrorKind::NoEnabledDecoderFound, "No decoders compiled in"))
@@ -506,16 +395,6 @@ impl NamedDecoders {
 #[derive(PartialEq, Copy, Clone, Debug)]
 #[allow(clippy::enum_variant_names)]
 pub enum NamedEncoders {
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    MozJpegEncoder,
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    PngQuantEncoder,
-    #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-    LodePngEncoder,
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    WebPEncoder,
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    LibPngRsEncoder,
     #[cfg(feature = "zen-codecs")]
     ZenJpegEncoder,
     #[cfg(feature = "zen-codecs")]
@@ -532,12 +411,7 @@ pub enum NamedEncoders {
     ZenBmpEncoder,
     #[cfg(feature = "zen-codecs")]
     MozjpegRsEncoder,
-    #[cfg(not(any(
-        all(feature = "c-codecs", not(feature = "forbid-c")),
-        all(feature = "lodepng", not(feature = "forbid-unsafe")),
-        feature = "zen-codecs",
-        feature = "gif"
-    )))]
+    #[cfg(not(any(feature = "zen-codecs", feature = "gif")))]
     #[doc(hidden)]
     None,
 }
@@ -549,37 +423,11 @@ impl Default for NamedEncoders {
         {
             NamedEncoders::ZenPngEncoder
         }
-        #[cfg(all(
-            not(feature = "zen-codecs"),
-            feature = "lodepng",
-            not(feature = "forbid-unsafe")
-        ))]
-        {
-            NamedEncoders::LodePngEncoder
-        }
-        #[cfg(all(
-            not(feature = "zen-codecs"),
-            any(not(feature = "lodepng"), feature = "forbid-unsafe"),
-            all(feature = "c-codecs", not(feature = "forbid-c"))
-        ))]
-        {
-            NamedEncoders::MozJpegEncoder
-        }
-        #[cfg(all(
-            not(feature = "zen-codecs"),
-            any(not(feature = "lodepng"), feature = "forbid-unsafe"),
-            any(not(feature = "c-codecs"), feature = "forbid-c"),
-            feature = "gif"
-        ))]
+        #[cfg(all(not(feature = "zen-codecs"), feature = "gif"))]
         {
             NamedEncoders::ZenGifEncoder
         }
-        #[cfg(not(any(
-            all(feature = "c-codecs", not(feature = "forbid-c")),
-            all(feature = "lodepng", not(feature = "forbid-unsafe")),
-            feature = "zen-codecs",
-            feature = "gif"
-        )))]
+        #[cfg(not(any(feature = "zen-codecs", feature = "gif")))]
         {
             NamedEncoders::None
         }
@@ -590,8 +438,6 @@ impl NamedEncoders {
     /// Returns true if this encoder writes JPEG.
     pub fn is_jpeg(&self) -> bool {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::MozJpegEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenJpegEncoder | NamedEncoders::MozjpegRsEncoder => true,
             _ => false,
@@ -600,10 +446,6 @@ impl NamedEncoders {
     /// Returns true if this encoder writes PNG.
     pub fn is_png(&self) -> bool {
         match self {
-            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-            NamedEncoders::LodePngEncoder => true,
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenPngEncoder => true,
             _ => false,
@@ -612,8 +454,6 @@ impl NamedEncoders {
     /// Returns true if this encoder writes WebP.
     pub fn is_webp(&self) -> bool {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::WebPEncoder => true,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenWebPEncoder => true,
             _ => false,
@@ -631,20 +471,12 @@ impl NamedEncoders {
     /// Canonical `zencodec` format written by this encoder.
     pub fn zencodec_format(&self) -> zc::ImageFormat {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::MozJpegEncoder => zc::ImageFormat::Jpeg,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenJpegEncoder | NamedEncoders::MozjpegRsEncoder => {
                 zc::ImageFormat::Jpeg
             }
-            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-            NamedEncoders::LodePngEncoder => zc::ImageFormat::Png,
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::PngQuantEncoder | NamedEncoders::LibPngRsEncoder => zc::ImageFormat::Png,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenPngEncoder => zc::ImageFormat::Png,
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::WebPEncoder => zc::ImageFormat::WebP,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenWebPEncoder => zc::ImageFormat::WebP,
             #[cfg(feature = "gif")]
@@ -655,12 +487,7 @@ impl NamedEncoders {
             NamedEncoders::ZenJxlEncoder => zc::ImageFormat::Jxl,
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenBmpEncoder => zc::ImageFormat::Bmp,
-            #[cfg(not(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                all(feature = "lodepng", not(feature = "forbid-unsafe")),
-                feature = "zen-codecs",
-                feature = "gif"
-            )))]
+            #[cfg(not(any(feature = "zen-codecs", feature = "gif")))]
             NamedEncoders::None => zc::ImageFormat::Unknown,
         }
     }
@@ -670,19 +497,9 @@ impl NamedEncoders {
         capabilities::format_name(self.zencodec_format())
     }
 
-    /// Canonical codec implementation name (`zenjpeg`, `mozjpeg-rs`, `lodepng`, ...).
+    /// Canonical codec implementation name (`zenjpeg`, `mozjpeg-rs`, `zenpng`, ...).
     pub fn implementation_name(&self) -> &'static str {
         match self {
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::MozJpegEncoder => "mozjpeg",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::PngQuantEncoder => "pngquant",
-            #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-            NamedEncoders::LodePngEncoder => "lodepng",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::WebPEncoder => "libwebp",
-            #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-            NamedEncoders::LibPngRsEncoder => "libpng",
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::ZenJpegEncoder => "zenjpeg",
             #[cfg(feature = "zen-codecs")]
@@ -699,17 +516,12 @@ impl NamedEncoders {
             NamedEncoders::ZenBmpEncoder => "zenbitmaps",
             #[cfg(feature = "zen-codecs")]
             NamedEncoders::MozjpegRsEncoder => "mozjpeg-rs",
-            #[cfg(not(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                all(feature = "lodepng", not(feature = "forbid-unsafe")),
-                feature = "zen-codecs",
-                feature = "gif"
-            )))]
+            #[cfg(not(any(feature = "zen-codecs", feature = "gif")))]
             NamedEncoders::None => "none",
         }
     }
 
-    /// `"zen"` for pure safe-Rust zen encoders, `"v2"` for classic/C encoders.
+    /// Backend family name (`"zen"` for Pure safe-Rust zen encoders).
     pub fn backend_name(&self) -> &'static str {
         match self {
             #[cfg(feature = "zen-codecs")]
@@ -722,17 +534,8 @@ impl NamedEncoders {
             | NamedEncoders::MozjpegRsEncoder => "zen",
             #[cfg(feature = "gif")]
             NamedEncoders::ZenGifEncoder => "zen",
-            #[cfg(any(
-                all(feature = "c-codecs", not(feature = "forbid-c")),
-                all(feature = "lodepng", not(feature = "forbid-unsafe")),
-                not(any(
-                    all(feature = "c-codecs", not(feature = "forbid-c")),
-                    all(feature = "lodepng", not(feature = "forbid-unsafe")),
-                    feature = "zen-codecs",
-                    feature = "gif"
-                ))
-            ))]
-            _ => "v2",
+            #[cfg(not(any(feature = "zen-codecs", feature = "gif")))]
+            NamedEncoders::None => "none",
         }
     }
 
@@ -772,25 +575,14 @@ impl Default for EnabledCodecs {
     fn default() -> Self {
         EnabledCodecs {
             decoders: [
-                // JPEG: C mozjpeg preferred when available (stable baseline)
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedDecoders::MozJpegRsDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenJpegDecoder,
-                // PNG: libpng (C) first when enabled, else zenpng
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedDecoders::LibPngRsDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenPngDecoder,
-                // WebP: libwebp (C) first when enabled, else zenwebp
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedDecoders::WebPDecoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenWebPDecoder,
-                // GIF: pure safe-Rust zengif
                 #[cfg(feature = "gif")]
                 NamedDecoders::ZenGifDecoder,
-                // Zen-only formats
                 #[cfg(feature = "zen-codecs")]
                 NamedDecoders::ZenAvifDecoder,
                 #[cfg(feature = "zen-codecs")]
@@ -801,31 +593,16 @@ impl Default for EnabledCodecs {
             .into_iter()
             .collect(),
             encoders: [
-                // GIF: pure safe-Rust zengif
                 #[cfg(feature = "gif")]
                 NamedEncoders::ZenGifEncoder,
-                // JPEG: C mozjpeg preferred when available (stable output)
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedEncoders::MozJpegEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenJpegEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::MozjpegRsEncoder,
-                // WebP: C libwebp preferred when available
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedEncoders::WebPEncoder,
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenWebPEncoder,
-                // PNG: zenpng (+ zenquant) primary on zen-codecs; lodepng kept with zenflate
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenPngEncoder,
-                #[cfg(all(feature = "lodepng", not(feature = "forbid-unsafe")))]
-                NamedEncoders::LodePngEncoder,
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedEncoders::PngQuantEncoder,
-                #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-                NamedEncoders::LibPngRsEncoder,
-                // Zen-only formats
                 #[cfg(feature = "zen-codecs")]
                 NamedEncoders::ZenAvifEncoder,
                 #[cfg(feature = "zen-codecs")]

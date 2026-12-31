@@ -173,8 +173,8 @@ fn decode_to_rgba_with_commands(
     ctx.execute_1(execute).unwrap();
     let output_bytes = ctx.take_output_buffer(1).unwrap();
 
-    // Extract raw RGBA via lodepng
-    let result = lodepng::decode32(&output_bytes).unwrap();
+    // Extract raw RGBA via zenpng
+    let result = crate::common::decode_png_rgba32(&output_bytes);
     result.buffer.iter().flat_map(|px| [px.r, px.g, px.b, px.a]).collect()
 }
 
@@ -214,39 +214,18 @@ fn test_gradient() -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 fn png3_decoder() -> NamedDecoders {
-    #[cfg(feature = "zen-codecs")]
-    {
-        NamedDecoders::ZenPngDecoder
-    }
-    #[cfg(all(not(feature = "zen-codecs"), all(feature = "c-codecs", not(feature = "forbid-c"))))]
-    {
-        NamedDecoders::LibPngRsDecoder
-    }
+    NamedDecoders::ZenPngDecoder
 }
 
 fn decode_enabled(png: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
     decode_enabled_with_commands(png, None)
 }
 
-#[allow(clippy::vec_init_then_push)]
 fn decode_enabled_with_commands(
     png: &[u8],
     commands: Option<Vec<s::DecoderCommand>>,
 ) -> Vec<(&'static str, Vec<u8>)> {
-    let mut out = Vec::new();
-    #[cfg(feature = "zen-codecs")]
-    out.push((
-        "zenpng",
-        decode_to_rgba_with_commands(png, NamedDecoders::ZenPngDecoder, commands.clone()),
-    ));
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    out.push((
-        "libpng",
-        decode_to_rgba_with_commands(png, NamedDecoders::LibPngRsDecoder, commands.clone()),
-    ));
-    let _ = &commands;
-    assert!(!out.is_empty(), "No PNG decoder enabled");
-    out
+    vec![("zenpng", decode_to_rgba_with_commands(png, NamedDecoders::ZenPngDecoder, commands))]
 }
 
 /// Assert decoder parity (when multiple decoders are enabled) and no-op behavior (output ≈ input).
@@ -930,7 +909,7 @@ fn decode_with_honor_gama_chrm_false(png_bytes: &[u8], decoder: NamedDecoders) -
 
     ctx.execute_1(execute).unwrap();
     let output_bytes = ctx.take_output_buffer(1).unwrap();
-    let result = lodepng::decode32(&output_bytes).unwrap();
+    let result = crate::common::decode_png_rgba32(&output_bytes);
     result.buffer.iter().flat_map(|px| [px.r, px.g, px.b, px.a]).collect()
 }
 

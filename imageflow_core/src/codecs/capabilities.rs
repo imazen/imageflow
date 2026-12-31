@@ -39,8 +39,9 @@ const AVIF_BRANDS: &[&[u8; 4]] = &[b"avif", b"avis"];
 const WEB_CLASSIC_FORMATS: &[&str] = &["gif", "jpeg", "png", "webp"];
 const WEB_MODERN_FORMATS: &[&str] = &["avif", "gif", "jpeg", "jxl", "png", "webp"];
 
-/// All canonical codec implementation names recognized across both `zen-codecs`
-/// and `c-codecs` builds so security configs remain feature-flag portable.
+/// All canonical codec implementation names recognized in security configs,
+/// including retired v2 C/`lodepng` names so existing security policies remain
+/// portable after their removal.
 const KNOWN_CODECS: &[&str] = &[
     "zenjpeg",
     "zenpng",
@@ -711,15 +712,6 @@ pub(crate) fn filter_enabled_codecs(
             out.encoders.push(e);
         }
     }
-    // Under `c-codecs`, C `pngquant` delegates PNG writing to `LodepngEncoder`,
-    // so if `LodePngEncoder` is disabled, `PngQuantEncoder` cannot actually run;
-    // drop it here so `v1/context/capabilities` never advertises an unusable encoder.
-    #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-    {
-        if !out.encoders.contains(&super::NamedEncoders::LodePngEncoder) {
-            out.encoders.retain(|e| *e != super::NamedEncoders::PngQuantEncoder);
-        }
-    }
     Ok(out)
 }
 
@@ -771,40 +763,12 @@ fn output_format_to_zencodec(fmt: OutputImageFormat) -> Option<zc::ImageFormat> 
 
 fn preset_target_info(preset: &EncoderPreset) -> (Option<zc::ImageFormat>, Option<&'static str>) {
     match preset {
-        EncoderPreset::Lodepng { .. } => (
-            Some(zc::ImageFormat::Png),
-            if cfg!(all(feature = "lodepng", not(feature = "forbid-unsafe"))) {
-                Some("lodepng")
-            } else if cfg!(feature = "zen-codecs") {
-                Some("zenpng")
-            } else {
-                None
-            },
-        ),
-        EncoderPreset::Pngquant { .. } => (
-            Some(zc::ImageFormat::Png),
-            Some(if cfg!(all(feature = "c-codecs", not(feature = "forbid-c"))) {
-                "pngquant"
-            } else {
-                "zenpng"
-            }),
-        ),
-        EncoderPreset::Libpng { .. } => (
-            Some(zc::ImageFormat::Png),
-            if cfg!(all(feature = "c-codecs", not(feature = "forbid-c"))) {
-                Some("libpng")
-            } else {
-                None
-            },
-        ),
-        EncoderPreset::Mozjpeg { .. } => (
-            Some(zc::ImageFormat::Jpeg),
-            Some(if cfg!(all(feature = "c-codecs", not(feature = "forbid-c"))) {
-                "mozjpeg"
-            } else {
-                "mozjpeg-rs"
-            }),
-        ),
+        EncoderPreset::Lodepng { .. } => {
+            (Some(zc::ImageFormat::Png), cfg!(feature = "zen-codecs").then_some("zenpng"))
+        }
+        EncoderPreset::Pngquant { .. } => (Some(zc::ImageFormat::Png), Some("zenpng")),
+        EncoderPreset::Libpng { .. } => (Some(zc::ImageFormat::Png), None),
+        EncoderPreset::Mozjpeg { .. } => (Some(zc::ImageFormat::Jpeg), Some("mozjpeg-rs")),
         EncoderPreset::LibjpegTurbo { .. } => (Some(zc::ImageFormat::Jpeg), None),
         EncoderPreset::WebPLossy { .. } | EncoderPreset::WebPLossless => {
             (Some(zc::ImageFormat::WebP), None)
@@ -1590,13 +1554,9 @@ mod tests {
         assert_eq!(err1["error_details"]["direction"], "encode");
         assert!(err1["error_details"].get("codec").is_none());
 
-        // Job 2 denies the target PNG codec (`lodepng` when enabled, else `zenpng`)
-        // -> reason="codec_denied", format="png", codec=<target>.
-        let target_png_codec = if cfg!(all(feature = "lodepng", not(feature = "forbid-unsafe"))) {
-            "lodepng"
-        } else {
-            "zenpng"
-        };
+        // Job 2 denies the target PNG codec (`zenpng`)
+        // -> reason="codec_denied", format="png", codec="zenpng".
+        let target_png_codec = "zenpng";
         let mut deny_png_codec = CodecRestrictions::new();
         deny_png_codec.encoders = Some(AllowDenyList::deny_only([target_png_codec]));
         let mut sec2 = ExecutionSecurity::unspecified();
@@ -1676,26 +1636,13 @@ mod tests {
         assert_eq!(actual_prop["maximum"], MAX_SAFE_JSON_INT);
     }
 
-    #[cfg(feature = "forbid-c")]
     #[test]
-    fn forbid_c_overrides_c_codecs_and_excludes_all_c_implementations() {
-        let caps = build_library_capabilities().unwrap();
-        for c_codec in ["mozjpeg", "libpng", "libwebp", "pngquant"] {
-            assert!(
-                !caps.codecs.contains_key(c_codec),
-                "forbid-c must exclude C codec `{c_codec}` even when c-codecs is also enabled"
-            );
-        }
-    }
-
-    #[cfg(feature = "forbid-unsafe")]
-    #[test]
-    fn forbid_unsafe_excludes_all_c_and_lodepng_codecs_and_routes_lodepng_preset_to_zenpng() {
+    fn c_and_lodepng_codecs_are_absent_and_lodepng_preset_routes_to_zenpng() {
         let caps = build_library_capabilities().unwrap();
         for excluded in ["mozjpeg", "libpng", "libwebp", "pngquant", "lodepng"] {
             assert!(
                 !caps.codecs.contains_key(excluded),
-                "forbid-unsafe must exclude `{excluded}` even when c-codecs or lodepng is enabled"
+                "retired C/lodepng codec `{excluded}` must not be registered"
             );
         }
         #[cfg(feature = "zen-codecs")]
@@ -1757,9 +1704,9 @@ mod tests {
         assert_eq!(parsed["error_details"]["format"], "png");
         assert_eq!(parsed["error_details"]["direction"], "encode");
 
-        // 2. On zen-only builds, denying `mozjpeg-rs` still lets `Format { format: Jpeg }`
+        // 2. Denying `mozjpeg-rs` still lets `Format { format: Jpeg }`
         //    succeed by falling back to `zenjpeg`, matching `v1/capabilities`.
-        #[cfg(all(feature = "zen-codecs", any(not(feature = "c-codecs"), feature = "forbid-c")))]
+        #[cfg(feature = "zen-codecs")]
         {
             let mut ctx_fb = Context::create().unwrap();
             let mut deny_moz = CodecRestrictions::new();
@@ -1804,105 +1751,6 @@ mod tests {
             assert!(res_fb.is_ok(), "Format Jpeg should fall back to zenjpeg: {res_fb:?}");
             let out = ctx_fb.take_output_buffer(1).unwrap();
             assert!(out.starts_with(&[0xFF, 0xD8, 0xFF]));
-        }
-
-        // 3. On c-codecs builds, denying JPEG encoding rejects `LibjpegTurbo` classic path,
-        //    and denying `lodepng` rejects `Pngquant` (which delegates PNG writing to lodepng).
-        #[cfg(all(feature = "c-codecs", not(feature = "forbid-c")))]
-        {
-            let mut ctx_c = Context::create().unwrap();
-            let mut deny_jpg = CodecRestrictions::new();
-            deny_jpg.encode_formats = Some(AllowDenyList::deny_only(["jpeg"]));
-            let mut sec_c = ExecutionSecurity::unspecified();
-            sec_c.codec_restrictions = Some(Box::new(deny_jpg));
-
-            let classic_req = Build001 {
-                io: vec![IoObject {
-                    io_id: 1,
-                    direction: IoDirection::Out,
-                    io: IoEnum::OutputBuffer,
-                }],
-                framewise: Framewise::Steps(vec![
-                    Node::CreateCanvas {
-                        w: 8,
-                        h: 8,
-                        format: PixelFormat::Bgra32,
-                        color: Color::Srgb(ColorSrgb::Hex("336699ff".to_owned())),
-                    },
-                    Node::Encode {
-                        io_id: 1,
-                        preset: EncoderPreset::Format {
-                            format: OutputImageFormat::Jpeg,
-                            quality_profile: None,
-                            quality_profile_dpr: None,
-                            matte: None,
-                            lossless: None,
-                            allow: None,
-                            encoder_hints: Some(EncoderHints {
-                                jpeg: Some(JpegEncoderHints {
-                                    quality: Some(85.0),
-                                    progressive: Some(false),
-                                    mimic: Some(JpegEncoderStyle::LibjpegTurbo),
-                                }),
-                                png: None,
-                                webp: None,
-                                gif: None,
-                            }),
-                        },
-                    },
-                ]),
-                builder_config: Some(Build001Config {
-                    security: Some(sec_c),
-                    graph_recording: None,
-                    job_options: None,
-                }),
-            };
-            let (resp_c, res_c) =
-                ctx_c.message("v1/build", &serde_json::to_vec(&classic_req).unwrap());
-            assert!(res_c.is_err(), "LibjpegTurbo must honor denied JPEG encoding");
-            let parsed_c: serde_json::Value =
-                serde_json::from_slice(&resp_c.response_json).unwrap();
-            assert_eq!(parsed_c["error_details"]["reason"], "format_denied");
-            assert_eq!(parsed_c["error_details"]["format"], "jpeg");
-
-            // Denying lodepng must also block C pngquant (which invokes LodepngEncoder).
-            let mut ctx_pq = Context::create().unwrap();
-            let mut deny_lode = CodecRestrictions::new();
-            deny_lode.encoders = Some(AllowDenyList::deny_only(["lodepng"]));
-            let mut sec_pq = ExecutionSecurity::unspecified();
-            sec_pq.codec_restrictions = Some(Box::new(deny_lode));
-            let pq_req = Build001 {
-                io: vec![IoObject {
-                    io_id: 1,
-                    direction: IoDirection::Out,
-                    io: IoEnum::OutputBuffer,
-                }],
-                framewise: Framewise::Steps(vec![
-                    Node::CreateCanvas {
-                        w: 8,
-                        h: 8,
-                        format: PixelFormat::Bgra32,
-                        color: Color::Srgb(ColorSrgb::Hex("336699ff".to_owned())),
-                    },
-                    Node::Encode {
-                        io_id: 1,
-                        preset: EncoderPreset::Pngquant {
-                            speed: None,
-                            quality: Some(80),
-                            minimum_quality: None,
-                            maximum_deflate: None,
-                        },
-                    },
-                ]),
-                builder_config: Some(Build001Config {
-                    security: Some(sec_pq),
-                    graph_recording: None,
-                    job_options: None,
-                }),
-            };
-            let (_resp_pq, res_pq) =
-                ctx_pq.message("v1/build", &serde_json::to_vec(&pq_req).unwrap());
-            assert!(res_pq.is_err(), "C pngquant must fail when lodepng is denied");
         }
     }
 
