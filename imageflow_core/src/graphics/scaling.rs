@@ -71,16 +71,39 @@ pub fn scale_and_render(
             )?;
         }
         BitmapCompositing::BlendWithMatte(ref color) => {
-            let rgba = color.to_rgba8().unwrap_or(rgb::RGBA8::new(0, 0, 0, 0));
-            resize_with_matte(
-                &input,
-                &mut cropped_canvas,
-                info,
-                zen_filter,
-                linear,
-                alpha_meaningful,
-                rgba,
-            )?;
+            if !alpha_meaningful {
+                // Opaque source ignores the matte completely; direct resize also honors sRGB mode.
+                resize_to_canvas(
+                    &input,
+                    &mut cropped_canvas,
+                    info,
+                    zen_filter,
+                    linear,
+                    alpha_meaningful,
+                )?;
+            } else if !linear {
+                // zenresize::StreamingResize::with_background forces linear=true; fall back to
+                // resize_and_composite (canvas is already filled with `color`) to honor sRGB mode.
+                resize_and_composite(
+                    &input,
+                    &mut cropped_canvas,
+                    info,
+                    zen_filter,
+                    linear,
+                    alpha_meaningful,
+                )?;
+            } else {
+                let rgba = color.to_rgba8().unwrap_or(rgb::RGBA8::new(0, 0, 0, 0));
+                resize_with_matte(
+                    &input,
+                    &mut cropped_canvas,
+                    info,
+                    zen_filter,
+                    linear,
+                    alpha_meaningful,
+                    rgba,
+                )?;
+            }
         }
         BitmapCompositing::BlendWithSelf => {
             resize_and_composite(
