@@ -4,7 +4,7 @@ use crate::{Context, Result};
 use super::*;
 use crate::codecs::cms;
 use crate::codecs::source_profile::SourceProfile;
-use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace};
+use crate::graphics::bitmaps::{row_to_rgba, Bitmap, BitmapCompositing, ColorSpace};
 use crate::io::IoProxy;
 use imageflow_types::PixelLayout;
 use std::any::Any;
@@ -676,120 +676,6 @@ impl ZenDecoder {
     }
 }
 
-/// Convert one row of arbitrary U8 pixels into RGBA.
-#[inline]
-fn row_to_rgba(
-    dst: &mut [u8],
-    src: &[u8],
-    width: usize,
-    order: zenpixels::ChannelOrder,
-    channels: usize,
-) {
-    match (channels, order) {
-        (4, zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx) => {
-            garb::bytes::rgba_to_bgra(&src[..width * 4], &mut dst[..width * 4]).unwrap();
-        }
-        (4, _) => {
-            dst[..width * 4].copy_from_slice(&src[..width * 4]);
-        }
-        (3, zenpixels::ChannelOrder::Bgr) => {
-            // `rgb_to_bgra` swaps bytes 0 and 2 and appends alpha 255, which is
-            // symmetric and converts BGR -> RGBA in one pass.
-            garb::bytes::rgb_to_bgra(&src[..width * 3], &mut dst[..width * 4]).unwrap();
-        }
-        (3, _) => {
-            garb::bytes::rgb_to_rgba(&src[..width * 3], &mut dst[..width * 4]).unwrap();
-        }
-        (2, _) => {
-            garb::bytes::gray_alpha_to_rgba(&src[..width * 2], &mut dst[..width * 4]).unwrap();
-        }
-        (1, _) => {
-            garb::bytes::gray_to_rgba(&src[..width], &mut dst[..width * 4]).unwrap();
-        }
-        _ => {
-            for x in 0..width {
-                let si = x * channels;
-                let di = x * 4;
-                if channels >= 4 {
-                    dst[di] = src[si];
-                    dst[di + 1] = src[si + 1];
-                    dst[di + 2] = src[si + 2];
-                    dst[di + 3] = src[si + 3];
-                } else {
-                    let v = src[si];
-                    dst[di] = v;
-                    dst[di + 1] = v;
-                    dst[di + 2] = v;
-                    dst[di + 3] = 255;
-                }
-            }
-        }
-    }
-}
-
-/// Copy decoded pixels from a PixelView into a bitmap, handling stride and optional swizzle.
-fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels::PixelView<'_>) {
-    let w = ps.width();
-    let h = ps.height();
-    let layout = ps.format().layout();
-
-    let is_u8 = layout.sample() == zenpixels::SampleType::U8;
-    let is_rgba = is_u8
-        && matches!(layout.order(), zenpixels::ChannelOrder::Rgba | zenpixels::ChannelOrder::Rgbx);
-    let is_bgra = is_u8
-        && matches!(layout.order(), zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx);
-    // Inverted CMYK (Adobe/libjpeg convention): pass through bytes verbatim into
-    // the 4bpp bitmap slot — the downstream CMS stage (SourceProfile::CmykIcc,
-    // using lcms TYPE_CMYK_8_REV) interprets the inverted CMYK bytes directly.
-    let is_cmyk_inverted = is_u8 && layout.order() == zenpixels::ChannelOrder::CmykInverted;
-    let is_cmyk = is_u8 && layout.order() == zenpixels::ChannelOrder::Cmyk;
-
-    let row_bytes = w as usize * 4;
-
-    if is_rgba || is_cmyk_inverted {
-        for y in 0..h {
-            let src_row = ps.row(y);
-            let dst_start = y as usize * dst_stride;
-            dst[dst_start..dst_start + row_bytes].copy_from_slice(&src_row[..row_bytes]);
-        }
-    } else if is_cmyk {
-        // Non-inverted CMYK -> invert to match Adobe/libjpeg convention expected by CmykIcc.
-        for y in 0..h {
-            let src_row = ps.row(y);
-            let dst_start = y as usize * dst_stride;
-            for (d, &s) in
-                dst[dst_start..dst_start + row_bytes].iter_mut().zip(&src_row[..row_bytes])
-            {
-                *d = 255 - s;
-            }
-        }
-    } else if is_bgra {
-        for y in 0..h {
-            let src_row = ps.row(y);
-            let dst_start = y as usize * dst_stride;
-            garb::bytes::rgba_to_bgra(
-                &src_row[..row_bytes],
-                &mut dst[dst_start..dst_start + row_bytes],
-            )
-            .unwrap();
-        }
-    } else {
-        let channels = layout.channels();
-        let order = layout.order();
-        for y in 0..h {
-            let src_row = ps.row(y);
-            let dst_start = y as usize * dst_stride;
-            row_to_rgba(
-                &mut dst[dst_start..dst_start + w as usize * 4],
-                src_row,
-                w as usize,
-                order,
-                channels,
-            );
-        }
-    }
-}
-
 // ─── BitmapRowSink ───────────────────────────────────────────────────────────
 
 /// Row sink that writes decoded strips directly into a bitmap's RGBA strided buffer.
@@ -1215,36 +1101,20 @@ impl Decoder for ZenDecoder {
             let frame = frame
                 .ok_or_else(|| nerror!(ErrorKind::InvalidOperation, "No more frames available"))?;
 
-            let ps = frame.pixels();
-            let w = ps.width();
-            let h = ps.height();
+            let (w, h) = {
+                let ps = frame.pixels();
+                (ps.width(), ps.height())
+            };
             let frame_px = u64::from(w).saturating_mul(u64::from(h));
             self.decoded_pixels_total = self.check_total_file_pixels(c, frame_px)?;
 
             self.last_delay_ms = Some(frame.duration().ticks_at(1000).unwrap_or(0) as u32);
             self.frame_index += 1;
 
-            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
-            let bitmap_key = bitmaps
-                .create_bitmap_u8(
-                    w,
-                    h,
-                    PixelLayout::RGBA,
-                    false,
-                    info.has_alpha,
-                    ColorSpace::StandardRGB,
-                    BitmapCompositing::ReplaceSelf,
-                )
+            let bitmap = Bitmap::from_decoded_pixel_buf(frame.into_buffer(), info.has_alpha)
                 .map_err(|e| e.at(here!()))?;
-
-            {
-                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-                let mut window = bitmap.get_window_u8().unwrap();
-                let dst_stride = window.info().t_stride() as usize;
-                let dst = window.slice_mut();
-
-                copy_pixel_view_to_bitmap(dst, dst_stride, &ps);
-            }
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+            let bitmap_key = bitmaps.insert_bitmap(bitmap);
 
             // Apply CMS transform if needed — mirror the single-frame path below.
             // Animated WebP/AVIF/JXL can carry a non-sRGB ICC profile or CICP;
@@ -1322,46 +1192,18 @@ impl Decoder for ZenDecoder {
             ));
         }
         let data = self.data_slice();
-
-        let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
-        let bitmap_key = bitmaps
-            .create_bitmap_u8(
-                w,
-                h,
-                PixelLayout::RGBA,
-                false,
-                has_alpha,
-                ColorSpace::StandardRGB,
-                BitmapCompositing::ReplaceSelf,
-            )
-            .map_err(|e| e.at(here!()))?;
-
-        enum PushOutcome {
-            Done,
-            Skipped,
-            Failed(FlowError),
-        }
+        let decode_policy = self.decode_policy_for(&info);
 
         // For formats that have a faster buffered decode (currently JPEG, with
-        // rayon-parallel output above ~2 MPx), skip push_decode and use
-        // into_decoder().decode() directly. push_decode still runs row-by-row
-        // sequentially regardless of image size; for JPEG that costs ~2.5× at
-        // 4096² and is only marginally cheaper at smaller sizes.
-        let decode_policy = self.decode_policy_for(&info);
-        let push_outcome = if prefers_buffered_decode(self.format) {
-            PushOutcome::Skipped
-        } else {
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-            let mut window = bitmap.get_window_u8().unwrap();
-            let dst_stride = window.info().t_stride() as usize;
-            let dst = window.slice_mut();
-
-            let mut sink = BitmapRowSink::new(dst, dst_stride);
+        // rayon-parallel output above ~2 MPx), skip push_decode and avoid
+        // pre-allocating a duplicate Bitmap — decode directly into a PixelBuf
+        // and adopt it zero-copy.
+        let (bitmaps, bitmap_key) = if prefers_buffered_decode(self.format) {
+            let ext = self.format.extension();
             let config = &self.config;
             let limits = effective_limits;
             let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
-            let preferred_ref = &preferred;
-            match run_pooled(c.current_security().max_threads, move || {
+            let output = run_pooled(c.current_security().max_threads, move || {
                 let mut job = config.dyn_job();
                 if let Some(l) = limits {
                     job.set_limits(l);
@@ -1370,38 +1212,89 @@ impl Decoder for ZenDecoder {
                 if let Some(p) = decode_policy {
                     let _ = job.try_set_policy(p);
                 }
-                job.push_decode(Cow::Borrowed(data), &mut sink, preferred_ref)
-            }) {
-                Ok(_) => PushOutcome::Done,
-                Err(e) if codec_error_is_stopped(&*e) => {
-                    return Err(map_codec_error(
+                job.into_decoder(Cow::Borrowed(data), &preferred)?.decode()
+            })
+            .map_err(|e| {
+                map_codec_error(ErrorKind::ImageDecodingError, &format!("{ext} decode"), &*e)
+            })?;
+
+            let buf = output.into_buffer();
+            if buf.width() != w || buf.height() != h {
+                return Err(nerror!(
+                    ErrorKind::ImageDecodingError,
+                    "{} decoded {}x{} but info reported {}x{}",
+                    self.format.extension(),
+                    buf.width(),
+                    buf.height(),
+                    w,
+                    h
+                ));
+            }
+            let bitmap =
+                Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.at(here!()))?;
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+            let key = bitmaps.insert_bitmap(bitmap);
+            (bitmaps, key)
+        } else {
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+            let bitmap_key = bitmaps
+                .create_bitmap_u8(
+                    w,
+                    h,
+                    PixelLayout::RGBA,
+                    false,
+                    has_alpha,
+                    ColorSpace::StandardRGB,
+                    BitmapCompositing::ReplaceSelf,
+                )
+                .map_err(|e| e.at(here!()))?;
+
+            let push_err = {
+                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+                let mut window = bitmap.get_window_u8().unwrap();
+                let dst_stride = window.info().t_stride() as usize;
+                let dst = window.slice_mut();
+
+                let mut sink = BitmapRowSink::new(dst, dst_stride);
+                let config = &self.config;
+                let limits = effective_limits;
+                let pulse = SharedPulse::new(StopOnly::new(c.cancellation_token()));
+                let preferred_ref = &preferred;
+                match run_pooled(c.current_security().max_threads, move || {
+                    let mut job = config.dyn_job();
+                    if let Some(l) = limits {
+                        job.set_limits(l);
+                    }
+                    job.set_pulse(pulse);
+                    if let Some(p) = decode_policy {
+                        let _ = job.try_set_policy(p);
+                    }
+                    job.push_decode(Cow::Borrowed(data), &mut sink, preferred_ref)
+                }) {
+                    Ok(_) => None,
+                    Err(e) if codec_error_is_stopped(&*e) => {
+                        drop(bitmap);
+                        bitmaps.free(bitmap_key);
+                        return Err(map_codec_error(
+                            ErrorKind::ImageDecodingError,
+                            &format!("{} push decode", self.format.extension()),
+                            &*e,
+                        ));
+                    }
+                    Err(e) => Some(map_codec_error(
                         ErrorKind::ImageDecodingError,
                         &format!("{} push decode", self.format.extension()),
                         &*e,
-                    ));
+                    )),
                 }
-                Err(e) => PushOutcome::Failed(map_codec_error(
-                    ErrorKind::ImageDecodingError,
-                    &format!("{} push decode", self.format.extension()),
-                    &*e,
-                )),
-            }
-        };
+            };
 
-        match push_outcome {
-            PushOutcome::Done => { /* sink.finish() was called by codec — swizzle done */ }
-            PushOutcome::Skipped | PushOutcome::Failed(_) => {
-                let push_err = match push_outcome {
-                    PushOutcome::Failed(e) => Some(e),
-                    _ => None,
-                };
-                // Format rejected, codec error, or buffered-decode-preferred — use into_decoder.
-                // Build the job + decoder + run decode entirely INSIDE the pool:
-                // the `!Send` DynDecodeJob/DynDecoder never cross the thread
-                // boundary (they're local to the closure); only `config`
-                // (Send+Sync), `data`, `preferred` (Send) are captured and the
-                // `DecodeOutput` (Send) is returned. Bounds the rayon-parallel
-                // decode to max_threads.
+            if let Some(pe) = push_err {
+                // Free the unused pre-allocated bitmap before fallback decode so
+                // peak memory does not hold two full-frame buffers simultaneously.
+                bitmaps.free(bitmap_key);
+                drop(bitmaps);
+
                 let ext = self.format.extension();
                 let config = &self.config;
                 let limits = effective_limits;
@@ -1423,34 +1316,32 @@ impl Decoder for ZenDecoder {
                         &format!("{ext} decode"),
                         &*e,
                     );
-                    if let Some(pe) = push_err {
-                        err.message.push_str("\n  prior push_decode error: ");
-                        err.message.push_str(&pe.message);
-                    }
+                    err.message.push_str("\n  prior push_decode error: ");
+                    err.message.push_str(&pe.message);
                     err
                 })?;
-                let ps = output.pixels();
 
-                // Verify decoded dimensions match what we allocated
-                if ps.width() != w || ps.height() != h {
+                let buf = output.into_buffer();
+                if buf.width() != w || buf.height() != h {
                     return Err(nerror!(
                         ErrorKind::ImageDecodingError,
                         "{} decoded {}x{} but info reported {}x{}",
                         self.format.extension(),
-                        ps.width(),
-                        ps.height(),
+                        buf.width(),
+                        buf.height(),
                         w,
                         h
                     ));
                 }
-
-                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-                let mut window = bitmap.get_window_u8().unwrap();
-                let dst_stride = window.info().t_stride() as usize;
-                let dst = window.slice_mut();
-                copy_pixel_view_to_bitmap(dst, dst_stride, &ps);
+                let bitmap =
+                    Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.at(here!()))?;
+                let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+                let key = bitmaps.insert_bitmap(bitmap);
+                (bitmaps, key)
+            } else {
+                (bitmaps, bitmap_key)
             }
-        }
+        };
 
         // Apply CMS transform if needed
         if !matches!(source_profile, SourceProfile::Srgb) {

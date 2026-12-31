@@ -1,21 +1,17 @@
-use crate::ffi::{BitmapCompositingMode, PixelFormat};
-use crate::graphics::aligned_buffer::AlignedBuffer;
-use crate::ErrorKind::BitmapPointerNull;
+use crate::ffi::PixelFormat;
 use crate::{ErrorKind, FlowError};
-use bytemuck::{try_cast_slice, try_cast_slice_mut, Pod};
+use bytemuck::Pod;
+#[cfg(test)]
 use imageflow_helpers::colors::Color32;
-use imageflow_types::{CompositingMode, PixelBuffer};
-use imgref::ImgRef;
-// TODO(rgb-0.8.91): Change back to: use rgb::{Bgra, Gray_v09 as Gray, BGR8, BGRA8, RGB8, RGBA8};
-// In rgb 0.8.91+, BGR8/BGRA8/RGB8/RGBA8 are exported at root level and Gray_v09 exists for compat
-use rgb::alt::{BGR8, BGRA8};
-use rgb::{Bgra, Gray, RGB8, RGBA8};
+use rgb::RGBA8;
 use slotmap::*;
-use std;
 use std::cell::{RefCell, RefMut};
 use std::fmt;
-use std::ops::DerefMut;
-use std::slice;
+use zenpixels::{
+    AlphaMode, BufferError, ChannelOrder, ColorSpace as ZenColorSpace, PixelBuf,
+    PixelFormat as ZenPixelFormat, PixelRect, PixelView, RowAlign, SampleLayout, SampleType,
+    Transfer,
+};
 
 new_key_type! {
     pub struct BitmapKey;
@@ -82,6 +78,10 @@ impl BitmapsContainer {
 
     pub fn keys(&self) -> impl Iterator<Item = BitmapKey> + '_ {
         self.map.keys()
+    }
+
+    pub fn insert_bitmap(&mut self, bitmap: Bitmap) -> BitmapKey {
+        self.map.insert(RefCell::new(bitmap))
     }
 
     pub fn create_bitmap_f32(
@@ -172,12 +172,6 @@ pub enum BitmapCompositing {
 }
 pub use imageflow_types::PixelLayout;
 
-pub enum BitmapBuffer {
-    Floats(AlignedBuffer<f32>),
-    Bytes(AlignedBuffer<u8>),
-}
-impl BitmapBuffer {}
-
 pub struct BitmapWindowMut<'a, T> {
     slice: &'a mut [T],
     info: BitmapInfo,
@@ -205,14 +199,6 @@ where
     }
 }
 
-pub struct RowPointers<T> {
-    pub rows: Vec<*mut T>,
-    pub items_w: usize,
-    pub t_per_pixel: usize,
-    pub w: usize,
-    pub h: usize,
-}
-
 impl<'a, T> BitmapWindowMut<'a, T>
 where
     T: Pod,
@@ -223,27 +209,6 @@ where
         self.slice.get(index..index + t_per_pixel)
     }
 
-    pub fn create_row_pointers(&mut self) -> Result<RowPointers<T>, FlowError> {
-        let w = self.w() as usize;
-        let h = self.h() as usize;
-        let t_per_pixel = self.t_per_pixel();
-
-        let w_items = t_per_pixel * w;
-        let mut vec = Vec::with_capacity(h);
-        vec.try_reserve(h).map_err(|e| {
-            nerror!(ErrorKind::InvalidOperation, "Failed to reserve memory for row pointers")
-        })?;
-        for mut line in self.scanlines() {
-            if line.row_mut().len() != w_items {
-                return Err(nerror!(ErrorKind::InvalidOperation, "Row length mismatch"));
-            }
-            vec.push(line.row_mut().as_mut_ptr());
-        }
-        if vec.len() != h {
-            return Err(nerror!(ErrorKind::InvalidOperation, "Row count mismatch"));
-        }
-        Ok(RowPointers { rows: vec, items_w: w_items, t_per_pixel, w, h })
-    }
     #[inline]
     pub fn size_16(&self) -> Result<(u16, u16), FlowError> {
         let w = self.w();
@@ -293,22 +258,6 @@ where
     pub fn stride_padding(&self) -> usize {
         self.info.t_stride as usize - self.info.w as usize * self.t_per_pixel()
     }
-    pub fn create_contiguous_vec(&mut self) -> Result<Vec<T>, FlowError>
-    where
-        T: Clone,
-    {
-        let width_in_t = self.w() as usize * self.t_per_pixel();
-        let final_len = self.h() as usize * width_in_t;
-        let mut v = Vec::new();
-        v.try_reserve(final_len).map_err(|e| {
-            nerror!(ErrorKind::InvalidOperation, "Failed to reserve memory for contiguous vec")
-        })?;
-        for row in self.slice.chunks(self.info.t_stride as usize).take(self.h() as usize) {
-            v.extend_from_slice(&row[0..width_in_t]);
-        }
-        assert_eq!(v.len(), final_len);
-        Ok(v)
-    }
 
     #[inline]
     pub fn w(&self) -> u32 {
@@ -356,40 +305,10 @@ where
             Some(&self.slice[start_index..end_index])
         }
     }
-    pub fn try_cast_row<K>(&self, index: usize) -> Option<&[K]>
-    where
-        K: Pod,
-    {
-        if index >= self.info.h as usize {
-            None
-        } else {
-            let start_index = (self.info.t_stride as usize).checked_mul(index).unwrap();
-            let end_index = start_index + self.info.w as usize * self.t_per_pixel();
-            let subslice = &self.slice[start_index..end_index];
-            bytemuck::try_cast_slice::<T, K>(subslice).ok()
-        }
-    }
-    pub fn cast_row<K>(&self, index: usize) -> &[K]
-    where
-        K: Pod,
-    {
-        if index >= self.info.h as usize {
-            panic!("Image row index {} out of bounds (height = {})", index, self.info.h);
-        } else {
-            let start_index = (self.info.t_stride as usize).checked_mul(index).unwrap();
-            let end_index = start_index + self.info.w as usize * self.t_per_pixel();
-            let subslice = &self.slice[start_index..end_index];
-            bytemuck::cast_slice::<T, K>(subslice)
-        }
-    }
 
     pub fn row_window(&mut self, index: u32) -> Option<BitmapWindowMut<'_, T>> {
         let w = self.w();
         self.window(0, index, w, index + 1)
-    }
-
-    pub fn underlying_slice_mut(&mut self) -> &mut [T] {
-        self.slice
     }
 
     pub fn slice_mut(&mut self) -> &mut [T] {
@@ -407,19 +326,9 @@ where
     pub fn underlying_slice(&self) -> &[T] {
         self.slice
     }
-    pub(crate) fn slice_ptr(&mut self) -> *mut T {
-        self.slice.as_mut_ptr()
-    }
 
-    pub fn info(&'a self) -> &'a BitmapInfo {
+    pub fn info(&self) -> &BitmapInfo {
         &self.info
-    }
-    pub fn clone_mut(&'a mut self) -> BitmapWindowMut<'a, T> {
-        BitmapWindowMut {
-            info: self.info.clone(),
-            slice: self.slice,
-            is_sub_window: self.is_sub_window,
-        }
     }
 
     pub fn window(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Option<BitmapWindowMut<'_, T>> {
@@ -462,12 +371,11 @@ where
 
 impl Bitmap {
     pub fn get_window_u8(&mut self) -> Option<BitmapWindowMut<'_, u8>> {
-        let info = self.info().clone();
-
+        let info = self.info();
         self.get_u8_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
     pub fn get_window_rgba32(&mut self) -> Option<BitmapWindowMut<'_, rgb::RGBA8>> {
-        let mut info = self.info().clone();
+        let mut info = self.info();
         if !info.t_stride.is_multiple_of(4) {
             return None;
         }
@@ -478,7 +386,7 @@ impl Bitmap {
     }
 
     pub fn get_window_rgba_f32(&mut self) -> Option<BitmapWindowMut<'_, rgb::Rgba<f32>>> {
-        let mut info = self.info().clone();
+        let mut info = self.info();
         if !info.t_stride.is_multiple_of(4) {
             return None;
         }
@@ -488,60 +396,50 @@ impl Bitmap {
         self.get_rgba_f32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
     pub fn get_window_f32(&mut self) -> Option<BitmapWindowMut<'_, f32>> {
-        let info = self.info().clone();
+        let info = self.info();
         self.get_f32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
 
     fn get_u8_slice(&mut self) -> Option<&mut [u8]> {
-        let offset = self.offset() as usize;
-        if let BitmapBuffer::Bytes(buf) = &mut (self).buffer {
-            Some(&mut buf.as_slice_mut()[offset..])
-        } else {
-            None
+        let buf = self.pixel_buf_mut();
+        if buf.format().layout().sample() != SampleType::U8 {
+            return None;
         }
+        buf.as_strided_mut().map(|(slice, _)| slice)
     }
     fn get_rgba32_slice(&mut self) -> Option<&mut [rgb::RGBA8]> {
-        if self.info().t_per_pixel() != 4 {
+        let buf = self.pixel_buf_mut();
+        let layout = buf.format().layout();
+        if layout.sample() != SampleType::U8 || layout.channels() != 4 {
             return None;
         }
-        let offset = self.offset() as usize / 4;
-        if let BitmapBuffer::Bytes(buf) = &mut (self).buffer {
-            match bytemuck::try_cast_slice_mut::<u8, rgb::RGBA8>(buf.as_slice_mut()) {
-                Ok(slice) => Some(&mut slice[offset..]),
-                Err(_) => None,
-            }
-        } else {
-            None
-        }
+        let (slice, _) = buf.as_strided_mut()?;
+        bytemuck::try_cast_slice_mut::<u8, rgb::RGBA8>(slice).ok()
     }
     fn get_f32_slice(&mut self) -> Option<&mut [f32]> {
-        let offset = self.offset() as usize;
-        if let BitmapBuffer::Floats(buf) = &mut (self).buffer {
-            Some(&mut buf.as_slice_mut()[offset..])
-        } else {
-            None
-        }
-    }
-    fn get_rgba_f32_slice(&mut self) -> Option<&mut [rgb::Rgba<f32>]> {
-        if self.info().t_per_pixel() != 4 {
+        let buf = self.pixel_buf_mut();
+        if buf.format().layout().sample() != SampleType::F32 {
             return None;
         }
-        let offset = self.offset() as usize / 4;
-        if let BitmapBuffer::Floats(buf) = &mut (self).buffer {
-            match bytemuck::try_cast_slice_mut::<f32, rgb::Rgba<f32>>(buf.as_slice_mut()) {
-                Ok(slice) => Some(&mut slice[offset..]),
-                Err(_) => None,
-            }
-        } else {
-            None
+        let (slice, _) = buf.as_strided_mut()?;
+        bytemuck::try_cast_slice_mut::<u8, f32>(slice).ok()
+    }
+    fn get_rgba_f32_slice(&mut self) -> Option<&mut [rgb::Rgba<f32>]> {
+        let buf = self.pixel_buf_mut();
+        let layout = buf.format().layout();
+        if layout.sample() != SampleType::F32 || layout.channels() != 4 {
+            return None;
         }
+        let (slice, _) = buf.as_strided_mut()?;
+        bytemuck::try_cast_slice_mut::<u8, rgb::Rgba<f32>>(slice).ok()
     }
 
     pub fn apply_matte(&mut self, matte: imageflow_types::Color) -> Result<(), FlowError> {
-        if self.info().pixel_layout() != PixelLayout::RGBA {
+        let info = self.info();
+        if info.pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(ErrorKind::InvalidState, "Cannot apply matte to non-RGBA bitmap"));
         }
-        if self.info().alpha_meaningful() {
+        if info.alpha_meaningful() {
             let mut window = self.get_window_rgba32().unwrap();
             crate::graphics::blend::apply_matte(&mut window, matte.clone())
                 .map_err(|e| e.at(here!()))?;
@@ -658,20 +556,228 @@ impl BitmapInfo {
         &self.info.compose
     }
 }
+fn make_zen_pixel_format(
+    sample: SampleType,
+    pixel_layout: PixelLayout,
+    alpha_premultiplied: bool,
+    alpha_meaningful: bool,
+    color_space: ColorSpace,
+) -> ZenPixelFormat {
+    let (order, zen_color) = match pixel_layout {
+        PixelLayout::RGBA if alpha_meaningful => {
+            let alpha =
+                if alpha_premultiplied { AlphaMode::Premultiplied } else { AlphaMode::Straight };
+            let base = match color_space {
+                ColorSpace::StandardRGB => ZenColorSpace::SRGB,
+                ColorSpace::LinearRGB => ZenColorSpace::LINEAR_SRGB,
+            };
+            (ChannelOrder::Rgba, base.with_alpha(alpha))
+        }
+        PixelLayout::RGBA => {
+            let base = match color_space {
+                ColorSpace::StandardRGB => ZenColorSpace::SRGB,
+                ColorSpace::LinearRGB => ZenColorSpace::LINEAR_SRGB,
+            };
+            (ChannelOrder::Rgbx, base.with_alpha(AlphaMode::Undefined))
+        }
+        PixelLayout::RGB => {
+            let base = match color_space {
+                ColorSpace::StandardRGB => ZenColorSpace::SRGB,
+                ColorSpace::LinearRGB => ZenColorSpace::LINEAR_SRGB,
+            };
+            (ChannelOrder::Rgb, base)
+        }
+        PixelLayout::Gray => {
+            let base = match color_space {
+                ColorSpace::StandardRGB => ZenColorSpace::GRAY_SRGB,
+                ColorSpace::LinearRGB => ZenColorSpace::GRAY_LINEAR,
+            };
+            (ChannelOrder::Gray, base)
+        }
+    };
+    let layout = SampleLayout::new(sample, order);
+    ZenPixelFormat::new(layout, zen_color).expect("validated imageflow bitmap format")
+}
+
+fn from_zen_pixel_format(fmt: &ZenPixelFormat) -> (PixelLayout, ColorSpace, bool, bool) {
+    let color_space = match fmt.color() {
+        ZenColorSpace::Rgb { transfer: Transfer::Linear, .. }
+        | ZenColorSpace::Gray { transfer: Transfer::Linear, .. } => ColorSpace::LinearRGB,
+        _ => ColorSpace::StandardRGB,
+    };
+    match fmt.layout().order() {
+        ChannelOrder::Rgba => (
+            PixelLayout::RGBA,
+            color_space,
+            true,
+            matches!(fmt.color().alpha(), AlphaMode::Premultiplied),
+        ),
+        ChannelOrder::Rgbx => (PixelLayout::RGBA, color_space, false, false),
+        ChannelOrder::Rgb => (PixelLayout::RGB, color_space, false, false),
+        ChannelOrder::Gray => (PixelLayout::Gray, color_space, false, false),
+        other => unreachable!("unsupported Bitmap ChannelOrder {:?}", other),
+    }
+}
+
+/// Convert one row of arbitrary U8 pixels into packed 4bpp RGBA.
+#[inline]
+pub(crate) fn row_to_rgba(
+    dst: &mut [u8],
+    src: &[u8],
+    width: usize,
+    order: ChannelOrder,
+    channels: usize,
+) {
+    match (channels, order) {
+        (4, ChannelOrder::Bgra | ChannelOrder::Bgrx) => {
+            garb::bytes::rgba_to_bgra(&src[..width * 4], &mut dst[..width * 4]).unwrap();
+        }
+        (4, _) => {
+            dst[..width * 4].copy_from_slice(&src[..width * 4]);
+        }
+        (3, ChannelOrder::Bgr) => {
+            // `rgb_to_bgra` swaps bytes 0 and 2 and appends alpha 255, which is
+            // symmetric and converts BGR -> RGBA in one pass.
+            garb::bytes::rgb_to_bgra(&src[..width * 3], &mut dst[..width * 4]).unwrap();
+        }
+        (3, _) => {
+            garb::bytes::rgb_to_rgba(&src[..width * 3], &mut dst[..width * 4]).unwrap();
+        }
+        (2, _) => {
+            garb::bytes::gray_alpha_to_rgba(&src[..width * 2], &mut dst[..width * 4]).unwrap();
+        }
+        (1, _) => {
+            garb::bytes::gray_to_rgba(&src[..width], &mut dst[..width * 4]).unwrap();
+        }
+        _ => {
+            for x in 0..width {
+                let si = x * channels;
+                let di = x * 4;
+                if channels >= 4 {
+                    dst[di] = src[si];
+                    dst[di + 1] = src[si + 1];
+                    dst[di + 2] = src[si + 2];
+                    dst[di + 3] = src[si + 3];
+                } else {
+                    let v = src[si];
+                    dst[di] = v;
+                    dst[di + 1] = v;
+                    dst[di + 2] = v;
+                    dst[di + 3] = 255;
+                }
+            }
+        }
+    }
+}
+
+/// Copy decoded pixels from a `PixelView` into a strided 4bpp RGBA destination buffer.
+fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &PixelView<'_>) {
+    let w = ps.width();
+    let h = ps.height();
+    let layout = ps.format().layout();
+
+    let is_u8 = layout.sample() == SampleType::U8;
+    let is_rgba = is_u8 && matches!(layout.order(), ChannelOrder::Rgba | ChannelOrder::Rgbx);
+    let is_bgra = is_u8 && matches!(layout.order(), ChannelOrder::Bgra | ChannelOrder::Bgrx);
+    // Inverted CMYK (Adobe/libjpeg convention): pass through bytes verbatim into
+    // the 4bpp bitmap slot — the downstream CMS stage (SourceProfile::CmykIcc,
+    // using lcms TYPE_CMYK_8_REV) interprets the inverted CMYK bytes directly.
+    let is_cmyk_inverted = is_u8 && layout.order() == ChannelOrder::CmykInverted;
+    let is_cmyk = is_u8 && layout.order() == ChannelOrder::Cmyk;
+
+    let row_bytes = w as usize * 4;
+
+    if is_rgba || is_cmyk_inverted {
+        for y in 0..h {
+            let src_row = ps.row(y);
+            let dst_start = y as usize * dst_stride;
+            dst[dst_start..dst_start + row_bytes].copy_from_slice(&src_row[..row_bytes]);
+        }
+    } else if is_cmyk {
+        // Non-inverted CMYK -> invert to match Adobe/libjpeg convention expected by CmykIcc.
+        for y in 0..h {
+            let src_row = ps.row(y);
+            let dst_start = y as usize * dst_stride;
+            for (d, &s) in
+                dst[dst_start..dst_start + row_bytes].iter_mut().zip(&src_row[..row_bytes])
+            {
+                *d = 255 - s;
+            }
+        }
+    } else if is_bgra {
+        for y in 0..h {
+            let src_row = ps.row(y);
+            let dst_start = y as usize * dst_stride;
+            garb::bytes::rgba_to_bgra(
+                &src_row[..row_bytes],
+                &mut dst[dst_start..dst_start + row_bytes],
+            )
+            .unwrap();
+        }
+    } else {
+        let channels = layout.channels();
+        let order = layout.order();
+        for y in 0..h {
+            let src_row = ps.row(y);
+            let dst_start = y as usize * dst_stride;
+            row_to_rgba(
+                &mut dst[dst_start..dst_start + w as usize * 4],
+                src_row,
+                w as usize,
+                order,
+                channels,
+            );
+        }
+    }
+}
+
 pub struct Bitmap {
-    buffer: BitmapBuffer,
-    offset: u32,
-    info: BitmapInfo,
+    pixels: Option<PixelBuf>,
+    compose: BitmapCompositing,
     cropped: bool,
 }
 impl Bitmap {
     #[inline]
-    pub fn offset(&self) -> u32 {
-        self.offset
+    pub fn pixel_buf(&self) -> &PixelBuf {
+        self.pixels.as_ref().expect("Bitmap pixel buffer missing")
     }
     #[inline]
-    pub fn info(&self) -> &BitmapInfo {
-        &self.info
+    pub fn pixel_buf_mut(&mut self) -> &mut PixelBuf {
+        self.pixels.as_mut().expect("Bitmap pixel buffer missing")
+    }
+    #[inline]
+    pub fn as_pixel_view(&self) -> PixelView<'_> {
+        self.pixel_buf().as_view()
+    }
+    #[inline]
+    pub fn compose(&self) -> &BitmapCompositing {
+        &self.compose
+    }
+    #[inline]
+    pub fn info(&self) -> BitmapInfo {
+        let buf = self.pixel_buf();
+        let (_, stride_bytes) = buf.as_strided().expect("Bitmap PixelBuf is always single-slab");
+        let layout = buf.format().layout();
+        let elem_size = match layout.sample() {
+            SampleType::U8 => 1usize,
+            SampleType::F32 => 4usize,
+            other => unreachable!("unsupported Bitmap SampleType {:?}", other),
+        };
+        let (pixel_layout, color_space, alpha_meaningful, alpha_premultiplied) =
+            from_zen_pixel_format(buf.format());
+        BitmapInfo {
+            w: buf.width(),
+            h: buf.height(),
+            t_stride: (stride_bytes / elem_size) as u32,
+            t_per_pixel: layout.channels() as u32,
+            info: SurfaceInfo {
+                alpha_premultiplied,
+                alpha_meaningful,
+                color_space,
+                pixel_layout,
+                compose: self.compose.clone(),
+            },
+        }
     }
     #[inline]
     pub fn size(&self) -> (usize, usize) {
@@ -679,19 +785,31 @@ impl Bitmap {
     }
     #[inline]
     pub fn set_alpha_meaningful(&mut self, value: bool) {
-        self.info.info.alpha_meaningful = value;
+        let buf = self.pixel_buf();
+        let (pixel_layout, color_space, current_alpha, _) = from_zen_pixel_format(buf.format());
+        if pixel_layout != PixelLayout::RGBA || current_alpha == value {
+            return;
+        }
+        let sample = buf.format().layout().sample();
+        let new_fmt = make_zen_pixel_format(sample, PixelLayout::RGBA, false, value, color_space);
+        let owned = self.pixels.take().expect("Bitmap pixel buffer missing");
+        self.pixels = Some(
+            owned
+                .relabel_format(new_fmt)
+                .expect("RGBA <-> RGBX relabel preserves sample, packing, and bpp"),
+        );
     }
     #[inline]
     pub fn set_compositing(&mut self, value: BitmapCompositing) {
-        self.info.info.compose = value;
+        self.compose = value;
     }
     #[inline]
     pub fn w(&self) -> u32 {
-        self.info.w
+        self.pixel_buf().width()
     }
     #[inline]
     pub fn h(&self) -> u32 {
-        self.info.h
+        self.pixel_buf().height()
     }
     #[inline]
     pub fn is_cropped(&self) -> bool {
@@ -759,6 +877,9 @@ impl Bitmap {
         alpha_meaningful: bool,
         color_space: ColorSpace,
     ) -> Result<Bitmap, FlowError> {
+        if w == 0 || h == 0 {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap dimensions cannot be zero"));
+        }
         if w > i32::MAX as u32 || h > i32::MAX as u32 {
             return Err(nerror!(
                 ErrorKind::InvalidArgument,
@@ -769,30 +890,51 @@ impl Bitmap {
             ));
         }
         let t_per_pixel = pixel_layout.channels();
-        // Pad rows to 64 bytes (this does not guarantee memory alignment, just stride alignment)
-        let stride = Bitmap::get_stride::<f32>(w as usize, h as usize, t_per_pixel, 64)?;
+        let zen_fmt = make_zen_pixel_format(
+            SampleType::F32,
+            pixel_layout,
+            alpha_premultiplied,
+            alpha_meaningful,
+            color_space,
+        );
+        let stride_bytes = zen_fmt
+            .layout()
+            .aligned_stride(w, RowAlign::Cache64)
+            .map_err(|e| nerror!(ErrorKind::InvalidArgument, "Invalid bitmap dimensions: {}", e))?;
+        if stride_bytes > i32::MAX as usize {
+            return Err(nerror!(
+                ErrorKind::InvalidArgument,
+                "Bitmap stride {} would cause i32 overflow",
+                stride_bytes
+            ));
+        }
+        Bitmap::check_dimensions::<u8>(stride_bytes, h as usize).map_err(|e| e.at(here!()))?;
 
-        //TODO: Note that allocs could be aligned to 16 instead of 64 bytes.
-        Ok(Bitmap{
-            buffer: BitmapBuffer::Floats(AlignedBuffer::new(stride as usize * h as usize, 64)
-                .map_err(|e| nerror!(ErrorKind::AllocationFailed, "Failed to allocate {}x{}x{} f32 bitmap ({} bytes). Reduce dimensions or increase RAM.", w, h, t_per_pixel, h as usize * stride as usize * 4))?),
-            offset: 0,
-            info: BitmapInfo {
-                w,
-                h,
-                t_stride: stride,
-                t_per_pixel: t_per_pixel as u32,
-                info: SurfaceInfo {
-                    alpha_premultiplied,
-                    alpha_meaningful,
-                    color_space,
-                    pixel_layout,
-                    compose: BitmapCompositing::BlendWithSelf
-                }
+        let pixels = PixelBuf::new_raw_zeroed_aligned(w, h, zen_fmt, RowAlign::Cache64).map_err(
+            |e| {
+                let kind = match e.error() {
+                    BufferError::AllocationFailed => ErrorKind::AllocationFailed,
+                    _ => ErrorKind::InvalidArgument,
+                };
+                nerror!(
+                    kind.clone(),
+                    "Failed to allocate {}x{}x{} f32 bitmap ({} bytes). Reduce dimensions or increase RAM: {}",
+                    w,
+                    h,
+                    t_per_pixel,
+                    h as usize * stride_bytes,
+                    e
+                )
             },
-            cropped: false
+        )?;
+
+        Ok(Bitmap {
+            pixels: Some(pixels),
+            compose: BitmapCompositing::BlendWithSelf,
+            cropped: false,
         })
     }
+
     pub fn create_u8(
         w: u32,
         h: u32,
@@ -802,6 +944,9 @@ impl Bitmap {
         color_space: ColorSpace,
         compositing_mode: BitmapCompositing,
     ) -> Result<Bitmap, FlowError> {
+        if w == 0 || h == 0 {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap dimensions cannot be zero"));
+        }
         if w > i32::MAX as u32 || h > i32::MAX as u32 {
             return Err(nerror!(
                 ErrorKind::InvalidArgument,
@@ -812,31 +957,46 @@ impl Bitmap {
             ));
         }
         let t_per_pixel = pixel_layout.channels();
-        // Pad rows to 64 bytes (this does not guarantee memory alignment, just stride alignment)
-        let stride = Bitmap::get_stride::<u8>(w as usize, h as usize, t_per_pixel, 64)?;
+        let zen_fmt = make_zen_pixel_format(
+            SampleType::U8,
+            pixel_layout,
+            alpha_premultiplied,
+            alpha_meaningful,
+            color_space,
+        );
+        let stride_bytes = zen_fmt
+            .layout()
+            .aligned_stride(w, RowAlign::Cache64)
+            .map_err(|e| nerror!(ErrorKind::InvalidArgument, "Invalid bitmap dimensions: {}", e))?;
+        if stride_bytes > i32::MAX as usize {
+            return Err(nerror!(
+                ErrorKind::InvalidArgument,
+                "Bitmap stride {} would cause i32 overflow",
+                stride_bytes
+            ));
+        }
+        Bitmap::check_dimensions::<u8>(stride_bytes, h as usize).map_err(|e| e.at(here!()))?;
 
-        //TODO: Note that allocs could be aligned to 16 instead of 64 bytes.
-        let mut b = Bitmap{
-            buffer: BitmapBuffer::Bytes(AlignedBuffer::new(stride as usize * h as usize, 64)
-                .map_err(|e| nerror!(ErrorKind::AllocationFailed,
-                 "Failed to allocate {}x{}x{} bitmap ({} bytes). Reduce dimensions or increase RAM.",
-                  w, h, t_per_pixel, h as usize * stride as usize))?),
-            offset: 0,
-            info: BitmapInfo {
-                w,
-                h,
-                t_stride: stride,
-                t_per_pixel: t_per_pixel as u32,
-                info: SurfaceInfo {
-                    alpha_premultiplied,
-                    alpha_meaningful,
-                    color_space,
-                    pixel_layout,
-                    compose: compositing_mode.clone()
-                }
+        let pixels = PixelBuf::new_raw_zeroed_aligned(w, h, zen_fmt, RowAlign::Cache64).map_err(
+            |e| {
+                let kind = match e.error() {
+                    BufferError::AllocationFailed => ErrorKind::AllocationFailed,
+                    _ => ErrorKind::InvalidArgument,
+                };
+                nerror!(
+                    kind.clone(),
+                    "Failed to allocate {}x{}x{} bitmap ({} bytes). Reduce dimensions or increase RAM: {}",
+                    w,
+                    h,
+                    t_per_pixel,
+                    h as usize * stride_bytes,
+                    e
+                )
             },
-            cropped: false
-        };
+        )?;
+
+        let mut b =
+            Bitmap { pixels: Some(pixels), compose: compositing_mode.clone(), cropped: false };
 
         if let BitmapCompositing::BlendWithMatte(c) = compositing_mode {
             let color_val = c.clone();
@@ -848,6 +1008,122 @@ impl Bitmap {
             }
         }
         Ok(b)
+    }
+
+    /// Adopt a decoded `zenpixels::PixelBuf` as an RGBA/RGBx `Bitmap`.
+    ///
+    /// When the buffer is single-slab, uniquely owned (`is_mutable_in_place`),
+    /// 8-bit 4bpp with a 4-byte-aligned base pointer and stride within `i32`
+    /// bounds, adopts it in place with zero allocation:
+    /// - `Rgba` / `Rgbx` / `CmykInverted`: zero-copy relabel only.
+    /// - `Cmyk`: in-place byte inversion + relabel.
+    /// - `Bgra` / `Bgrx`: in-place swizzle + relabel.
+    ///
+    /// Otherwise allocates a fresh `Bitmap` and converts via `copy_pixel_view_to_bitmap`.
+    pub(crate) fn from_decoded_pixel_buf(
+        mut buf: PixelBuf,
+        has_alpha: bool,
+    ) -> Result<Bitmap, FlowError> {
+        let w = buf.width();
+        let h = buf.height();
+        if w == 0 || h == 0 {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap dimensions cannot be zero"));
+        }
+        if w > i32::MAX as u32 || h > i32::MAX as u32 {
+            return Err(nerror!(
+                ErrorKind::InvalidArgument,
+                "Bitmap dimensions {}x{} would cause i32 overflow (max i32 is {})",
+                w,
+                h,
+                i32::MAX
+            ));
+        }
+
+        let target_fmt =
+            if has_alpha { ZenPixelFormat::RGBA8_SRGB } else { ZenPixelFormat::RGBX8_SRGB };
+        let layout = buf.format().layout();
+        let can_adopt_zero_copy = !buf.is_banded()
+            && buf.is_mutable_in_place()
+            && layout.sample() == SampleType::U8
+            && layout.bytes_per_pixel() == 4
+            && buf.as_strided().is_some_and(|(data, stride)| {
+                stride.is_multiple_of(4)
+                    && stride <= i32::MAX as usize
+                    && (data.as_ptr() as usize).is_multiple_of(4)
+                    && Bitmap::check_dimensions::<u8>(stride, h as usize).is_ok()
+            });
+
+        if can_adopt_zero_copy {
+            match layout.order() {
+                ChannelOrder::Rgba | ChannelOrder::Rgbx | ChannelOrder::CmykInverted => {
+                    let relabeled = buf
+                        .relabel_format(target_fmt)
+                        .expect("4bpp U8 relabel preserves sample, packing, and bpp");
+                    return Ok(Bitmap {
+                        pixels: Some(relabeled),
+                        compose: BitmapCompositing::ReplaceSelf,
+                        cropped: false,
+                    });
+                }
+                ChannelOrder::Cmyk => {
+                    let (data, stride) =
+                        buf.as_strided_mut().expect("verified single-slab mutable PixelBuf");
+                    let row_bytes = w as usize * 4;
+                    for y in 0..h as usize {
+                        let start = y * stride;
+                        for b in &mut data[start..start + row_bytes] {
+                            *b = 255 - *b;
+                        }
+                    }
+                    let relabeled = buf
+                        .relabel_format(target_fmt)
+                        .expect("4bpp U8 relabel preserves sample, packing, and bpp");
+                    return Ok(Bitmap {
+                        pixels: Some(relabeled),
+                        compose: BitmapCompositing::ReplaceSelf,
+                        cropped: false,
+                    });
+                }
+                ChannelOrder::Bgra | ChannelOrder::Bgrx => {
+                    let (data, stride) =
+                        buf.as_strided_mut().expect("verified single-slab mutable PixelBuf");
+                    garb::bytes::rgba_to_bgra_inplace_strided(data, w as usize, h as usize, stride)
+                        .map_err(|e| {
+                            nerror!(
+                                ErrorKind::InvalidOperation,
+                                "In-place BGRA->RGBA swizzle failed: {:?}",
+                                e
+                            )
+                        })?;
+                    let relabeled = buf
+                        .relabel_format(target_fmt)
+                        .expect("4bpp U8 relabel preserves sample, packing, and bpp");
+                    return Ok(Bitmap {
+                        pixels: Some(relabeled),
+                        compose: BitmapCompositing::ReplaceSelf,
+                        cropped: false,
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        let mut bitmap = Bitmap::create_u8(
+            w,
+            h,
+            PixelLayout::RGBA,
+            false,
+            has_alpha,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )?;
+        {
+            let mut window = bitmap.get_window_u8().unwrap();
+            let dst_stride = window.info().t_stride() as usize;
+            let dst = window.slice_mut();
+            copy_pixel_view_to_bitmap(dst, dst_stride, &buf.as_view());
+        }
+        Ok(bitmap)
     }
 
     pub fn crop(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<(), FlowError> {
@@ -862,10 +1138,9 @@ impl Bitmap {
             ));
         }
 
-        self.offset =
-            self.offset + (self.info.t_stride * y1) + (self.info.t_per_pixel() as u32 * x1);
-        self.info.w = x2 - x1;
-        self.info.h = y2 - y1;
+        let rect = PixelRect::new(x1, y1, x2 - x1, y2 - y1);
+        let owned = self.pixels.take().expect("Bitmap pixel buffer missing");
+        self.pixels = Some(owned.into_crop(rect).expect("pre-validated crop bounds"));
         self.cropped = true;
         Ok(())
     }
@@ -882,63 +1157,6 @@ struct FlowPixelBufferMut<'a, T> {
     t_stride: usize,
     w: usize,
     h: usize,
-}
-struct FlowPixelBuffer<'a, T> {
-    slice: &'a [T],
-    t_per_pixel: usize,
-    t_per_row: usize,
-    t_stride: usize,
-    w: usize,
-    h: usize,
-}
-impl<'a, T> FlowPixelBuffer<'a, T> {
-    pub fn empty() -> Self {
-        Self { slice: &mut [], t_per_pixel: 0, t_per_row: 0, t_stride: 0, w: 0, h: 0 }
-    }
-    pub fn is_empty(&self) -> bool {
-        self.slice.is_empty() || self.h == 0 || self.w == 0
-    }
-    pub fn try_cast_from<K>(
-        from_slice: &'a [K],
-        info: &'a BitmapInfo,
-        require_trailing_padding: bool,
-        trim_trailing_padding: bool,
-    ) -> Result<Self, FlowError>
-    where
-        T: rgb::Pod,
-        K: rgb::Pod,
-    {
-        let w = info.width() as usize;
-        let h = info.height() as usize;
-        let old_slice_len = from_slice.len();
-        let old_stride = info.t_stride as usize;
-        let old_t_per_pixel = info.t_per_pixel();
-        if h == 0 || old_stride == 0 {
-            return Ok(Self::empty());
-        }
-        match bytemuck::try_cast_slice::<K, T>(from_slice) {
-            Ok(mut slice) => {
-                let (t_stride, t_per_row, t_per_pixel) = calculate_cast_buffer_results(
-                    w,
-                    h,
-                    old_t_per_pixel,
-                    old_stride,
-                    old_slice_len,
-                    slice.len(),
-                    require_trailing_padding,
-                )
-                .map_err(|e| e.at(here!()))?;
-                let padding = t_stride - t_per_row;
-                if trim_trailing_padding && padding > 0 {
-                    slice = &slice[..t_stride * h - padding];
-                }
-                let r = Self { slice, t_per_pixel, t_per_row, t_stride, w, h };
-                //println!("try_cast_from::{}", &r);
-                Ok(r)
-            }
-            Err(e) => Err(nerror!(ErrorKind::InvalidArgument, "Failed to cast slice: {}", e)),
-        }
-    }
 }
 
 impl<'a, T> FlowPixelBufferMut<'a, T> {
@@ -1293,71 +1511,6 @@ impl<'a, T> Iterator for ScanlineIterMut<'a, T> {
 }
 
 impl<'a> BitmapWindowMut<'a, RGBA8> {
-    pub fn to_vec_rgba(&mut self) -> Result<(Vec<rgb::RGBA8>, usize, usize), FlowError> {
-        let w = self.w() as usize;
-        let h = self.h() as usize;
-
-        let mut v = Vec::new();
-        v.try_reserve(w * h).map_err(|e| {
-            nerror!(ErrorKind::InvalidOperation, "Failed to reserve memory for contiguous vec")
-        })?;
-
-        let mut pixels_present = 0;
-        for line in self.scanlines() {
-            pixels_present += line.row.len();
-            v.extend_from_slice(line.row);
-        }
-        if v.len() != w * h {
-            return Err(nerror!(
-                ErrorKind::InvalidOperation,
-                "to_vec_rgba produced {} pixels from {} pixels present, expected {} ({}x{})",
-                v.len(),
-                pixels_present,
-                w * h,
-                w,
-                h
-            ));
-        }
-
-        Ok((v, w, h))
-    }
-
-    pub fn to_vec_rgb(&mut self) -> Result<(Vec<rgb::RGB8>, usize, usize), FlowError> {
-        let w = self.w() as usize;
-        let h = self.h() as usize;
-
-        let mut v = Vec::new();
-        v.try_reserve(w * h).map_err(|e| {
-            nerror!(ErrorKind::InvalidOperation, "Failed to reserve memory for contiguous vec")
-        })?;
-
-        let mut pixels_present = 0;
-        for line in self.scanlines() {
-            pixels_present += line.row.len();
-            v.extend(line.row.iter().map(|pix| rgb::RGB8 { r: pix.r, g: pix.g, b: pix.b }));
-        }
-        if v.len() != w * h {
-            return Err(nerror!(
-                ErrorKind::InvalidOperation,
-                "to_vec_rgb produced {} pixels from {} pixels present, expected {} ({}x{})",
-                v.len(),
-                pixels_present,
-                w * h,
-                w,
-                h
-            ));
-        }
-
-        Ok((v, w, h))
-    }
-    pub fn get_pixel_buffer(&self) -> Result<PixelBuffer<'_>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::RGBA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
-        }
-        let imgref = self.try_cast_imgref::<RGBA8>().map_err(|e| e.at(here!()))?;
-        Ok(PixelBuffer::Rgba32(imgref))
-    }
-
     pub fn to_window_u8(&mut self) -> Result<BitmapWindowMut<'_, u8>, FlowError> {
         let buffer = FlowPixelBufferMut::try_cast_from(self.slice, &self.info, false, false)
             .map_err(|e| e.at(here!()))?;
@@ -1448,51 +1601,6 @@ impl<'a> BitmapWindowMut<'a, u8> {
         ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, true)
     }
 
-    /// Creates an iterator over RGBA scanlines
-    pub fn scanlines_u32(&mut self) -> Result<ScanlineIterMut<'_, u32>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::RGBA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
-        }
-        ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, false)
-    }
-
-    /// Creates an iterator over u32 scanlines in reverse order
-    pub fn scanlines_u32_reverse(&mut self) -> Result<ScanlineIterMut<'_, u32>, FlowError> {
-        ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, true)
-    }
-
-    /// Call normalize_alpha first; this function does not skip unused alpha bytes, only unused whole pixels.
-    /// Otherwise Bgr32 may be non-deterministic
-    pub fn short_hash_pixels(&mut self) -> u64 {
-        use std::hash::Hasher;
-        let mut hash = ::twox_hash::XxHash64::with_seed(0x8ed1_2ad9_483d_28a0);
-        for line in self.scanlines() {
-            hash.write(line.row);
-        }
-        hash.finish()
-    }
-
-    pub fn get_pixel_buffer(&self) -> Result<PixelBuffer<'_>, FlowError> {
-        Ok(match self.pixel_format() {
-            PixelFormat::Bgra32 => {
-                let imgref = self.try_cast_imgref::<RGBA8>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Rgba32(imgref)
-            }
-            PixelFormat::Bgr32 => {
-                let imgref = self.try_cast_imgref::<RGBA8>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Rgb32(imgref)
-            }
-            PixelFormat::Bgr24 => {
-                let imgref = self.try_cast_imgref::<RGB8>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Rgb24(imgref)
-            }
-            PixelFormat::Gray8 => {
-                let imgref = self.try_cast_imgref::<rgb::Gray<u8>>().map_err(|e| e.at(here!()))?;
-                PixelBuffer::Gray8(imgref)
-            }
-        })
-    }
-
     pub fn fill_rect(
         &mut self,
         x: u32,
@@ -1566,16 +1674,6 @@ impl<'a> BitmapWindowMut<'a, u8> {
         Ok(())
     }
 
-    pub fn slice_of_pixels_first_row(&mut self) -> Option<&mut [rgb::RGBA8]> {
-        if self.info().t_per_pixel() != 4 || !self.slice.len().is_multiple_of(4) {
-            return None;
-        }
-        let w = self.info.w as usize;
-        let pixels = bytemuck::cast_slice_mut::<u8, rgb::RGBA8>(self.slice);
-        let len = pixels.len().min(w);
-        Some(&mut pixels[..len])
-    }
-
     pub fn get_pixel_rgba8(&self, x: u32, y: u32) -> Option<rgb::RGBA8> {
         if self.t_per_pixel() != 4 || !self.slice.len().is_multiple_of(4) {
             return None;
@@ -1589,106 +1687,14 @@ impl<'a, T> BitmapWindowMut<'a, T>
 where
     T: Pod,
 {
-    /// Creates an iterator over f32 scanlines. Padding is not included.
+    /// Creates an iterator over scanlines. Padding is not included.
     pub fn scanlines(&mut self) -> ScanlineIterMut<'_, T> {
         ScanlineIterMut::new(self.slice, &self.info, false).unwrap()
     }
 
-    /// Creates an iterator over f32 scanlines in reverse order. Padding is not included.
+    /// Creates an iterator over scanlines in reverse order. Padding is not included.
     pub fn scanlines_reverse(&mut self) -> ScanlineIterMut<'_, T> {
         ScanlineIterMut::new(self.slice, &self.info, true).unwrap()
-    }
-
-    pub fn try_cast_imgref<K>(&self) -> Result<ImgRef<'_, K>, FlowError>
-    where
-        K: rgb::Pod,
-    {
-        let buffer = FlowPixelBuffer::try_cast_from(self.slice, &self.info, false, false)
-            .map_err(|e| e.at(here!()))?;
-        Ok(ImgRef::new_stride(buffer.slice, buffer.w, buffer.h, buffer.t_stride))
-    }
-
-    pub fn row_mut_rgba(&mut self, index: u32) -> Option<&mut [rgb::Rgba<T>]> {
-        if self.info.pixel_layout() != PixelLayout::RGBA {
-            return None;
-        }
-        self.row_mut(index as usize).map(|r| bytemuck::cast_slice_mut::<T, rgb::Rgba<T>>(r))
-    }
-}
-
-pub trait BitmapRowAccess {
-    fn row_bgra8(&self, row_ix: usize, stride: usize) -> Option<&[BGRA8]>;
-    fn row_rgba8(&self, row_ix: usize, stride: usize) -> Option<&[RGBA8]>;
-    fn row_bgr8(&self, row_ix: usize, stride: usize) -> Option<&[BGR8]>;
-    fn row_rgb8(&self, row_ix: usize, stride: usize) -> Option<&[RGB8]>;
-    fn row_gray8(&self, row_ix: usize, stride: usize) -> Option<&[Gray<u8>]>;
-
-    fn row_mut_bgra8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [BGRA8]>;
-    fn row_mut_rgba8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [RGBA8]>;
-    fn row_mut_bgr8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [BGR8]>;
-    fn row_mut_rgb8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [RGB8]>;
-    fn row_mut_gray8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [Gray<u8>]>;
-}
-
-impl BitmapRowAccess for Vec<u8> {
-    fn row_bgra8(&self, row_ix: usize, stride: usize) -> Option<&[BGRA8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get(start..start.checked_add(stride)?)?;
-        try_cast_slice(row).ok()
-    }
-
-    fn row_rgba8(&self, row_ix: usize, stride: usize) -> Option<&[RGBA8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get(start..start.checked_add(stride)?)?;
-        try_cast_slice(row).ok()
-    }
-
-    fn row_bgr8(&self, row_ix: usize, stride: usize) -> Option<&[BGR8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get(start..start.checked_add(stride)?)?;
-        try_cast_slice(row).ok()
-    }
-
-    fn row_rgb8(&self, row_ix: usize, stride: usize) -> Option<&[RGB8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get(start..start.checked_add(stride)?)?;
-        try_cast_slice(row).ok()
-    }
-
-    fn row_gray8(&self, row_ix: usize, stride: usize) -> Option<&[Gray<u8>]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get(start..start.checked_add(stride)?)?;
-        try_cast_slice(row).ok()
-    }
-
-    fn row_mut_bgra8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [BGRA8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get_mut(start..start.checked_add(stride)?)?;
-        try_cast_slice_mut(row).ok()
-    }
-
-    fn row_mut_rgba8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [RGBA8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get_mut(start..start.checked_add(stride)?)?;
-        try_cast_slice_mut(row).ok()
-    }
-
-    fn row_mut_bgr8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [BGR8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get_mut(start..start.checked_add(stride)?)?;
-        try_cast_slice_mut(row).ok()
-    }
-
-    fn row_mut_rgb8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [RGB8]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get_mut(start..start.checked_add(stride)?)?;
-        try_cast_slice_mut(row).ok()
-    }
-
-    fn row_mut_gray8(&mut self, row_ix: usize, stride: usize) -> Option<&mut [Gray<u8>]> {
-        let start = row_ix.checked_mul(stride)?;
-        let row = self.get_mut(start..start.checked_add(stride)?)?;
-        try_cast_slice_mut(row).ok()
     }
 }
 #[test]
@@ -1784,4 +1790,242 @@ fn test_scanline_iterator_f32_reverse() {
     for scanline in window.scanlines() {
         assert_eq!(scanline.row.len(), scanline.w * scanline.t_per_pixel());
     }
+}
+
+#[test]
+fn test_pixelbuf_formats_and_f32_roundtrip() {
+    for &cs in &[ColorSpace::StandardRGB, ColorSpace::LinearRGB] {
+        for &(layout, alpha_premul, alpha_meaningful) in &[
+            (PixelLayout::RGBA, false, true),
+            (PixelLayout::RGBA, true, true),
+            (PixelLayout::RGBA, false, false),
+            (PixelLayout::RGB, false, false),
+            (PixelLayout::Gray, false, false),
+        ] {
+            let mut b_u8 = Bitmap::create_u8(
+                7,
+                5,
+                layout,
+                alpha_premul,
+                alpha_meaningful,
+                cs,
+                BitmapCompositing::ReplaceSelf,
+            )
+            .unwrap();
+            let info = b_u8.info();
+            assert_eq!((info.width(), info.height()), (7, 5));
+            assert_eq!(info.pixel_layout(), layout);
+            assert_eq!(info.color_space(), cs);
+            assert_eq!(info.alpha_meaningful(), alpha_meaningful);
+            assert_eq!(info.alpha_premultiplied(), alpha_premul && alpha_meaningful);
+            assert!(b_u8.get_window_u8().is_some());
+            assert!(b_u8.get_window_f32().is_none());
+
+            let mut b_f32 =
+                Bitmap::create_float(7, 5, layout, alpha_premul, alpha_meaningful, cs).unwrap();
+            let info_f = b_f32.info();
+            assert_eq!((info_f.width(), info_f.height()), (7, 5));
+            assert_eq!(info_f.pixel_layout(), layout);
+            assert_eq!(info_f.color_space(), cs);
+            assert_eq!(info_f.alpha_meaningful(), alpha_meaningful);
+            assert!(b_f32.get_window_f32().is_some());
+            assert!(b_f32.get_window_u8().is_none());
+            if layout == PixelLayout::RGBA {
+                assert!(b_f32.get_window_rgba_f32().is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn test_crop_is_zero_copy_and_validates_bounds() {
+    let mut b = Bitmap::create_u8(
+        8,
+        6,
+        PixelLayout::RGBA,
+        false,
+        true,
+        ColorSpace::StandardRGB,
+        BitmapCompositing::ReplaceSelf,
+    )
+    .unwrap();
+    {
+        let mut w = b.get_window_u8().unwrap();
+        for y in 0..6u32 {
+            for x in 0..8u32 {
+                let row = w.row_mut(y as usize).unwrap();
+                row[x as usize * 4..x as usize * 4 + 4]
+                    .copy_from_slice(&[x as u8, y as u8, 42, 255]);
+            }
+        }
+    }
+    let (orig_ptr, orig_stride) = {
+        let (s, stride) = b.pixel_buf().as_strided().unwrap();
+        (s.as_ptr(), stride)
+    };
+
+    // Invalid bounds must error without corrupting the bitmap.
+    assert!(b.crop(5, 0, 5, 4).is_err());
+    assert!(b.crop(0, 0, 9, 6).is_err());
+    assert!(!b.is_cropped());
+    assert_eq!((b.w(), b.h()), (8, 6));
+
+    b.crop(2, 1, 6, 4).unwrap();
+    assert!(b.is_cropped());
+    assert_eq!((b.w(), b.h()), (4, 3));
+    let (cropped_ptr, cropped_stride) = {
+        let (s, stride) = b.pixel_buf().as_strided().unwrap();
+        (s.as_ptr(), stride)
+    };
+    assert_eq!(cropped_stride, orig_stride);
+    assert_eq!(cropped_ptr as usize, orig_ptr as usize + orig_stride + 2 * 4);
+    assert_eq!(b.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(2, 1, 42, 255)));
+    assert_eq!(b.get_pixel_rgba32(3, 2), Some(rgb::RGBA8::new(5, 3, 42, 255)));
+}
+
+#[test]
+fn test_set_alpha_meaningful_relabels_in_place() {
+    let mut b = Bitmap::create_u8(
+        4,
+        4,
+        PixelLayout::RGBA,
+        false,
+        true,
+        ColorSpace::StandardRGB,
+        BitmapCompositing::ReplaceSelf,
+    )
+    .unwrap();
+    let ptr_before = b.pixel_buf().as_strided().unwrap().0.as_ptr();
+    assert!(b.info().alpha_meaningful());
+    assert_eq!(b.pixel_buf().format(), &ZenPixelFormat::RGBA8_SRGB);
+
+    b.set_alpha_meaningful(false);
+    assert!(!b.info().alpha_meaningful());
+    assert_eq!(b.pixel_buf().format(), &ZenPixelFormat::RGBX8_SRGB);
+    assert_eq!(b.pixel_buf().as_strided().unwrap().0.as_ptr(), ptr_before);
+
+    b.set_alpha_meaningful(true);
+    assert!(b.info().alpha_meaningful());
+    assert_eq!(b.pixel_buf().format(), &ZenPixelFormat::RGBA8_SRGB);
+    assert_eq!(b.pixel_buf().as_strided().unwrap().0.as_ptr(), ptr_before);
+}
+
+#[test]
+fn test_from_decoded_pixel_buf_zero_copy_and_fallbacks() {
+    // 1. RGBA8 -> zero-copy (exact same backing pointer)
+    let mut rgba_buf =
+        PixelBuf::new_raw_zeroed_aligned(4, 3, ZenPixelFormat::RGBA8_SRGB, RowAlign::Cache64)
+            .unwrap();
+    rgba_buf.as_strided_mut().unwrap().0[..4].copy_from_slice(&[10, 20, 30, 40]);
+    let orig_ptr = rgba_buf.as_strided().unwrap().0.as_ptr();
+    let mut bm = Bitmap::from_decoded_pixel_buf(rgba_buf, true).unwrap();
+    assert_eq!(bm.pixel_buf().as_strided().unwrap().0.as_ptr(), orig_ptr);
+    assert!(bm.info().alpha_meaningful());
+    assert_eq!(bm.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(10, 20, 30, 40)));
+
+    // 2. RGBX8 -> zero-copy with alpha_meaningful=false
+    let rgbx_buf =
+        PixelBuf::new_raw_zeroed_aligned(4, 3, ZenPixelFormat::RGBX8_SRGB, RowAlign::Cache64)
+            .unwrap();
+    let orig_ptr = rgbx_buf.as_strided().unwrap().0.as_ptr();
+    let bm = Bitmap::from_decoded_pixel_buf(rgbx_buf, false).unwrap();
+    assert_eq!(bm.pixel_buf().as_strided().unwrap().0.as_ptr(), orig_ptr);
+    assert!(!bm.info().alpha_meaningful());
+
+    // 3. CMYK8_INVERTED -> zero-copy passthrough
+    let cmyk_inv_fmt = ZenPixelFormat::new(
+        SampleLayout::CMYK8_INVERTED,
+        ZenColorSpace::cmyk(true, AlphaMode::None, None),
+    )
+    .unwrap();
+    let mut cmyk_inv_buf =
+        PixelBuf::new_raw_zeroed_aligned(2, 2, cmyk_inv_fmt, RowAlign::Cache64).unwrap();
+    cmyk_inv_buf.as_strided_mut().unwrap().0[..4].copy_from_slice(&[1, 2, 3, 4]);
+    let orig_ptr = cmyk_inv_buf.as_strided().unwrap().0.as_ptr();
+    let mut bm = Bitmap::from_decoded_pixel_buf(cmyk_inv_buf, false).unwrap();
+    assert_eq!(bm.pixel_buf().as_strided().unwrap().0.as_ptr(), orig_ptr);
+    assert_eq!(bm.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(1, 2, 3, 4)));
+
+    // 4. CMYK8 -> in-place inversion (same pointer, bytes inverted)
+    let cmyk_fmt = ZenPixelFormat::cmyk8(None).unwrap();
+    let mut cmyk_buf = PixelBuf::new_raw_zeroed_aligned(2, 2, cmyk_fmt, RowAlign::Cache64).unwrap();
+    cmyk_buf.as_strided_mut().unwrap().0[..4].copy_from_slice(&[10, 20, 30, 40]);
+    let orig_ptr = cmyk_buf.as_strided().unwrap().0.as_ptr();
+    let mut bm = Bitmap::from_decoded_pixel_buf(cmyk_buf, false).unwrap();
+    assert_eq!(bm.pixel_buf().as_strided().unwrap().0.as_ptr(), orig_ptr);
+    assert_eq!(bm.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(245, 235, 225, 215)));
+
+    // 5. BGRA8 -> in-place swizzle (same pointer, B<->R swapped)
+    let bgra_fmt = ZenPixelFormat::new(SampleLayout::BGRA8, ZenColorSpace::SRGB_ALPHA).unwrap();
+    let mut bgra_buf = PixelBuf::new_raw_zeroed_aligned(2, 2, bgra_fmt, RowAlign::Cache64).unwrap();
+    bgra_buf.as_strided_mut().unwrap().0[..4].copy_from_slice(&[30, 20, 10, 200]);
+    let orig_ptr = bgra_buf.as_strided().unwrap().0.as_ptr();
+    let mut bm = Bitmap::from_decoded_pixel_buf(bgra_buf, true).unwrap();
+    assert_eq!(bm.pixel_buf().as_strided().unwrap().0.as_ptr(), orig_ptr);
+    assert_eq!(bm.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(10, 20, 30, 200)));
+
+    // 6. RGB8 -> fallback expansion to RGBA with alpha=255
+    let mut rgb_buf =
+        PixelBuf::new_raw_zeroed_aligned(2, 1, ZenPixelFormat::RGB8_SRGB, RowAlign::Cache64)
+            .unwrap();
+    rgb_buf.as_strided_mut().unwrap().0[..6].copy_from_slice(&[11, 22, 33, 44, 55, 66]);
+    let mut bm = Bitmap::from_decoded_pixel_buf(rgb_buf, false).unwrap();
+    assert_eq!(bm.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(11, 22, 33, 255)));
+    assert_eq!(bm.get_pixel_rgba32(1, 0), Some(rgb::RGBA8::new(44, 55, 66, 255)));
+
+    // 7. GRAY8 -> fallback expansion to RGBA
+    let mut gray_buf =
+        PixelBuf::new_raw_zeroed_aligned(2, 1, ZenPixelFormat::GRAY8_SRGB, RowAlign::Cache64)
+            .unwrap();
+    gray_buf.as_strided_mut().unwrap().0[..2].copy_from_slice(&[77, 188]);
+    let mut bm = Bitmap::from_decoded_pixel_buf(gray_buf, false).unwrap();
+    assert_eq!(bm.get_pixel_rgba32(0, 0), Some(rgb::RGBA8::new(77, 77, 77, 255)));
+    assert_eq!(bm.get_pixel_rgba32(1, 0), Some(rgb::RGBA8::new(188, 188, 188, 255)));
+}
+
+#[test]
+fn test_dimension_validation_errors() {
+    let err = Bitmap::create_u8(
+        0,
+        10,
+        PixelLayout::RGBA,
+        false,
+        true,
+        ColorSpace::StandardRGB,
+        BitmapCompositing::ReplaceSelf,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+
+    let err = Bitmap::create_u8(
+        i32::MAX as u32 + 1,
+        1,
+        PixelLayout::RGBA,
+        false,
+        true,
+        ColorSpace::StandardRGB,
+        BitmapCompositing::ReplaceSelf,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+
+    let err = Bitmap::create_u8(
+        100_000,
+        100_000,
+        PixelLayout::RGBA,
+        false,
+        true,
+        ColorSpace::StandardRGB,
+        BitmapCompositing::ReplaceSelf,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+
+    let err = Bitmap::create_float(0, 10, PixelLayout::RGBA, false, true, ColorSpace::LinearRGB)
+        .err()
+        .unwrap();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
 }
