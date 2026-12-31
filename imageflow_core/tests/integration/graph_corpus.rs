@@ -10,18 +10,21 @@
 #![allow(dead_code)]
 
 use imageflow_types::{
-    Color, ColorFilterSrgb, ColorSrgb, CommandStringKind, CompositingMode, Constraint,
-    ConstraintGravity, ConstraintMode, Edge, EdgeKind, EncoderPreset, Execute001, Filter,
-    Framewise, Graph, Node, PixelFormat, PngBitDepth, ResampleHints, ResampleWhen,
-    RoundCornersMode, ScalingFloatspace, SharpenWhen, Watermark, WatermarkConstraintBox,
-    WatermarkConstraintMode,
+    AllowedFormats, BoolKeep, Color, ColorFilterSrgb, ColorSrgb, CommandStringKind,
+    CompositingMode, Constraint, ConstraintGravity, ConstraintMode, Edge, EdgeKind, EncoderHints,
+    EncoderPreset, Execute001, Filter, Framewise, GifEncoderHints, Graph, JpegEncoderHints,
+    JpegEncoderStyle, Node, OutputImageFormat, PixelFormat, PngBitDepth, PngEncoderHints,
+    PngEncoderStyle, QualityProfile, ResampleHints, ResampleWhen, RoundCornersMode,
+    ScalingFloatspace, SharpenWhen, Watermark, WatermarkConstraintBox, WatermarkConstraintMode,
+    WebpEncoderHints,
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use zenpixels::{PixelBuf, PixelFormat as ZenPixelFormat, PixelView, SampleLayout};
 use zensim::{PixelFormat as ZPixelFormat, StridedBytes, Zensim, ZensimProfile};
 
 // ============================================================================
-// Synthetic compositing-teasing fixtures
+// Synthetic compositing-teasing & encoder-matrix fixtures
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,6 +45,16 @@ pub enum FixtureId {
     TinyWatermarkBadgePng,
     /// 24x18 2-frame animated GIF with transparency and shifted colored shapes.
     Animated2FrameGif,
+    /// 96x64 opaque RGB PNG: smooth gradients, saturated chroma, diagonal edges, micro-texture.
+    EncPhotoRichPng,
+    /// 96x64 opaque JPEG (q=95 4:4:4) of `EncPhotoRichPng`: forces Bgr32 + lossless=false.
+    EncPhotoRichJpg,
+    /// 96x64 RGBA PNG: 8-step alpha ramp + dirty-RGB transparent bands + AA strokes + gradients.
+    EncAlphaMattePng,
+    /// 96x64 RGBA PNG: sharp flat UI blocks, 1px borders, grid/text-like strokes, badge corners.
+    EncUiGraphicsPng,
+    /// 96x64 opaque neutral grayscale RGB PNG: smooth ramp, step wedge, 1px hatch.
+    EncGrayscalePng,
 }
 
 impl FixtureId {
@@ -55,6 +68,30 @@ impl FixtureId {
             FixtureId::TrimWhitespaceAsymPng => (41, 27),
             FixtureId::TinyWatermarkBadgePng => (15, 11),
             FixtureId::Animated2FrameGif => (24, 18),
+            FixtureId::EncPhotoRichPng
+            | FixtureId::EncPhotoRichJpg
+            | FixtureId::EncAlphaMattePng
+            | FixtureId::EncUiGraphicsPng
+            | FixtureId::EncGrayscalePng => (96, 64),
+        }
+    }
+
+    /// Compact identifier used in `zensim-regress` `.checksums` `vs src:<name>` annotations.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            FixtureId::QuadRgbOpaquePng => "quad_png",
+            FixtureId::QuadRgbOpaqueJpg => "quad_jpg",
+            FixtureId::AlphaStressDirtyRgbPng => "alpha_dirty",
+            FixtureId::AlphaOverlayPerpPng => "alpha_perp",
+            FixtureId::CheckerLinearSrgbPng => "checker",
+            FixtureId::TrimWhitespaceAsymPng => "trim_asym",
+            FixtureId::TinyWatermarkBadgePng => "badge",
+            FixtureId::Animated2FrameGif => "anim_gif",
+            FixtureId::EncPhotoRichPng => "enc_photo_png",
+            FixtureId::EncPhotoRichJpg => "enc_photo_jpg",
+            FixtureId::EncAlphaMattePng => "enc_alpha",
+            FixtureId::EncUiGraphicsPng => "enc_ui",
+            FixtureId::EncGrayscalePng => "enc_gray",
         }
     }
 }
@@ -68,6 +105,11 @@ pub struct Fixtures {
     pub trim_whitespace_asym_png: Vec<u8>,
     pub tiny_watermark_badge_png: Vec<u8>,
     pub animated_2frame_gif: Vec<u8>,
+    pub enc_photo_rich_png: Vec<u8>,
+    pub enc_photo_rich_jpg: Vec<u8>,
+    pub enc_alpha_matte_png: Vec<u8>,
+    pub enc_ui_graphics_png: Vec<u8>,
+    pub enc_grayscale_png: Vec<u8>,
 }
 
 impl Fixtures {
@@ -86,7 +128,19 @@ impl Fixtures {
             FixtureId::TrimWhitespaceAsymPng => &self.trim_whitespace_asym_png,
             FixtureId::TinyWatermarkBadgePng => &self.tiny_watermark_badge_png,
             FixtureId::Animated2FrameGif => &self.animated_2frame_gif,
+            FixtureId::EncPhotoRichPng => &self.enc_photo_rich_png,
+            FixtureId::EncPhotoRichJpg => &self.enc_photo_rich_jpg,
+            FixtureId::EncAlphaMattePng => &self.enc_alpha_matte_png,
+            FixtureId::EncUiGraphicsPng => &self.enc_ui_graphics_png,
+            FixtureId::EncGrayscalePng => &self.enc_grayscale_png,
         }
+    }
+
+    /// Decode a fixture into normalized RGBA8 frames (used as the uncompressed
+    /// source reference when measuring `ssim2(src, encoded)`).
+    pub fn decoded_source(&self, id: FixtureId) -> Vec<DecodedFrame> {
+        decode_any_frames(self.bytes(id))
+            .unwrap_or_else(|e| panic!("decode fixture {id:?} failed: {e}"))
     }
 
     fn generate() -> Fixtures {
@@ -117,6 +171,24 @@ impl Fixtures {
 
         let animated_2frame_gif = gen_animated_2frame_gif();
 
+        let (enc_photo_rgb, pw, ph) = gen_enc_photo_rich_pixels();
+        let enc_photo_rich_png =
+            zenpng::encode_rgb8(pw, ph, &enc_photo_rgb).expect("encode enc_photo PNG").into_vec();
+        let enc_photo_rich_jpg = encode_jpeg_rgb(pw, ph, &enc_photo_rgb);
+
+        let (enc_alpha_rgba, eaw, eah) = gen_enc_alpha_matte_pixels();
+        let enc_alpha_matte_png = zenpng::encode_rgba8(eaw, eah, &enc_alpha_rgba)
+            .expect("encode enc_alpha PNG")
+            .into_vec();
+
+        let (enc_ui_rgba, euw, euh) = gen_enc_ui_graphics_pixels();
+        let enc_ui_graphics_png =
+            zenpng::encode_rgba8(euw, euh, &enc_ui_rgba).expect("encode enc_ui PNG").into_vec();
+
+        let (enc_gray_rgb, egw, egh) = gen_enc_grayscale_pixels();
+        let enc_grayscale_png =
+            zenpng::encode_rgb8(egw, egh, &enc_gray_rgb).expect("encode enc_gray PNG").into_vec();
+
         Fixtures {
             quad_rgb_opaque_png,
             quad_rgb_opaque_jpg,
@@ -126,8 +198,172 @@ impl Fixtures {
             trim_whitespace_asym_png,
             tiny_watermark_badge_png,
             animated_2frame_gif,
+            enc_photo_rich_png,
+            enc_photo_rich_jpg,
+            enc_alpha_matte_png,
+            enc_ui_graphics_png,
+            enc_grayscale_png,
         }
     }
+}
+
+/// 96x64 opaque RGB: smooth radial/linear gradients, saturated non-primaries,
+/// diagonal anti-aliased edges, micro-texture patch, and low-contrast shadow ramp.
+fn gen_enc_photo_rich_pixels() -> (Vec<u8>, u32, u32) {
+    let (w, h) = (96u32, 64u32);
+    let mut buf = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let fx = x as f32 / (w - 1) as f32;
+            let fy = y as f32 / (h - 1) as f32;
+            let dx = fx - 0.35;
+            let dy = fy - 0.45;
+            let dist = (dx * dx + dy * dy).sqrt();
+
+            let mut r = (30.0 + 210.0 * (1.0 - dist * 1.1).clamp(0.0, 1.0) + 18.0 * fx) as i32;
+            let mut g = (25.0 + 180.0 * fy + 40.0 * (fx * std::f32::consts::PI * 2.0).sin()) as i32;
+            let mut b = (200.0 * (1.0 - fy) + 45.0 * (dist * 10.0).cos()) as i32;
+
+            // High-frequency fine texture patch in top-right (teases chroma subsampling & DCT)
+            if (62..92).contains(&x) && (4..28).contains(&y) {
+                let wave = (((x * 3 + y * 5) % 7) as i32 - 3) * 26;
+                r = 165 + wave;
+                g = 75 - wave / 2;
+                b = 110 + (((x ^ y) & 3) as i32) * 32;
+            }
+            // Diagonal crisp color boundary (teases ringing & 4:2:0 chroma bleed)
+            if (x as i32 - y as i32 * 3 / 2).abs() <= 1 && y >= 24 {
+                r = 248;
+                g = 42;
+                b = 18;
+            }
+            // Low-contrast shadow ramp along bottom-left (teases quantization banding)
+            if x < 44 && y >= 48 {
+                let v = (12 + (x * 48) / 44) as i32;
+                r = v;
+                g = v + 3;
+                b = v + 7;
+            }
+
+            let i = ((y * w + x) * 3) as usize;
+            buf[i] = r.clamp(0, 255) as u8;
+            buf[i + 1] = g.clamp(0, 255) as u8;
+            buf[i + 2] = b.clamp(0, 255) as u8;
+        }
+    }
+    (buf, w, h)
+}
+
+/// 96x64 RGBA: 8-step alpha ramp, dirty-RGB transparent zones, AA diagonal strokes,
+/// and smooth semi-transparent color gradient.
+fn gen_enc_alpha_matte_pixels() -> (Vec<u8>, u32, u32) {
+    let (w, h) = (96u32, 64u32);
+    let alphas: [u8; 8] = [0, 1, 17, 64, 128, 191, 254, 255];
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let band = ((x as usize) * alphas.len()) / (w as usize);
+            let mut a = alphas[band.min(alphas.len() - 1)];
+            let px = if a == 0 {
+                // Dirty RGB under alpha==0 catches missing premultiplication on matte/lossy encoders
+                if (x + y) % 2 == 0 {
+                    [255, 0, 255, 0]
+                } else {
+                    [0, 255, 0, 0]
+                }
+            } else if (36..56).contains(&x) && (20..44).contains(&y) {
+                // Inner transparent hole with dirty cyan RGB
+                [0, 255, 255, 0]
+            } else {
+                let r = ((x * 240) / (w - 1)) as u8;
+                let g = (230u32.saturating_sub((y * 210) / (h - 1))) as u8;
+                let b = (((x + y) * 190) / (w + h - 2) + 40).min(255) as u8;
+                // Anti-aliased diagonal stroke
+                if (x as i32 - y as i32).abs() <= 2 {
+                    a = a.saturating_add(40);
+                }
+                [r, g, b, a]
+            };
+            let i = ((y * w + x) * 4) as usize;
+            buf[i..i + 4].copy_from_slice(&px);
+        }
+    }
+    (buf, w, h)
+}
+
+/// 96x64 RGBA: sharp UI panels, 1px borders, thin grid/glyph strokes, transparent corners.
+fn gen_enc_ui_graphics_pixels() -> (Vec<u8>, u32, u32) {
+    let (w, h) = (96u32, 64u32);
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let corner_cut = (x < 6 && y < 6 && x + y < 6)
+                || (x >= w - 6 && y < 6 && (w - 1 - x) + y < 6)
+                || (x < 6 && y >= h - 6 && x + (h - 1 - y) < 6)
+                || (x >= w - 6 && y >= h - 6 && (w - 1 - x) + (h - 1 - y) < 6);
+            let px = if corner_cut {
+                [255, 0, 255, 0]
+            } else if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                [28, 36, 48, 255]
+            } else if y < 14 {
+                // Header bar with 1px white glyph-like ticks
+                if (4..=9).contains(&y)
+                    && (x % 6 == 2 || (y == 6 && x % 6 == 3))
+                    && (8..70).contains(&x)
+                {
+                    [255, 255, 255, 255]
+                } else {
+                    [34, 96, 210, 255]
+                }
+            } else if (8..44).contains(&x) && (20..56).contains(&y) {
+                // Warm card with 1px border and crisp grid lines
+                if x == 8 || x == 43 || y == 20 || y == 55 {
+                    [180, 70, 20, 255]
+                } else if x % 8 == 0 || y % 8 == 0 {
+                    [240, 200, 120, 255]
+                } else {
+                    [252, 244, 224, 255]
+                }
+            } else if (52..88).contains(&x) && (20..56).contains(&y) {
+                // Semi-transparent teal pill over dark grid
+                if (x + y) % 5 == 0 {
+                    [20, 220, 180, 180]
+                } else {
+                    [18, 120, 140, 220]
+                }
+            } else {
+                [242, 244, 248, 255]
+            };
+            let i = ((y * w + x) * 4) as usize;
+            buf[i..i + 4].copy_from_slice(&px);
+        }
+    }
+    (buf, w, h)
+}
+
+/// 96x64 opaque neutral grayscale RGB: smooth ramp + 8-step wedge + 1px hatch.
+fn gen_enc_grayscale_pixels() -> (Vec<u8>, u32, u32) {
+    let (w, h) = (96u32, 64u32);
+    let mut buf = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let v = if y < 24 {
+                ((x * 255) / (w - 1)) as u8
+            } else if y < 44 {
+                let step = (x * 8) / w;
+                ((step * 255) / 7) as u8
+            } else if (x + y) % 2 == 0 {
+                220
+            } else {
+                40
+            };
+            let i = ((y * w + x) * 3) as usize;
+            buf[i] = v;
+            buf[i + 1] = v;
+            buf[i + 2] = v;
+        }
+    }
+    (buf, w, h)
 }
 
 fn encode_jpeg_rgb(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
@@ -397,9 +633,95 @@ pub struct FrameDiff {
     pub total_pixels: usize,
     pub zero_alpha_rgb_diffs: usize,
     pub zensim_score: f64,
+    pub ssim2_score: f64,
 }
 
-/// Decode PNG, GIF (all frames), JPEG, or WebP output bytes into normalized RGBA8 frames.
+fn pixelbuf_to_decoded_frame(buf: PixelBuf, label: &str) -> Result<DecodedFrame, String> {
+    let w = buf.width();
+    let h = buf.height();
+    let layout = buf.format().layout();
+    let raw = buf
+        .as_view()
+        .to_contiguous_bytes()
+        .map_err(|e| format!("{label} contiguous bytes: {e}"))?;
+    let rgba = match layout {
+        SampleLayout::RGBA8 => raw.into_owned(),
+        SampleLayout::RGBX8 => {
+            let mut out = raw.into_owned();
+            for px in out.as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+            out
+        }
+        SampleLayout::BGRA8 => {
+            let mut out = Vec::with_capacity(raw.len());
+            for px in raw.as_chunks::<4>().0 {
+                out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+            out
+        }
+        SampleLayout::BGRX8 => {
+            let mut out = Vec::with_capacity(raw.len());
+            for px in raw.as_chunks::<4>().0 {
+                out.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            }
+            out
+        }
+        SampleLayout::RGB8 => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for px in raw.as_chunks::<3>().0 {
+                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+            out
+        }
+        SampleLayout::BGR8 => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for px in raw.as_chunks::<3>().0 {
+                out.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            }
+            out
+        }
+        SampleLayout::GRAY8 => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for &g in raw.as_ref() {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        SampleLayout::GRAYA8 => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for px in raw.as_chunks::<2>().0 {
+                out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+            out
+        }
+        other => return Err(format!("{label}: unsupported decoded layout {other:?}")),
+    };
+    Ok(DecodedFrame { w, h, rgba })
+}
+
+/// Identify the encoded output format extension from magic bytes.
+pub fn output_format_ext(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else if bytes.starts_with(b"\xFF\xD8\xFF") {
+        "jpg"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "webp"
+    } else if bytes.starts_with(&[0xFF, 0x0A])
+        || bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' '])
+    {
+        "jxl"
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        "avif"
+    } else {
+        "bin"
+    }
+}
+
+/// Decode PNG, GIF (all frames), JPEG, WebP, AVIF, or JXL output bytes into normalized RGBA8 frames.
 pub fn decode_any_frames(bytes: &[u8]) -> Result<Vec<DecodedFrame>, String> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let img = zenpng::decode_rgba8(bytes).map_err(|e| format!("zenpng decode: {e}"))?;
@@ -463,13 +785,34 @@ pub fn decode_any_frames(bytes: &[u8]) -> Result<Vec<DecodedFrame>, String> {
             .map_err(|e| format!("webp contiguous: {e}"))?
             .into_owned();
         Ok(vec![DecodedFrame { w, h, rgba }])
+    } else if bytes.starts_with(&[0xFF, 0x0A])
+        || bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' '])
+    {
+        let out = zenjxl::decode(bytes, None, &[ZenPixelFormat::RGBA8_SRGB])
+            .map_err(|e| format!("zenjxl decode: {e}"))?;
+        Ok(vec![pixelbuf_to_decoded_frame(out.pixels, "zenjxl")?])
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let buf = zenavif::decode(bytes).map_err(|e| format!("zenavif decode: {e}"))?;
+        Ok(vec![pixelbuf_to_decoded_frame(buf, "zenavif")?])
     } else {
         let prefix = &bytes[..bytes.len().min(12)];
         Err(format!("unrecognized output format (len={}, prefix={prefix:02X?})", bytes.len()))
     }
 }
 
-/// Canonical 32-hex-char XXH3-128 hash over `(w, h, rgba)` with RGB zeroed where `alpha == 0`.
+/// Canonicalize a frame's RGBA bytes by zeroing invisible RGB where `alpha == 0`.
+pub fn canonicalize_rgba(frame: &DecodedFrame) -> Vec<u8> {
+    let mut out = frame.rgba.clone();
+    for px in out.as_chunks_mut::<4>().0 {
+        if px[3] == 0 {
+            px[0..3].fill(0);
+        }
+    }
+    out
+}
+
+/// Canonical `xxh3:<32-hex>` ID over `(w, h, rgba)` with RGB zeroed where `alpha == 0`,
+/// formatted for `zensim_regress::ChecksumManager`.
 pub fn canonical_frame_hash(frame: &DecodedFrame) -> String {
     let mut buf = Vec::with_capacity(8 + frame.rgba.len());
     buf.extend_from_slice(&frame.w.to_le_bytes());
@@ -481,7 +824,33 @@ pub fn canonical_frame_hash(frame: &DecodedFrame) -> String {
             buf.extend_from_slice(px);
         }
     }
-    format!("{:032x}", zenhash::xxh3_128(&buf))
+    format!("xxh3:{:032x}", zenhash::xxh3_128(&buf))
+}
+
+/// Compute SSIMULACRA2 (`fast-ssim2`) between two decoded RGBA8 frames (canonicalizing
+/// invisible RGB under `alpha == 0`). Returns `100.0` for exact matches and `0.0` on
+/// mismatched dimensions.
+pub fn compute_frame_ssim2(reference: &DecodedFrame, distorted: &DecodedFrame) -> f64 {
+    if (reference.w, reference.h) != (distorted.w, distorted.h) {
+        return 0.0;
+    }
+    let ref_norm = canonicalize_rgba(reference);
+    let dist_norm = canonicalize_rgba(distorted);
+    if ref_norm == dist_norm {
+        return 100.0;
+    }
+    compute_ssim2_normalized(&ref_norm, &dist_norm, reference.w, reference.h)
+}
+
+fn compute_ssim2_normalized(ref_norm: &[u8], dist_norm: &[u8], w: u32, h: u32) -> f64 {
+    let stride = (w as usize) * 4;
+    let Ok(ref_view) = PixelView::new(ref_norm, w, h, stride, ZenPixelFormat::RGBA8_SRGB) else {
+        return 0.0;
+    };
+    let Ok(dist_view) = PixelView::new(dist_norm, w, h, stride, ZenPixelFormat::RGBA8_SRGB) else {
+        return 0.0;
+    };
+    fast_ssim2::compute_ssimulacra2(&ref_view, &dist_view).unwrap_or(0.0)
 }
 
 /// Compare two decoded frames (ignoring invisible RGB under `alpha == 0` when both are transparent).
@@ -496,6 +865,7 @@ pub fn compare_frames(expected: &DecodedFrame, actual: &DecodedFrame) -> FrameDi
             total_pixels: (expected.w * expected.h) as usize,
             zero_alpha_rgb_diffs: 0,
             zensim_score: 0.0,
+            ssim2_score: 0.0,
         };
     }
 
@@ -506,7 +876,7 @@ pub fn compare_frames(expected: &DecodedFrame, actual: &DecodedFrame) -> FrameDi
     let mut differing = 0usize;
     let mut zero_alpha_rgb_diffs = 0usize;
 
-    // Canonicalize alpha==0 RGB to 0 for fair zensim comparison too
+    // Canonicalize alpha==0 RGB to 0 for fair zensim & ssim2 comparison too
     let mut exp_norm = expected.rgba.clone();
     let mut act_norm = actual.rgba.clone();
     for (ep, ap) in
@@ -563,6 +933,11 @@ pub fn compare_frames(expected: &DecodedFrame, actual: &DecodedFrame) -> FrameDi
     } else {
         (100.0 - f64::from(max_delta) * 100.0 / 255.0).max(0.0)
     };
+    let ssim2_score = if differing == 0 {
+        100.0
+    } else {
+        compute_ssim2_normalized(&exp_norm, &act_norm, expected.w, expected.h)
+    };
 
     FrameDiff {
         dims_match: true,
@@ -573,11 +948,12 @@ pub fn compare_frames(expected: &DecodedFrame, actual: &DecodedFrame) -> FrameDi
         total_pixels: w * h,
         zero_alpha_rgb_diffs,
         zensim_score,
+        ssim2_score,
     }
 }
 
 // ============================================================================
-// GraphCase definition and 5-layer corpus builder
+// GraphCase definition and 6-layer corpus builder
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -592,6 +968,8 @@ pub enum CaseCategory {
     DagOwnership,
     /// Seeded deterministic random DAGs & CommandString pipelines.
     RandomDag,
+    /// Comprehensive encoder preset/parameter × input matrix (Layer 6).
+    EncoderMatrix,
     /// Invalid graphs expected to fail cleanly with non-200 HTTP status.
     ExpectedError,
 }
@@ -616,6 +994,90 @@ impl GraphCase {
             framewise: self.framewise.clone(),
         };
         serde_json::to_vec(&req).expect("serialize Execute001")
+    }
+
+    /// Expected non-200 HTTP status for `CaseCategory::ExpectedError` cases.
+    pub fn expected_http_status(&self) -> Option<i64> {
+        if self.category != CaseCategory::ExpectedError {
+            return None;
+        }
+        if self.name == "l3_err_draw_image_missing_canvas" {
+            Some(500)
+        } else {
+            Some(400)
+        }
+    }
+
+    /// Encoder family bucket for Layer 6 (`CaseCategory::EncoderMatrix`) reporting.
+    pub fn encoder_family(&self) -> Option<&'static str> {
+        if self.category != CaseCategory::EncoderMatrix {
+            return None;
+        }
+        let n = self.name.as_str();
+        if n.starts_with("l6_libjpeg_turbo_") {
+            Some("libjpeg_turbo")
+        } else if n.starts_with("l6_mozjpeg_") {
+            Some("mozjpeg")
+        } else if n.starts_with("l6_libpng_") {
+            Some("libpng")
+        } else if n.starts_with("l6_lodepng_") {
+            Some("lodepng")
+        } else if n.starts_with("l6_pngquant_") {
+            Some("pngquant")
+        } else if n.starts_with("l6_webp_lossy_") {
+            Some("webp_lossy")
+        } else if n.starts_with("l6_webp_lossless_") {
+            Some("webp_lossless")
+        } else if n.starts_with("l6_gif_") {
+            Some("gif")
+        } else if n.starts_with("l6_format_jpeg_") {
+            Some("format_jpeg")
+        } else if n.starts_with("l6_format_png_") {
+            Some("format_png")
+        } else if n.starts_with("l6_format_webp_") {
+            Some("format_webp")
+        } else if n.starts_with("l6_format_gif_") {
+            Some("format_gif")
+        } else if n.starts_with("l6_format_avif_") {
+            Some("format_avif")
+        } else if n.starts_with("l6_format_jxl_") {
+            Some("format_jxl")
+        } else if n.starts_with("l6_format_keep_") {
+            Some("format_keep")
+        } else if n.starts_with("l6_auto_") {
+            Some("auto")
+        } else if n.starts_with("l6_cmd_") {
+            Some("cmd_encoder")
+        } else {
+            Some("other")
+        }
+    }
+
+    /// True if a Layer 6 encoder case is strictly lossless (no alpha stripping, no matte).
+    pub fn is_lossless_encoder(&self) -> bool {
+        if self.category != CaseCategory::EncoderMatrix {
+            return false;
+        }
+        let n = self.name.as_str();
+        n.starts_with("l6_libpng_")
+            || n.starts_with("l6_lodepng_")
+            || n.starts_with("l6_webp_lossless_")
+            || n.starts_with("l6_format_png_lossless_true_")
+            || n.starts_with("l6_format_png_libpng_")
+            || n.starts_with("l6_format_png_lodepng_")
+            || n.starts_with("l6_format_webp_lossless_true_")
+            || n.starts_with("l6_format_webp_lossless_hint_")
+            || n.starts_with("l6_format_avif_lossless_")
+            || n.starts_with("l6_format_jxl_lossless_")
+            || n.starts_with("l6_cmd_png_lossless_")
+            || n.starts_with("l6_cmd_png_libpng_")
+            || n.starts_with("l6_cmd_webp_lossless_")
+            || n.starts_with("l6_cmd_jxl_lossless_")
+    }
+
+    /// True for formats added in HEAD that pinned v2.3.1-rc01 / v2.2.0-rc01 did not ship encoders for.
+    pub fn is_head_only_format(&self) -> bool {
+        self.name.contains("_avif_") || self.name.contains("_jxl_")
     }
 }
 
@@ -662,13 +1124,35 @@ fn graph_from(nodes_list: Vec<(i32, Node)>, edges: Vec<(i32, i32, EdgeKind)>) ->
     Framewise::Graph(Graph { nodes, edges })
 }
 
+pub fn build_graph_core_cases() -> Vec<GraphCase> {
+    let mut cases = Vec::with_capacity(260);
+    build_layer1_compositing_matrix(&mut cases);
+    build_layer2_server_command_strings(&mut cases);
+    build_layer3_dag_topology_and_errors(&mut cases);
+    build_layer5_nonsensical_and_graph_stress(&mut cases);
+    cases
+}
+
+pub fn build_graph_random_cases() -> Vec<GraphCase> {
+    let mut cases = Vec::with_capacity(210);
+    build_layer4_random_dags(&mut cases);
+    cases
+}
+
+pub fn build_encoder_matrix_cases() -> Vec<GraphCase> {
+    let mut cases = Vec::with_capacity(220);
+    build_layer6_encoder_params_x_inputs(&mut cases);
+    cases
+}
+
 pub fn build_all_cases() -> Vec<GraphCase> {
-    let mut cases = Vec::with_capacity(500);
+    let mut cases = Vec::with_capacity(700);
     build_layer1_compositing_matrix(&mut cases);
     build_layer2_server_command_strings(&mut cases);
     build_layer3_dag_topology_and_errors(&mut cases);
     build_layer4_random_dags(&mut cases);
     build_layer5_nonsensical_and_graph_stress(&mut cases);
+    build_layer6_encoder_params_x_inputs(&mut cases);
     cases
 }
 
@@ -4066,4 +4550,998 @@ fn build_layer5_nonsensical_and_graph_stress(out: &mut Vec<GraphCase>) {
         ]),
         supports_raw_capture: false,
     });
+}
+
+// ============================================================================
+// Layer 6: Comprehensive Encoder Parameters x Representative Inputs matrix
+// ============================================================================
+
+fn push_enc_case(out: &mut Vec<GraphCase>, name: String, fix: FixtureId, preset: EncoderPreset) {
+    out.push(GraphCase {
+        name,
+        category: CaseCategory::EncoderMatrix,
+        inputs: vec![(0, fix)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![
+            Node::Decode { io_id: 0, commands: None },
+            Node::Encode { io_id: 1, preset },
+        ]),
+        supports_raw_capture: false,
+    });
+}
+
+fn push_enc_cmd_case(out: &mut Vec<GraphCase>, name: String, fix: FixtureId, query: &str) {
+    out.push(GraphCase {
+        name,
+        category: CaseCategory::EncoderMatrix,
+        inputs: vec![(0, fix)],
+        output_ids: vec![1],
+        framewise: Framewise::Steps(vec![Node::CommandString {
+            kind: CommandStringKind::ImageResizer4,
+            value: query.to_owned(),
+            decode: Some(0),
+            encode: Some(1),
+            watermarks: None,
+        }]),
+        supports_raw_capture: false,
+    });
+}
+
+fn build_layer6_encoder_params_x_inputs(out: &mut Vec<GraphCase>) {
+    let core3: [(&str, FixtureId); 3] = [
+        ("photo", FixtureId::EncPhotoRichPng),
+        ("alpha", FixtureId::EncAlphaMattePng),
+        ("ui", FixtureId::EncUiGraphicsPng),
+    ];
+    let core4: [(&str, FixtureId); 4] = [
+        ("photo", FixtureId::EncPhotoRichPng),
+        ("alpha", FixtureId::EncAlphaMattePng),
+        ("ui", FixtureId::EncUiGraphicsPng),
+        ("gray", FixtureId::EncGrayscalePng),
+    ];
+
+    // 6A. LibjpegTurbo (quality x progressive x optimize_huffman x matte x defaults)
+    let ljt_presets: Vec<(&str, EncoderPreset)> = vec![
+        (
+            "q30_base_nohuff",
+            EncoderPreset::LibjpegTurbo {
+                quality: Some(30),
+                progressive: Some(false),
+                optimize_huffman_coding: Some(false),
+                matte: None,
+            },
+        ),
+        (
+            "q75_base_huff",
+            EncoderPreset::LibjpegTurbo {
+                quality: Some(75),
+                progressive: Some(false),
+                optimize_huffman_coding: Some(true),
+                matte: None,
+            },
+        ),
+        (
+            "q90_prog_huff",
+            EncoderPreset::LibjpegTurbo {
+                quality: Some(90),
+                progressive: Some(true),
+                optimize_huffman_coding: Some(true),
+                matte: None,
+            },
+        ),
+        (
+            "q100_base_huff",
+            EncoderPreset::LibjpegTurbo {
+                quality: Some(100),
+                progressive: Some(false),
+                optimize_huffman_coding: Some(true),
+                matte: None,
+            },
+        ),
+        (
+            "q85_matte_magenta",
+            EncoderPreset::LibjpegTurbo {
+                quality: Some(85),
+                progressive: Some(true),
+                optimize_huffman_coding: Some(true),
+                matte: Some(hex_color("FF20A0FF")),
+            },
+        ),
+        (
+            "default",
+            EncoderPreset::LibjpegTurbo {
+                quality: None,
+                progressive: None,
+                optimize_huffman_coding: None,
+                matte: None,
+            },
+        ),
+    ];
+    for (p_name, preset) in &ljt_presets {
+        for &(in_name, fix) in &core3 {
+            push_enc_case(out, format!("l6_libjpeg_turbo_{p_name}_{in_name}"), fix, preset.clone());
+        }
+    }
+    push_enc_case(
+        out,
+        "l6_libjpeg_turbo_q90_prog_huff_gray".to_owned(),
+        FixtureId::EncGrayscalePng,
+        ljt_presets[2].1.clone(),
+    );
+
+    // 6B. Mozjpeg (quality x progressive x matte x defaults)
+    let moz_presets: Vec<(&str, EncoderPreset)> = vec![
+        (
+            "q40_base",
+            EncoderPreset::Mozjpeg { quality: Some(40), progressive: Some(false), matte: None },
+        ),
+        (
+            "q80_prog",
+            EncoderPreset::Mozjpeg { quality: Some(80), progressive: Some(true), matte: None },
+        ),
+        (
+            "q95_prog",
+            EncoderPreset::Mozjpeg { quality: Some(95), progressive: Some(true), matte: None },
+        ),
+        (
+            "q85_matte_navy",
+            EncoderPreset::Mozjpeg {
+                quality: Some(85),
+                progressive: Some(true),
+                matte: Some(hex_color("104080FF")),
+            },
+        ),
+        ("default", EncoderPreset::Mozjpeg { quality: None, progressive: None, matte: None }),
+    ];
+    for (p_name, preset) in &moz_presets {
+        for &(in_name, fix) in &core3 {
+            push_enc_case(out, format!("l6_mozjpeg_{p_name}_{in_name}"), fix, preset.clone());
+        }
+    }
+    push_enc_case(
+        out,
+        "l6_mozjpeg_q80_prog_gray".to_owned(),
+        FixtureId::EncGrayscalePng,
+        moz_presets[1].1.clone(),
+    );
+
+    // 6C. Libpng (depth Png32/Png24/None x matte x zlib_compression)
+    let libpng_presets: Vec<(&str, EncoderPreset)> = vec![
+        (
+            "png32_z1",
+            EncoderPreset::Libpng {
+                depth: Some(PngBitDepth::Png32),
+                matte: None,
+                zlib_compression: Some(1),
+            },
+        ),
+        (
+            "png32_z9",
+            EncoderPreset::Libpng {
+                depth: Some(PngBitDepth::Png32),
+                matte: None,
+                zlib_compression: Some(9),
+            },
+        ),
+        (
+            "png24_z6",
+            EncoderPreset::Libpng {
+                depth: Some(PngBitDepth::Png24),
+                matte: None,
+                zlib_compression: Some(6),
+            },
+        ),
+        (
+            "png24_matte_orange",
+            EncoderPreset::Libpng {
+                depth: Some(PngBitDepth::Png24),
+                matte: Some(hex_color("FF8020FF")),
+                zlib_compression: Some(6),
+            },
+        ),
+        ("default", EncoderPreset::Libpng { depth: None, matte: None, zlib_compression: None }),
+    ];
+    for (p_name, preset) in &libpng_presets {
+        for &(in_name, fix) in &core3 {
+            push_enc_case(out, format!("l6_libpng_{p_name}_{in_name}"), fix, preset.clone());
+        }
+    }
+    push_enc_case(
+        out,
+        "l6_libpng_png32_z1_jpg".to_owned(),
+        FixtureId::EncPhotoRichJpg,
+        libpng_presets[0].1.clone(),
+    );
+
+    // 6D. Lodepng (maximum_deflate false/true/None)
+    for (p_name, max_deflate) in [("fast", Some(false)), ("max", Some(true)), ("default", None)] {
+        for &(in_name, fix) in &core4 {
+            push_enc_case(
+                out,
+                format!("l6_lodepng_{p_name}_{in_name}"),
+                fix,
+                EncoderPreset::Lodepng { maximum_deflate: max_deflate },
+            );
+        }
+    }
+
+    // 6E. Pngquant (quality x minimum_quality x speed x maximum_deflate)
+    let pq_presets: Vec<(&str, EncoderPreset)> = vec![
+        (
+            "q60_min30_s10",
+            EncoderPreset::Pngquant {
+                quality: Some(60),
+                minimum_quality: Some(30),
+                speed: Some(10),
+                maximum_deflate: Some(false),
+            },
+        ),
+        (
+            "q85_min50_s4",
+            EncoderPreset::Pngquant {
+                quality: Some(85),
+                minimum_quality: Some(50),
+                speed: Some(4),
+                maximum_deflate: Some(false),
+            },
+        ),
+        (
+            "q100_min80_s1_max",
+            EncoderPreset::Pngquant {
+                quality: Some(100),
+                minimum_quality: Some(80),
+                speed: Some(1),
+                maximum_deflate: Some(true),
+            },
+        ),
+        (
+            "default",
+            EncoderPreset::Pngquant {
+                quality: None,
+                minimum_quality: None,
+                speed: None,
+                maximum_deflate: None,
+            },
+        ),
+    ];
+    for (p_name, preset) in &pq_presets {
+        for &(in_name, fix) in &core3 {
+            push_enc_case(out, format!("l6_pngquant_{p_name}_{in_name}"), fix, preset.clone());
+        }
+    }
+
+    // 6F. WebPLossy & WebPLossless
+    for (q_name, q) in [("q30", 30.0f32), ("q75", 75.0), ("q95", 95.0)] {
+        for &(in_name, fix) in &core4 {
+            push_enc_case(
+                out,
+                format!("l6_webp_lossy_{q_name}_{in_name}"),
+                fix,
+                EncoderPreset::WebPLossy { quality: q },
+            );
+        }
+    }
+    for &(in_name, fix) in &core4 {
+        push_enc_case(out, format!("l6_webp_lossless_{in_name}"), fix, EncoderPreset::WebPLossless);
+    }
+
+    // 6G. Gif (still + animated)
+    for &(in_name, fix) in &[
+        ("photo", FixtureId::EncPhotoRichPng),
+        ("alpha", FixtureId::EncAlphaMattePng),
+        ("ui", FixtureId::EncUiGraphicsPng),
+        ("anim_gif", FixtureId::Animated2FrameGif),
+    ] {
+        push_enc_case(out, format!("l6_gif_{in_name}"), fix, EncoderPreset::Gif);
+    }
+
+    // 6H. EncoderPreset::Format x EncoderHints x QualityProfile x BoolKeep x matte x AllowedFormats
+    let empty_hints = EncoderHints { webp: None, jpeg: None, png: None, gif: None };
+
+    // Format::Jpeg styles + quality_profile + dpr + progressive override + matte
+    let fmt_jpeg_specs: Vec<(&str, FixtureId, EncoderPreset)> = vec![
+        (
+            "style_default_q80_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    jpeg: Some(JpegEncoderHints {
+                        quality: Some(80.0),
+                        progressive: Some(true),
+                        mimic: Some(JpegEncoderStyle::Default),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "style_mozjpeg_q80_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    jpeg: Some(JpegEncoderHints {
+                        quality: Some(80.0),
+                        progressive: Some(true),
+                        mimic: Some(JpegEncoderStyle::Mozjpeg),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "style_jpegli_q80_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    jpeg: Some(JpegEncoderHints {
+                        quality: Some(80.0),
+                        progressive: Some(true),
+                        mimic: Some(JpegEncoderStyle::Jpegli),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "style_ljt_q80_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    jpeg: Some(JpegEncoderHints {
+                        quality: Some(80.0),
+                        progressive: Some(false),
+                        mimic: Some(JpegEncoderStyle::LibjpegTurbo),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "allow_noprog_override_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::jpeg(Some(false), None)),
+                encoder_hints: Some(EncoderHints {
+                    jpeg: Some(JpegEncoderHints {
+                        quality: Some(85.0),
+                        progressive: Some(true),
+                        mimic: Some(JpegEncoderStyle::Mozjpeg),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "qp_low_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: Some(QualityProfile::Low),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "qp_good_dpr1_5_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: Some(QualityProfile::Good),
+                quality_profile_dpr: Some(1.5),
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "qp_high_alpha_matte",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpeg,
+                quality_profile: Some(QualityProfile::High),
+                quality_profile_dpr: None,
+                matte: Some(hex_color("2060A0FF")),
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "qp_pct65_ui",
+            FixtureId::EncUiGraphicsPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jpg,
+                quality_profile: Some(QualityProfile::Percent(65.0)),
+                quality_profile_dpr: Some(2.0),
+                matte: Some(hex_color("FFFFFFFF")),
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+    ];
+    for (suffix, fix, preset) in fmt_jpeg_specs {
+        push_enc_case(out, format!("l6_format_jpeg_{suffix}"), fix, preset);
+    }
+
+    // Format::Png styles + lossless BoolKeep + quality_profile + matte
+    let fmt_png_specs: Vec<(&str, FixtureId, EncoderPreset)> = vec![
+        (
+            "lossless_true_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::True),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "libpng_max_ui",
+            FixtureId::EncUiGraphicsPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    png: Some(PngEncoderHints {
+                        quality: None,
+                        min_quality: None,
+                        quantization_speed: None,
+                        mimic: Some(PngEncoderStyle::Libpng),
+                        hint_max_deflate: Some(true),
+                        lossless: None,
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "lodepng_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    png: Some(PngEncoderHints {
+                        quality: None,
+                        min_quality: None,
+                        quantization_speed: None,
+                        mimic: Some(PngEncoderStyle::Lodepng),
+                        hint_max_deflate: Some(false),
+                        lossless: Some(BoolKeep::True),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "pngquant_q75_min40_s4_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::False),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    png: Some(PngEncoderHints {
+                        quality: Some(75.0),
+                        min_quality: Some(40.0),
+                        quantization_speed: Some(4),
+                        mimic: Some(PngEncoderStyle::Pngquant),
+                        hint_max_deflate: Some(true),
+                        lossless: Some(BoolKeep::False),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "qp_good_ui",
+            FixtureId::EncUiGraphicsPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: Some(QualityProfile::Good),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "qp_medium_alpha_matte",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: Some(QualityProfile::Medium),
+                quality_profile_dpr: None,
+                matte: Some(hex_color("304050FF")),
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "lossless_keep_jpg",
+            FixtureId::EncPhotoRichJpg,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Png,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::Keep),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    png: Some(PngEncoderHints {
+                        quality: Some(80.0),
+                        min_quality: Some(50.0),
+                        quantization_speed: Some(4),
+                        mimic: Some(PngEncoderStyle::Default),
+                        hint_max_deflate: None,
+                        lossless: Some(BoolKeep::Keep),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+    ];
+    for (suffix, fix, preset) in fmt_png_specs {
+        push_enc_case(out, format!("l6_format_png_{suffix}"), fix, preset);
+    }
+
+    // Format::Webp lossless/lossy/hints/quality_profile/matte
+    let fmt_webp_specs: Vec<(&str, FixtureId, EncoderPreset)> = vec![
+        (
+            "lossless_true_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::True),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "lossless_hint_ui",
+            FixtureId::EncUiGraphicsPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    webp: Some(WebpEncoderHints { quality: None, lossless: Some(BoolKeep::True) }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "lossy_q50_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::False),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    webp: Some(WebpEncoderHints {
+                        quality: Some(50.0),
+                        lossless: Some(BoolKeep::False),
+                    }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "lossy_q85_alpha_matte",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: Some(hex_color("401080FF")),
+                lossless: Some(BoolKeep::False),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints {
+                    webp: Some(WebpEncoderHints { quality: Some(85.0), lossless: None }),
+                    ..empty_hints
+                }),
+            },
+        ),
+        (
+            "qp_good_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: Some(QualityProfile::Good),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "qp_high_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: Some(QualityProfile::High),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+        (
+            "lossless_keep_jpg",
+            FixtureId::EncPhotoRichJpg,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Webp,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::Keep),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        ),
+    ];
+    for (suffix, fix, preset) in fmt_webp_specs {
+        push_enc_case(out, format!("l6_format_webp_{suffix}"), fix, preset);
+    }
+
+    // Format::Gif & Format::Keep
+    for &(in_name, fix) in &[
+        ("alpha", FixtureId::EncAlphaMattePng),
+        ("ui", FixtureId::EncUiGraphicsPng),
+        ("anim_gif", FixtureId::Animated2FrameGif),
+    ] {
+        push_enc_case(
+            out,
+            format!("l6_format_gif_{in_name}"),
+            fix,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Gif,
+                quality_profile: None,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: Some(EncoderHints { gif: Some(GifEncoderHints {}), ..empty_hints }),
+            },
+        );
+    }
+    for &(in_name, fix) in &[
+        ("png", FixtureId::EncPhotoRichPng),
+        ("jpg", FixtureId::EncPhotoRichJpg),
+        ("anim_gif", FixtureId::Animated2FrameGif),
+    ] {
+        push_enc_case(
+            out,
+            format!("l6_format_keep_{in_name}"),
+            fix,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Keep,
+                quality_profile: Some(QualityProfile::High),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        );
+    }
+
+    // Format::Avif & Format::Jxl (HEAD zen-codecs modern formats)
+    for (qp_name, qp, lossless) in [
+        ("qp_medium", Some(QualityProfile::Medium), None),
+        ("qp_good", Some(QualityProfile::Good), None),
+        ("qp_high", Some(QualityProfile::High), None),
+    ] {
+        for &(in_name, fix) in &core3 {
+            push_enc_case(
+                out,
+                format!("l6_format_avif_{qp_name}_{in_name}"),
+                fix,
+                EncoderPreset::Format {
+                    format: OutputImageFormat::Avif,
+                    quality_profile: qp,
+                    quality_profile_dpr: None,
+                    matte: None,
+                    lossless,
+                    allow: Some(AllowedFormats::all()),
+                    encoder_hints: None,
+                },
+            );
+            push_enc_case(
+                out,
+                format!("l6_format_jxl_{qp_name}_{in_name}"),
+                fix,
+                EncoderPreset::Format {
+                    format: OutputImageFormat::Jxl,
+                    quality_profile: qp,
+                    quality_profile_dpr: None,
+                    matte: None,
+                    lossless,
+                    allow: Some(AllowedFormats::all()),
+                    encoder_hints: None,
+                },
+            );
+        }
+    }
+    push_enc_case(
+        out,
+        "l6_format_avif_matte_alpha".to_owned(),
+        FixtureId::EncAlphaMattePng,
+        EncoderPreset::Format {
+            format: OutputImageFormat::Avif,
+            quality_profile: Some(QualityProfile::Good),
+            quality_profile_dpr: None,
+            matte: Some(hex_color("105090FF")),
+            lossless: None,
+            allow: Some(AllowedFormats::all()),
+            encoder_hints: None,
+        },
+    );
+    for &(in_name, fix) in
+        &[("photo", FixtureId::EncPhotoRichPng), ("alpha", FixtureId::EncAlphaMattePng)]
+    {
+        push_enc_case(
+            out,
+            format!("l6_format_jxl_lossless_{in_name}"),
+            fix,
+            EncoderPreset::Format {
+                format: OutputImageFormat::Jxl,
+                quality_profile: Some(QualityProfile::Lossless),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::True),
+                allow: Some(AllowedFormats::all()),
+                encoder_hints: None,
+            },
+        );
+    }
+
+    // 6I. EncoderPreset::Auto (QualityProfile x AllowedFormats x BoolKeep x dpr x inputs)
+    let auto_specs: Vec<(&str, FixtureId, EncoderPreset)> = vec![
+        (
+            "lowest_websafe_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Lowest,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::web_safe()),
+            },
+        ),
+        (
+            "low_modern_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Low,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::modern_web_safe()),
+            },
+        ),
+        (
+            "medlow_modern_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::MediumLow,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::modern_web_safe()),
+            },
+        ),
+        (
+            "medium_websafe_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Medium,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::web_safe()),
+            },
+        ),
+        (
+            "good_modern_dpr2_photo",
+            FixtureId::EncPhotoRichPng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Good,
+                quality_profile_dpr: Some(2.0),
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::modern_web_safe()),
+            },
+        ),
+        (
+            "high_websafe_jpg",
+            FixtureId::EncPhotoRichJpg,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::High,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::Keep),
+                allow: Some(AllowedFormats::web_safe()),
+            },
+        ),
+        (
+            "highest_modern_ui",
+            FixtureId::EncUiGraphicsPng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Highest,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::modern_web_safe()),
+            },
+        ),
+        (
+            "lossless_modern_alpha",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Lossless,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::True),
+                allow: Some(AllowedFormats::modern_web_safe()),
+            },
+        ),
+        (
+            "pct72_png_only_ui",
+            FixtureId::EncUiGraphicsPng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Percent(72.0),
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: Some(BoolKeep::False),
+                allow: Some(AllowedFormats::png()),
+            },
+        ),
+        (
+            "good_jpeg_only_alpha_matte",
+            FixtureId::EncAlphaMattePng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Good,
+                quality_profile_dpr: None,
+                matte: Some(hex_color("E0F0FFFF")),
+                lossless: None,
+                allow: Some(AllowedFormats::jpeg(Some(true), None)),
+            },
+        ),
+        (
+            "good_webp_only_gray",
+            FixtureId::EncGrayscalePng,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::Good,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::webp()),
+            },
+        ),
+        (
+            "high_websafe_anim_gif",
+            FixtureId::Animated2FrameGif,
+            EncoderPreset::Auto {
+                quality_profile: QualityProfile::High,
+                quality_profile_dpr: None,
+                matte: None,
+                lossless: None,
+                allow: Some(AllowedFormats::web_safe()),
+            },
+        ),
+    ];
+    for (suffix, fix, preset) in auto_specs {
+        push_enc_case(out, format!("l6_auto_{suffix}"), fix, preset);
+    }
+
+    // 6J. RIAPI CommandString encoder parameters x inputs
+    let cmd_enc_specs: Vec<(&str, FixtureId, &str)> = vec![
+        ("jpg_q40_photo", FixtureId::EncPhotoRichPng, "format=jpg&quality=40"),
+        (
+            "jpg_q90_prog_photo",
+            FixtureId::EncPhotoRichPng,
+            "format=jpg&quality=90&jpg.progressive=true",
+        ),
+        ("jpg_jpegli_q80_photo", FixtureId::EncPhotoRichPng, "format=jpg&jpeg.li=true&quality=80"),
+        ("jpg_bgcolor_alpha", FixtureId::EncAlphaMattePng, "format=jpg&quality=85&bgcolor=204080"),
+        (
+            "png_quant_q75_s4_alpha",
+            FixtureId::EncAlphaMattePng,
+            "format=png&png.quality=75&png.min_quality=40&png.speed=4",
+        ),
+        (
+            "png_libpng_max_ui",
+            FixtureId::EncUiGraphicsPng,
+            "format=png&png.libpng=true&png.max_deflate=true",
+        ),
+        (
+            "png_lossy_q60_photo",
+            FixtureId::EncPhotoRichPng,
+            "format=png&png.lossless=false&png.quality=60",
+        ),
+        ("png_lossless_alpha", FixtureId::EncAlphaMattePng, "format=png&lossless=true"),
+        ("webp_q60_photo", FixtureId::EncPhotoRichPng, "format=webp&webp.quality=60"),
+        ("webp_lossless_alpha", FixtureId::EncAlphaMattePng, "format=webp&webp.lossless=true"),
+        (
+            "webp_q85_bgcolor_alpha",
+            FixtureId::EncAlphaMattePng,
+            "format=webp&quality=85&bgcolor=FF0088",
+        ),
+        ("gif_ui", FixtureId::EncUiGraphicsPng, "format=gif"),
+        ("avif_qp_good_photo", FixtureId::EncPhotoRichPng, "format=avif&qp=good"),
+        ("jxl_qp_high_photo", FixtureId::EncPhotoRichPng, "format=jxl&qp=high"),
+        ("jxl_lossless_alpha", FixtureId::EncAlphaMattePng, "format=jxl&lossless=true"),
+        ("qp_low_webp_photo", FixtureId::EncPhotoRichPng, "qp=low&accept.webp=true"),
+        (
+            "qp_good_dpr2_webp_alpha",
+            FixtureId::EncAlphaMattePng,
+            "qp=good&qp.dpr=2&accept.webp=true",
+        ),
+        ("qp_high_keep_jpg", FixtureId::EncPhotoRichJpg, "qp=high&lossless=keep"),
+    ];
+    for (suffix, fix, query) in cmd_enc_specs {
+        push_enc_cmd_case(out, format!("l6_cmd_{suffix}"), fix, query);
+    }
 }

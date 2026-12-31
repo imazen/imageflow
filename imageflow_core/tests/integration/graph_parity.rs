@@ -1,35 +1,41 @@
-//! Pre-refactor Pure safe-Rust graph & compositing parity suite.
+//! Pre-refactor Pure safe-Rust graph, compositing, and encoder-matrix parity suite
+//! backed by `zensim-regress` (`ChecksumManager` + `visuals/*.checksums`) using
+//! `zenhash::xxh3_128` pixel hashes.
 //!
-//! Covers all 5 layers from `graph_corpus`:
+//! Covers all 6 layers from `graph_corpus`:
 //! 1. Exhaustive `BitmapCompositing` & `DrawImageExact` state-transition matrix
 //! 2. Imageflow Server `CommandString` (RIAPI ir4) pairwise matrix (watermarks, trim, pad, GIF)
 //! 3. Multi-branch DAG topology, fan-out ownership, pyramids, diamonds, & invalid-graph errors
 //! 4. 200 seeded deterministic random DAGs & `CommandString` pipelines
 //! 5. Nonsensical, self-cancelling, no-op-collapsing, dead-branch, multi-pass `InvalidateGraph`,
 //!    6-way `MutProtect`, and invalid-topology/cycle stress tests
+//! 6. Comprehensive encoder preset/parameter × representative input matrix (JPEG, PNG, Pngquant,
+//!    WebP, GIF, AVIF, JXL, `Format`, `Auto`, `CommandString`)
 //!
-//! Also verifies `CaptureBitmapKey` raw in-memory pixels match lossless PNG output 0-LSB,
-//! verifies 0-LSB algebraic equivalence between complex/nonsensical graphs and their canonical
-//! simplified equivalents, and locks canonical per-frame XXH3-128 pixel hashes in
-//! `graph_parity.snapshots` (set `UPDATE_GRAPH_SNAPSHOTS=1` to intentionally regenerate snapshots).
+//! Checksums live in three `zensim-regress` module files under `tests/integration/visuals/`:
+//! - `graph_core.checksums` (Layers 1, 2, 3, 5)
+//! - `graph_random.checksums` (Layer 4)
+//! - `encoder_matrix.checksums` (Layer 6)
+//!
+//! Regenerate baselines intentionally with `CREATE_BASELINES=1` (or `UPDATE_GRAPH_SNAPSHOTS=1`).
 
 #![cfg(feature = "zen-codecs")]
 
-use crate::common::test_init;
+use crate::common::{create_baselines_mode, global_manager, test_init};
 use crate::graph_corpus::{
-    build_all_cases, build_equivalence_pairs, canonical_frame_hash, compare_frames,
-    decode_any_frames, CaseCategory, DecodedFrame, Fixtures, GraphCase,
+    build_all_cases, build_encoder_matrix_cases, build_equivalence_pairs, build_graph_core_cases,
+    build_graph_random_cases, canonical_frame_hash, canonicalize_rgba, compare_frames,
+    decode_any_frames, output_format_ext, CaseCategory, DecodedFrame, FixtureId, Fixtures,
+    GraphCase,
 };
 use imageflow_core::Context;
 use imageflow_types::{Edge, EdgeKind, Execute001, Framewise, Node};
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
-
-const SNAPSHOT_REL_PATH: &str = "tests/integration/graph_parity.snapshots";
-
-fn snapshot_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(SNAPSHOT_REL_PATH)
-}
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use zensim::{PixelFormat as ZPixelFormat, StridedBytes};
+use zensim_regress::arch::detect_arch_tag;
+use zensim_regress::checksums::{CheckResult, ChecksumEntry, ChecksumsFile};
+use zensim_regress::petname::memorable_name;
+use zensim_regress::Tolerance;
 
 type ExecResult = Result<Vec<(i32, Vec<u8>)>, (i64, String)>;
 
@@ -128,54 +134,27 @@ fn attach_capture_before_encode(framewise: &Framewise, capture_id: i32) -> Optio
     }
 }
 
-fn load_snapshots() -> BTreeMap<String, String> {
-    let path = snapshot_path();
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return BTreeMap::new();
-    };
-    let mut map = BTreeMap::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some((key, val)) = trimmed.split_once(' ') {
-            map.insert(key.to_owned(), val.trim().to_owned());
-        }
-    }
-    map
+fn update_baselines_enabled() -> bool {
+    create_baselines_mode()
+        || std::env::var("UPDATE_GRAPH_SNAPSHOTS").is_ok_and(|v| v == "1" || v == "true")
 }
 
-fn write_snapshots(entries: &BTreeMap<String, String>) {
-    let path = snapshot_path();
-    let mut out = String::new();
-    out.push_str("# Deterministic pixel-exact graph & compositing parity snapshots.\n");
-    out.push_str(
-        "# Format: <case_name>[#<out_id>][@f<frame>] <WxH> <xxh3_128_hex>[|<alt_tier_hex>...] | ERR:<http>\n",
-    );
-    out.push_str("# Regenerate intentionally with UPDATE_GRAPH_SNAPSHOTS=1.\n");
-    for (k, v) in entries {
-        out.push_str(k);
-        out.push(' ');
-        out.push_str(v);
-        out.push('\n');
+fn tolerance_for_case(case: &GraphCase) -> Tolerance {
+    match case.category {
+        CaseCategory::ExactPixels => Tolerance::exact(),
+        CaseCategory::EncoderMatrix if case.is_lossless_encoder() => Tolerance::exact(),
+        _ => Tolerance::off_by_one(),
     }
-    std::fs::write(&path, out).expect("write graph_parity.snapshots");
 }
 
-/// Checks whether an actual snapshot value (`<WxH> <hash>` or `ERR:<http>`) matches
-/// the expected entry, allowing `|`-separated SIMD-tier hashes for identical `<WxH>`.
-fn snapshot_value_matches(expected: &str, actual: &str) -> bool {
-    if expected == actual {
-        return true;
+fn detail_key(case: &GraphCase, out_id: i32, frame_idx: usize, frame_count: usize) -> String {
+    if case.output_ids.len() == 1 && frame_count == 1 {
+        case.name.clone()
+    } else if frame_count == 1 {
+        format!("{}#{}", case.name, out_id)
+    } else {
+        format!("{}#{}@f{}", case.name, out_id, frame_idx)
     }
-    let Some((exp_dims, exp_hashes)) = expected.split_once(' ') else {
-        return false;
-    };
-    let Some((act_dims, act_hash)) = actual.split_once(' ') else {
-        return false;
-    };
-    exp_dims == act_dims && exp_hashes.split('|').any(|h| h == act_hash)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -189,34 +168,58 @@ impl Drop for SimdTierReset {
     }
 }
 
-struct SnapshotPassResult {
-    entries: BTreeMap<String, String>,
-    frames: BTreeMap<String, DecodedFrame>,
-    failures: Vec<String>,
-    ok_count: usize,
-    err_count: usize,
+struct RenderedEntry {
+    frame: DecodedFrame,
+    norm_rgba: Vec<u8>,
+    hash: String,
+    tolerance: Tolerance,
+    encoded_ext: &'static str,
+    encoded_bytes: usize,
+    encoded_hash_64: u64,
+    /// `(fixture_short_name, ssim2_vs_src, zensim_vs_src, max_vis_delta_vs_src)`
+    /// populated for single-input cases whose decoded output dimensions match the source fixture.
+    source_delta: Option<(&'static str, f64, f64, u8)>,
 }
 
-fn run_snapshot_pass(
+fn render_module_pass(
     cases: &[GraphCase],
-    expected: Option<&BTreeMap<String, String>>,
-    keep_frames: bool,
-) -> SnapshotPassResult {
-    let mut entries: BTreeMap<String, String> = BTreeMap::new();
-    let mut frames_out: BTreeMap<String, DecodedFrame> = BTreeMap::new();
-    let mut failures: Vec<String> = Vec::new();
-    let mut ok_count = 0usize;
-    let mut err_count = 0usize;
+    compute_source_delta: bool,
+) -> (BTreeMap<String, RenderedEntry>, usize, usize) {
+    let mut rendered = BTreeMap::new();
+    let mut ok_cases = 0usize;
+    let mut err_cases = 0usize;
+    let mut decoded_sources: HashMap<FixtureId, Vec<DecodedFrame>> = HashMap::new();
+    let fixtures = Fixtures::global();
 
     for case in cases {
         match run_case_via_core_json(case) {
             Ok(outputs) => {
-                if case.category == CaseCategory::ExpectedError {
-                    failures.push(format!("{}: expected error, got HTTP 200", case.name));
-                    continue;
-                }
-                ok_count += 1;
+                assert_ne!(
+                    case.category,
+                    CaseCategory::ExpectedError,
+                    "{}: expected error {:?}, got HTTP 200",
+                    case.name,
+                    case.expected_http_status()
+                );
+                ok_cases += 1;
+                let tol = tolerance_for_case(case);
+                let single_input_fix: Option<FixtureId> =
+                    if compute_source_delta && case.inputs.len() == 1 {
+                        Some(case.inputs[0].1)
+                    } else {
+                        None
+                    };
+                let src_frames_opt: Option<&[DecodedFrame]> = single_input_fix.map(|fid| {
+                    decoded_sources
+                        .entry(fid)
+                        .or_insert_with(|| fixtures.decoded_source(fid))
+                        .as_slice()
+                });
+
                 for (out_id, bytes) in outputs {
+                    let encoded_ext = output_format_ext(&bytes);
+                    let encoded_bytes = bytes.len();
+                    let encoded_hash_64 = zenhash::xxh3_64(&bytes);
                     let frames = decode_any_frames(&bytes).unwrap_or_else(|e| {
                         panic!("{}: failed to decode output io_id={out_id}: {e}", case.name)
                     });
@@ -227,83 +230,106 @@ fn run_snapshot_pass(
                     );
                     let frame_count = frames.len();
                     for (fi, frame) in frames.into_iter().enumerate() {
-                        let key = if case.output_ids.len() == 1 && frame_count == 1 {
-                            case.name.clone()
-                        } else if frame_count == 1 {
-                            format!("{}#{}", case.name, out_id)
+                        let detail = detail_key(case, out_id, fi, frame_count);
+                        let hash = canonical_frame_hash(&frame);
+                        let norm_rgba = canonicalize_rgba(&frame);
+                        let source_delta = if let (Some(fid), Some(src_frames)) =
+                            (single_input_fix, src_frames_opt)
+                            && let Some(sf) = src_frames.get(fi)
+                            && (sf.w, sf.h) == (frame.w, frame.h)
+                        {
+                            let d = compare_frames(sf, &frame);
+                            Some((fid.short_name(), d.ssim2_score, d.zensim_score, d.max_vis_delta))
                         } else {
-                            format!("{}#{}@f{}", case.name, out_id, fi)
+                            None
                         };
-                        let val =
-                            format!("{}x{} {}", frame.w, frame.h, canonical_frame_hash(&frame));
-                        if let Some(exp_map) = expected {
-                            match exp_map.get(&key) {
-                                Some(exp) if snapshot_value_matches(exp, &val) => {}
-                                Some(exp) => failures.push(format!(
-                                    "{key}: pixel hash mismatch! expected `{exp}`, got `{val}`"
-                                )),
-                                None => failures.push(format!(
-                                    "{key}: missing snapshot entry (actual `{val}`)"
-                                )),
-                            }
-                        }
-                        if keep_frames {
-                            frames_out.insert(key.clone(), frame);
-                        }
-                        entries.insert(key, val);
+                        rendered.insert(
+                            detail,
+                            RenderedEntry {
+                                frame,
+                                norm_rgba,
+                                hash,
+                                tolerance: tol.clone(),
+                                encoded_ext,
+                                encoded_bytes,
+                                encoded_hash_64,
+                                source_delta,
+                            },
+                        );
                     }
                 }
             }
             Err((status, body)) => {
-                if case.category != CaseCategory::ExpectedError {
-                    failures.push(format!("{}: unexpected HTTP {status}: {body}", case.name));
-                    continue;
-                }
-                err_count += 1;
-                let val = format!("ERR:{status}");
-                if let Some(exp_map) = expected {
-                    match exp_map.get(&case.name) {
-                        Some(exp) if exp == &val => {}
-                        Some(exp) => failures
-                            .push(format!("{}: expected error `{exp}`, got `{val}`", case.name)),
-                        None => failures.push(format!(
-                            "{}: missing error snapshot entry (actual `{val}`)",
-                            case.name
-                        )),
-                    }
-                }
-                entries.insert(case.name.clone(), val);
+                let expected = case
+                    .expected_http_status()
+                    .unwrap_or_else(|| panic!("{}: unexpected HTTP {status}: {body}", case.name));
+                assert_eq!(
+                    status, expected,
+                    "{}: expected HTTP {expected}, got HTTP {status}: {body}",
+                    case.name
+                );
+                err_cases += 1;
             }
         }
     }
 
-    SnapshotPassResult { entries, frames: frames_out, failures, ok_count, err_count }
+    (rendered, ok_cases, err_cases)
 }
 
-#[test]
-fn test_graph_and_compositing_full_parity_snapshots() {
-    test_init();
-    let cases = build_all_cases();
-    assert!(cases.len() >= 300, "expected >=300 graph parity cases, got {}", cases.len());
+fn current_git_short_sha() -> String {
+    std::process::Command::new("git")
+        .args(["rev-parse", "--short=8", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dev".to_owned())
+}
 
-    let update = std::env::var("UPDATE_GRAPH_SNAPSHOTS").ok().as_deref() == Some("1");
-    let expected = load_snapshots();
-    if !update && expected.is_empty() {
-        panic!(
-            "Missing snapshot file {}; run with UPDATE_GRAPH_SNAPSHOTS=1 to generate",
-            snapshot_path().display()
-        );
-    }
+/// Run a corpus module through `zensim-regress` (`ChecksumManager` + `visuals/<module>.checksums`).
+fn run_zensim_regress_module(module: &str, test_fn: &str, cases: &[GraphCase]) {
+    let manager = global_manager();
+    let update = update_baselines_enabled();
 
-    let mut pass1 = run_snapshot_pass(&cases, if update { None } else { Some(&expected) }, update);
+    let (primary, ok_cases, err_cases) = render_module_pass(cases, update);
 
     if update {
-        assert!(
-            pass1.failures.is_empty(),
-            "Failures while generating snapshots:\n{}",
-            pass1.failures.join("\n")
-        );
+        let arch = detect_arch_tag().to_owned();
+        let commit = current_git_short_sha();
+        let mut file = ChecksumsFile::new(module);
+        let mut primary_names: HashMap<String, String> = HashMap::with_capacity(primary.len());
 
+        for (detail, entry) in &primary {
+            let name_hash = memorable_name(&entry.hash);
+            let section = file.get_or_create_section(test_fn, detail);
+            section.tolerance = Some(entry.tolerance.clone());
+            let mut entry_rec =
+                ChecksumEntry::human_verified(name_hash.clone(), arch.clone(), commit.clone());
+            entry_rec.tolerance_note = Some(format!(
+                "{} {}B enc:{:016x}",
+                entry.encoded_ext, entry.encoded_bytes, entry.encoded_hash_64
+            ));
+            if let Some((src_name, s2, zs, max_vis)) = entry.source_delta {
+                entry_rec.vs_ref = Some(format!("src:{src_name}"));
+                entry_rec.diff_summary = Some(format!("(s2:{s2:.2} zs:{zs:.2} d:{max_vis})"));
+            }
+            section.entries.push(entry_rec);
+            primary_names.insert(detail.clone(), name_hash);
+
+            let src = StridedBytes::try_new(
+                &entry.norm_rgba,
+                entry.frame.w as usize,
+                entry.frame.h as usize,
+                (entry.frame.w as usize) * 4,
+                ZPixelFormat::Srgb8Rgba,
+            )
+            .expect("StridedBytes");
+            manager.save_reference_if_missing(module, test_fn, detail, &src);
+        }
+
+        // Pre-populate <=1 LSB cross-tier entries (non-AVX2 / SSE2) on x86_64 so ARM64
+        // and 32-bit x86 CI runners get instant `CheckResult::Match` without S3 lookups.
         #[cfg(target_arch = "x86_64")]
         {
             let _reset_guard = SimdTierReset;
@@ -316,80 +342,161 @@ fn test_graph_and_compositing_full_parity_snapshots() {
                     archmage::X64V3Token::dangerously_disable_token_process_wide(true).is_ok()
                 };
                 if !disable_ok {
-                    eprintln!("Skipping {tier_label} snapshot pass: token is compile-time enabled");
                     continue;
                 }
-                let alt_pass = run_snapshot_pass(&cases, None, true);
-                assert!(
-                    alt_pass.failures.is_empty(),
-                    "Failures in {tier_label} snapshot pass:\n{}",
-                    alt_pass.failures.join("\n")
-                );
-                for (key, alt_val) in &alt_pass.entries {
-                    let cur_val =
-                        pass1.entries.get_mut(key).expect("missing key from primary pass");
-                    if snapshot_value_matches(cur_val, alt_val) {
+                let (alt_rendered, _, _) = render_module_pass(cases, false);
+                for (detail, alt_entry) in &alt_rendered {
+                    let base = &primary[detail];
+                    if alt_entry.hash == base.hash {
                         continue;
                     }
-                    let (cur_dims, _) = cur_val
-                        .split_once(' ')
-                        .unwrap_or_else(|| panic!("{key}: error entry diverged on {tier_label}"));
-                    let (alt_dims, alt_hash) = alt_val
-                        .split_once(' ')
-                        .unwrap_or_else(|| panic!("{key}: error entry diverged on {tier_label}"));
-                    assert_eq!(
-                        cur_dims, alt_dims,
-                        "{key}: dimension mismatch on {tier_label}: {cur_dims} vs {alt_dims}"
-                    );
-                    let base_frame = &pass1.frames[key];
-                    let alt_frame = &alt_pass.frames[key];
-                    let diff = compare_frames(base_frame, alt_frame);
+                    let alt_name = memorable_name(&alt_entry.hash);
+                    let section = file.get_or_create_section(test_fn, detail);
+                    if section.find_by_name_hash(&alt_name).is_some() {
+                        continue;
+                    }
+                    let diff = compare_frames(&base.frame, &alt_entry.frame);
                     assert!(
                         diff.dims_match && diff.max_vis_delta <= 1,
-                        "{key}: {tier_label} diverged beyond 1-LSB rounding vs full SIMD! diff={diff:?}"
+                        "{module}/{detail}: {tier_label} diverged beyond 1-LSB rounding vs full SIMD! diff={diff:?}"
                     );
-                    cur_val.push('|');
-                    cur_val.push_str(alt_hash);
+                    let vs_ref = primary_names[detail].clone();
+                    section.entries.push(ChecksumEntry::auto_accepted(
+                        alt_name,
+                        "x86_64-sse2".to_owned(),
+                        commit.clone(),
+                        "off-by-one".to_owned(),
+                        vs_ref,
+                        format!(
+                            "(vis:{} max_ch:{:?} zs:{:.2})",
+                            diff.max_vis_delta, diff.max_ch_delta, diff.zensim_score
+                        ),
+                    ));
                     merged_variants += 1;
                 }
             }
-            eprintln!("Merged {merged_variants} cross-tier (<=1 LSB) alternate snapshot hashes");
+            eprintln!(
+                "{module}.checksums: merged {merged_variants} cross-tier (<=1 LSB) alternate entries"
+            );
         }
 
-        write_snapshots(&pass1.entries);
+        let formatted = file.format();
+        let reparsed = ChecksumsFile::parse(&formatted);
+        assert_eq!(
+            reparsed.format(),
+            formatted,
+            "{module}.checksums failed lossless ChecksumsFile parse/format round-trip!"
+        );
+
+        let path = manager.module_path(module);
+        file.write_to(&path).expect("write zensim-regress .checksums file");
         eprintln!(
-            "Wrote {} snapshot entries ({} ok cases, {} expected-error cases) to {}",
-            pass1.entries.len(),
-            pass1.ok_count,
-            pass1.err_count,
-            snapshot_path().display()
+            "Wrote {} sections ({ok_cases} ok cases, {err_cases} expected-error cases) to {}",
+            primary.len(),
+            path.display()
         );
         return;
     }
 
-    // Check for stale entries removed from corpus
-    for key in expected.keys() {
-        if !pass1.entries.contains_key(key) {
-            pass1
-                .failures
-                .push(format!("{key}: stale snapshot entry no longer produced by corpus"));
+    let path = manager.module_path(module);
+    assert!(
+        path.exists(),
+        "Missing zensim-regress baseline {}; run with CREATE_BASELINES=1 to generate",
+        path.display()
+    );
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut matched_exact = 0usize;
+    let mut matched_tol = 0usize;
+
+    for (detail, entry) in &primary {
+        let src = StridedBytes::try_new(
+            &entry.norm_rgba,
+            entry.frame.w as usize,
+            entry.frame.h as usize,
+            (entry.frame.w as usize) * 4,
+            ZPixelFormat::Srgb8Rgba,
+        )
+        .expect("StridedBytes");
+        match manager.check_hash_with_image(
+            module,
+            test_fn,
+            detail,
+            &entry.hash,
+            &src,
+            Some(&entry.tolerance),
+        ) {
+            Ok(CheckResult::Match { .. }) => {
+                matched_exact += 1;
+                manager.save_reference_if_missing(module, test_fn, detail, &src);
+            }
+            Ok(CheckResult::WithinTolerance { .. }) => {
+                matched_tol += 1;
+            }
+            Ok(CheckResult::NoBaseline { .. }) => {
+                failures.push(format!(
+                    "{detail}: missing baseline in {module}.checksums (run CREATE_BASELINES=1)"
+                ));
+            }
+            Ok(res @ CheckResult::Failed { .. }) => {
+                failures.push(format!("{detail}: {res}"));
+            }
+            Ok(other) => {
+                failures.push(format!("{detail}: unexpected CheckResult: {other:?}"));
+            }
+            Err(e) => {
+                failures.push(format!("{detail}: zensim-regress error: {e}"));
+            }
+        }
+    }
+
+    // Check for stale sections left behind in the `.checksums` file
+    let existing = ChecksumsFile::read_from(&path).expect("read .checksums for stale check");
+    let produced: BTreeSet<&str> = primary.keys().map(String::as_str).collect();
+    for (sec_test, sec_detail) in existing.section_names() {
+        if sec_test == test_fn && !produced.contains(sec_detail) {
+            failures.push(format!(
+                "{sec_detail}: stale section in {module}.checksums no longer produced by corpus"
+            ));
         }
     }
 
     assert!(
-        pass1.failures.is_empty(),
-        "Graph parity snapshot failures ({} / {} entries):\n{}",
-        pass1.failures.len(),
-        pass1.entries.len(),
-        pass1.failures.into_iter().take(40).collect::<Vec<_>>().join("\n")
+        failures.is_empty(),
+        "zensim-regress failures in {module}.checksums ({} / {} sections):\n{}",
+        failures.len(),
+        primary.len(),
+        failures.into_iter().take(40).collect::<Vec<_>>().join("\n")
     );
     eprintln!(
-        "Graph parity snapshots: {}/{} entries matched 0-LSB exact ({} ok cases, {} expected-error cases)",
-        pass1.entries.len(),
-        expected.len(),
-        pass1.ok_count,
-        pass1.err_count
+        "{module}.checksums: {}/{} sections passed (match={matched_exact}, within_tol={matched_tol}, ok_cases={ok_cases}, expected_err={err_cases})",
+        matched_exact + matched_tol,
+        primary.len()
     );
+}
+
+#[test]
+fn test_graph_core_parity_zensim_regress() {
+    test_init();
+    let cases = build_graph_core_cases();
+    assert!(cases.len() >= 200, "expected >=200 core graph cases, got {}", cases.len());
+    run_zensim_regress_module("graph_core", "graph_core", &cases);
+}
+
+#[test]
+fn test_graph_random_parity_zensim_regress() {
+    test_init();
+    let cases = build_graph_random_cases();
+    assert_eq!(cases.len(), 200, "expected 200 random DAG/CommandString cases");
+    run_zensim_regress_module("graph_random", "graph_random", &cases);
+}
+
+#[test]
+fn test_encoder_matrix_parity_zensim_regress() {
+    test_init();
+    let cases = build_encoder_matrix_cases();
+    assert!(cases.len() >= 140, "expected >=140 encoder matrix cases, got {}", cases.len());
+    run_zensim_regress_module("encoder_matrix", "encoder_matrix", &cases);
 }
 
 /// Verifies `CaptureBitmapKey` raw in-memory pixels match lossless PNG output 0-LSB,
@@ -436,7 +543,7 @@ fn test_capture_bitmap_key_matches_lossless_png_bit_identical() {
         checked += 1;
     }
 
-    assert!(checked >= 150, "expected >=150 raw-capture parity checks, got {checked}");
+    assert!(checked >= 250, "expected >=250 raw-capture parity checks, got {checked}");
     eprintln!("CaptureBitmapKey vs lossless PNG: {checked} cases matched 0-LSB exact");
 }
 
@@ -498,7 +605,7 @@ fn test_nonsensical_graphs_match_canonical_equivalents_bit_identical() {
         let diff = compare_frames(&canonical[0].1, &complex[0].1);
         if !diff.dims_match || diff.max_delta != 0 || diff.differing_pixels != 0 {
             failures.push(format!(
-                "{} (`{}` vs `{}`): dims_match={} max_ch={:?} vis={} diff_px={}/{} zensim={:.2}",
+                "{} (`{}` vs `{}`): dims_match={} max_ch={:?} vis={} diff_px={}/{} zensim={:.2} ssim2={:.2}",
                 pair.name,
                 pair.complex_case,
                 pair.canonical_case,
@@ -507,7 +614,8 @@ fn test_nonsensical_graphs_match_canonical_equivalents_bit_identical() {
                 diff.max_vis_delta,
                 diff.differing_pixels,
                 diff.total_pixels,
-                diff.zensim_score
+                diff.zensim_score,
+                diff.ssim2_score
             ));
         }
     }

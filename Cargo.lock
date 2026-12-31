@@ -913,6 +913,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dab93c7205280c4785c44517fe84d99751b81f6deb8450cb196da6be88e332bb"
 
 [[package]]
+name = "fast-ssim2"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "090c38365be811acedd0504eb64dc2d101cdd238b2dd354e910c7c5a0a3737e0"
+dependencies = [
+ "archmage",
+ "bytemuck",
+ "enough",
+ "how-far",
+ "linear-srgb 0.6.15",
+ "magetypes",
+ "num-traits",
+ "thiserror 2.0.28",
+ "zenpixels",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1362,6 +1379,7 @@ dependencies = [
  "base64 0.23.1",
  "cbindgen",
  "enough",
+ "fast-ssim2",
  "hex",
  "imageflow_core",
  "imageflow_helpers",
@@ -1372,9 +1390,12 @@ dependencies = [
  "rgb",
  "serde_json",
  "sha2",
+ "zenavif",
  "zengif",
  "zenhash",
  "zenjpeg",
+ "zenjxl",
+ "zenpixels",
  "zenpng",
  "zensim",
  "zenwebp",
@@ -1392,6 +1413,7 @@ dependencies = [
  "daggy",
  "enough",
  "evalchroma",
+ "fast-ssim2",
  "garb",
  "hex",
  "imageflow_helpers",

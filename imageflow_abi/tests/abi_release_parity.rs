@@ -2,9 +2,10 @@
 //!
 //! Loads pinned `libimageflow.{so,dylib}` binaries from local NuGet cache or GitHub Releases
 //! (verified by SHA-256) using `dlopen(..., RTLD_NOW | RTLD_LOCAL [| RTLD_DEEPBIND])`,
-//! executes the full 5-layer `graph_corpus` side-by-side via `v1/execute` JSON over the C ABI,
-//! decodes lossless PNG/GIF/JPEG/WebP outputs back to RGBA8 pixels, and reports & asserts
-//! pixel parity against current `HEAD` (both `imageflow_core::Context` and current `cdylib`).
+//! executes the full 6-layer `graph_corpus` side-by-side via `v1/execute` JSON over the C ABI,
+//! decodes lossless & lossy outputs (PNG/GIF/JPEG/WebP/AVIF/JXL) back to RGBA8 pixels, and
+//! reports & asserts pixel parity, `zensim`, and `fast-ssim2` (SSIMULACRA2) differences against
+//! current `HEAD` (both `imageflow_core::Context` and current `cdylib`).
 
 #![cfg(feature = "zen-codecs")]
 
@@ -12,10 +13,11 @@
 mod graph_corpus;
 
 use graph_corpus::{
-    build_all_cases, compare_frames, decode_any_frames, CaseCategory, Fixtures, FrameDiff,
-    GraphCase,
+    build_all_cases, compare_frames, compute_frame_ssim2, decode_any_frames, output_format_ext,
+    CaseCategory, DecodedFrame, FixtureId, Fixtures, FrameDiff, GraphCase,
 };
 use imageflow_core::Context;
+use std::collections::{BTreeMap, HashMap};
 
 type ExecResult = Result<Vec<(i32, Vec<u8>)>, (i64, String)>;
 
@@ -632,6 +634,38 @@ mod dyn_abi {
         /// Maximum allowed visually-weighted pixel delta (`max_vis_delta`) on non-allowlisted
         /// resampling/compositing cases (`ExactPixels` always requires 0-LSB!).
         pub max_allowed_vis_delta: u8,
+        /// True when comparing against an older release that did not ship HEAD-only encoders
+        /// (e.g. AVIF, JXL). Those cases are verified on HEAD and counted separately.
+        pub allow_head_only_formats: bool,
+    }
+
+    struct EncoderMetricRow {
+        name: String,
+        is_lossless: bool,
+        base_fmt: &'static str,
+        head_fmt: &'static str,
+        max_delta: u8,
+        max_vis_delta: u8,
+        ssim2_base_vs_head: f64,
+        zensim_base_vs_head: f64,
+        ssim2_src_base: Option<f64>,
+        ssim2_src_head: Option<f64>,
+        delta_ssim2_vs_src: Option<f64>,
+        base_bytes: usize,
+        head_bytes: usize,
+    }
+
+    fn median_f64(vals: &mut [f64]) -> f64 {
+        if vals.is_empty() {
+            return f64::NAN;
+        }
+        vals.sort_by(f64::total_cmp);
+        let mid = vals.len() / 2;
+        if vals.len() % 2 == 1 {
+            vals[mid]
+        } else {
+            (vals[mid - 1] + vals[mid]) * 0.5
+        }
     }
 
     pub fn compare_side_by_side(
@@ -647,8 +681,12 @@ mod dyn_abi {
         let mut vis_gt_3 = 0usize;
         let mut err_match = 0usize;
         let mut baseline_known_bug_fixes = 0usize;
+        let mut head_only_format_cases = 0usize;
         let mut hard_mismatches: Vec<String> = Vec::new();
         let mut worst_list: Vec<(u8, u8, f64, String)> = Vec::new();
+        let mut encoder_rows: BTreeMap<&'static str, Vec<EncoderMetricRow>> = BTreeMap::new();
+        let mut decoded_sources: HashMap<FixtureId, Vec<DecodedFrame>> = HashMap::new();
+        let fixtures = Fixtures::global();
 
         for case in cases {
             let head_res = run_case_via_head_core(case);
@@ -681,8 +719,20 @@ mod dyn_abi {
                         worst_diff: None,
                     });
                 }
-                (Err((b_code, b_msg)), Ok(_)) => {
-                    if policy.expected_baseline_failures.contains(&case.name.as_str()) {
+                (Err((b_code, b_msg)), Ok(head_outs)) => {
+                    if policy.allow_head_only_formats && case.is_head_only_format() {
+                        // Still verify HEAD output decodes cleanly!
+                        for (h_id, h_bytes) in &head_outs {
+                            let h_frames = decode_any_frames(h_bytes).unwrap_or_else(|e| {
+                                panic!(
+                                    "{}: HEAD-only format failed decode out {h_id}: {e}",
+                                    case.name
+                                )
+                            });
+                            assert!(!h_frames.is_empty(), "{}: 0 decoded frames", case.name);
+                        }
+                        head_only_format_cases += 1;
+                    } else if policy.expected_baseline_failures.contains(&case.name.as_str()) {
                         baseline_known_bug_fixes += 1;
                     } else {
                         hard_mismatches.push(format!(
@@ -704,10 +754,33 @@ mod dyn_abi {
                     }
                     assert_eq!(base_outs.len(), head_outs.len());
                     let mut case_worst: Option<FrameDiff> = None;
+                    let mut enc_src_base_min: Option<f64> = None;
+                    let mut enc_src_head_min: Option<f64> = None;
+                    let mut total_base_bytes = 0usize;
+                    let mut total_head_bytes = 0usize;
+                    let base_fmt =
+                        base_outs.first().map(|(_, b)| output_format_ext(b)).unwrap_or("bin");
+                    let head_fmt =
+                        head_outs.first().map(|(_, b)| output_format_ext(b)).unwrap_or("bin");
+
+                    let src_frames_opt: Option<&[DecodedFrame]> =
+                        if case.category == CaseCategory::EncoderMatrix && case.inputs.len() == 1 {
+                            let fid = case.inputs[0].1;
+                            Some(
+                                decoded_sources
+                                    .entry(fid)
+                                    .or_insert_with(|| fixtures.decoded_source(fid))
+                                    .as_slice(),
+                            )
+                        } else {
+                            None
+                        };
 
                     for ((b_id, b_bytes), (h_id, h_bytes)) in base_outs.iter().zip(head_outs.iter())
                     {
                         assert_eq!(b_id, h_id);
+                        total_base_bytes += b_bytes.len();
+                        total_head_bytes += h_bytes.len();
                         let b_frames = decode_any_frames(b_bytes).unwrap_or_else(|e| {
                             panic!("{}: decode {baseline_label} out {b_id}: {e}", case.name)
                         });
@@ -761,7 +834,7 @@ mod dyn_abi {
                                 let json_str =
                                     serde_json::to_string(&case.framewise).unwrap_or_default();
                                 eprintln!(
-                                    "  [VERBOSE] {}#{}@f{} ({}x{}) vis={} max_ch={:?} diff_px={}/{} zensim={:.2}\n    samples: {}\n    graph: {}",
+                                    "  [VERBOSE] {}#{}@f{} ({}x{}) vis={} max_ch={:?} diff_px={}/{} zensim={:.2} ssim2={:.2}\n    samples: {}\n    graph: {}",
                                     case.name,
                                     b_id,
                                     fi,
@@ -772,9 +845,20 @@ mod dyn_abi {
                                     diff.differing_pixels,
                                     diff.total_pixels,
                                     diff.zensim_score,
+                                    diff.ssim2_score,
                                     samples.join(" | "),
                                     json_str,
                                 );
+                            }
+                            if let Some(src_frames) = src_frames_opt
+                                && let Some(sf) = src_frames.get(fi)
+                                && (sf.w, sf.h) == (bf.w, bf.h)
+                                && (sf.w, sf.h) == (hf.w, hf.h)
+                            {
+                                let sb = compute_frame_ssim2(sf, bf);
+                                let sh = compute_frame_ssim2(sf, hf);
+                                enc_src_base_min = Some(enc_src_base_min.map_or(sb, |p| p.min(sb)));
+                                enc_src_head_min = Some(enc_src_head_min.map_or(sh, |p| p.min(sh)));
                             }
                             let is_worse = match case_worst {
                                 None => true,
@@ -798,7 +882,28 @@ mod dyn_abi {
                             2..=3 => vis_2_3 += 1,
                             _ => vis_gt_3 += 1,
                         }
-                        if d.max_vis_delta > 0 || d.max_delta > 0 {
+                        if case.category == CaseCategory::EncoderMatrix {
+                            let fam = case.encoder_family().unwrap_or("other");
+                            let delta = match (enc_src_head_min, enc_src_base_min) {
+                                (Some(sh), Some(sb)) => Some(sh - sb),
+                                _ => None,
+                            };
+                            encoder_rows.entry(fam).or_default().push(EncoderMetricRow {
+                                name: case.name.clone(),
+                                is_lossless: case.is_lossless_encoder(),
+                                base_fmt,
+                                head_fmt,
+                                max_delta: d.max_delta,
+                                max_vis_delta: d.max_vis_delta,
+                                ssim2_base_vs_head: d.ssim2_score,
+                                zensim_base_vs_head: d.zensim_score,
+                                ssim2_src_base: enc_src_base_min,
+                                ssim2_src_head: enc_src_head_min,
+                                delta_ssim2_vs_src: delta,
+                                base_bytes: total_base_bytes,
+                                head_bytes: total_head_bytes,
+                            });
+                        } else if d.max_vis_delta > 0 || d.max_delta > 0 {
                             let allowlisted = policy
                                 .expected_prior_release_pixel_diffs
                                 .contains(&case.name.as_str());
@@ -806,16 +911,17 @@ mod dyn_abi {
                             worst_list.push((
                                 d.max_vis_delta,
                                 d.max_delta,
-                                d.zensim_score,
+                                d.ssim2_score,
                                 format!(
-                                    "{} ({:?}){tag}: vis={} max_ch={:?} diff_px={}/{} zensim={:.2}",
+                                    "{} ({:?}){tag}: vis={} max_ch={:?} diff_px={}/{} zensim={:.2} ssim2={:.2}",
                                     case.name,
                                     case.category,
                                     d.max_vis_delta,
                                     d.max_ch_delta,
                                     d.differing_pixels,
                                     d.total_pixels,
-                                    d.zensim_score
+                                    d.zensim_score,
+                                    d.ssim2_score
                                 ),
                             ));
                         }
@@ -829,19 +935,27 @@ mod dyn_abi {
                         } else if !allowlisted {
                             if case.category == CaseCategory::ExactPixels && d.max_delta > 0 {
                                 hard_mismatches.push(format!(
-                                    "{}: ExactPixels case diverged vs {baseline_label}: max_ch={:?} diff_px={}/{}",
-                                    case.name, d.max_ch_delta, d.differing_pixels, d.total_pixels
+                                    "{}: ExactPixels case diverged vs {baseline_label}: max_ch={:?} diff_px={}/{} ssim2={:.2}",
+                                    case.name, d.max_ch_delta, d.differing_pixels, d.total_pixels, d.ssim2_score
                                 ));
+                            } else if case.category == CaseCategory::EncoderMatrix {
+                                if case.is_lossless_encoder() && d.max_delta > 0 {
+                                    hard_mismatches.push(format!(
+                                        "{}: lossless encoder preset diverged vs {baseline_label}: max_ch={:?} diff_px={}/{} ssim2={:.2}",
+                                        case.name, d.max_ch_delta, d.differing_pixels, d.total_pixels, d.ssim2_score
+                                    ));
+                                }
                             } else if d.max_vis_delta > policy.max_allowed_vis_delta {
                                 hard_mismatches.push(format!(
-                                    "{}: vis_delta {} > {} vs {baseline_label} (max_ch={:?}, diff_px={}/{}, zensim={:.2})",
+                                    "{}: vis_delta {} > {} vs {baseline_label} (max_ch={:?}, diff_px={}/{}, zensim={:.2}, ssim2={:.2})",
                                     case.name,
                                     d.max_vis_delta,
                                     policy.max_allowed_vis_delta,
                                     d.max_ch_delta,
                                     d.differing_pixels,
                                     d.total_pixels,
-                                    d.zensim_score
+                                    d.zensim_score,
+                                    d.ssim2_score
                                 ));
                             }
                         }
@@ -865,7 +979,7 @@ mod dyn_abi {
             baseline.abi_major, baseline.abi_minor
         );
         eprintln!(
-            "Total={} | exact_0LSB={} | vis<=1LSB={} | vis2-3LSB={} | vis>3LSB={} | err_match={} | known_prior_fixes={} | hard_mismatches={}",
+            "Total={} | exact_0LSB={} | vis<=1LSB={} | vis2-3LSB={} | vis>3LSB={} | err_match={} | known_prior_fixes={} | head_only_fmt={} | hard_mismatches={}",
             cases.len(),
             exact_0,
             vis_le_1,
@@ -873,12 +987,120 @@ mod dyn_abi {
             vis_gt_3,
             err_match,
             baseline_known_bug_fixes,
+            head_only_format_cases,
             hard_mismatches.len()
         );
         if !worst_list.is_empty() {
-            eprintln!("Top visually-weighted divergences (up to 25):");
-            for (_, _, _, line) in worst_list.iter().take(25) {
+            eprintln!("Top graph/compositing divergences (up to 20):");
+            for (_, _, _, line) in worst_list.iter().take(20) {
                 eprintln!("  {line}");
+            }
+        }
+        if !encoder_rows.is_empty() {
+            eprintln!("\n--- Layer 6 Encoder Matrix SSIMULACRA2 & Size vs {baseline_label} ---");
+            eprintln!(
+                "  {:<15} {:>3} {:>5} {:>5} {:>10} {:>10} {:>10} {:>10} {:>8}",
+                "family",
+                "n",
+                "0LSB",
+                "fmt!=",
+                "min_s2(b,h)",
+                "med_s2(b,h)",
+                "min_d_src",
+                "med_d_src",
+                "med_sz%"
+            );
+            let mut all_enc_rows: Vec<&EncoderMetricRow> = Vec::new();
+            for (fam, rows) in &encoder_rows {
+                let n = rows.len();
+                let zero = rows.iter().filter(|r| r.max_delta == 0).count();
+                let fmt_diff = rows.iter().filter(|r| r.base_fmt != r.head_fmt).count();
+                let mut s2_bh: Vec<f64> = rows.iter().map(|r| r.ssim2_base_vs_head).collect();
+                let min_bh = s2_bh.iter().copied().fold(f64::INFINITY, f64::min);
+                let med_bh = median_f64(&mut s2_bh);
+                let mut d_src: Vec<f64> =
+                    rows.iter().filter_map(|r| r.delta_ssim2_vs_src).collect();
+                let min_ds = d_src.iter().copied().fold(f64::INFINITY, f64::min);
+                let med_ds = median_f64(&mut d_src);
+                let mut sz: Vec<f64> = rows
+                    .iter()
+                    .filter(|r| r.base_bytes > 0)
+                    .map(|r| (r.head_bytes as f64 / r.base_bytes as f64) * 100.0)
+                    .collect();
+                let med_sz = median_f64(&mut sz);
+                eprintln!(
+                    "  {:<15} {:>3} {:>5} {:>5} {:>10.2} {:>10.2} {:>+10.2} {:>+10.2} {:>7.1}%",
+                    fam, n, zero, fmt_diff, min_bh, med_bh, min_ds, med_ds, med_sz
+                );
+                all_enc_rows.extend(rows.iter());
+            }
+            all_enc_rows.sort_by(|a, b| {
+                a.delta_ssim2_vs_src
+                    .unwrap_or(0.0)
+                    .total_cmp(&b.delta_ssim2_vs_src.unwrap_or(0.0))
+                    .then_with(|| a.ssim2_base_vs_head.total_cmp(&b.ssim2_base_vs_head))
+            });
+            let same_fmt_notable: Vec<&&EncoderMetricRow> = all_enc_rows
+                .iter()
+                .filter(|r| r.max_delta > 0 && r.base_fmt == r.head_fmt)
+                .take(20)
+                .collect();
+            if !same_fmt_notable.is_empty() {
+                eprintln!(
+                    "  Lowest Δssim2_vs_src (same-format HEAD - {baseline_label}, up to 20 non-identical):"
+                );
+                for r in same_fmt_notable {
+                    let ratio = if r.base_bytes > 0 {
+                        (r.head_bytes as f64 / r.base_bytes as f64) * 100.0
+                    } else {
+                        100.0
+                    };
+                    eprintln!(
+                        "    {} [{}] (lossless={}): ssim2(b,h)={:.2} zensim={:.2} src_base={:.2} src_head={:.2} d_src={:+.2} vis={} sz={}/{} ({:.1}%)",
+                        r.name,
+                        r.head_fmt,
+                        r.is_lossless,
+                        r.ssim2_base_vs_head,
+                        r.zensim_base_vs_head,
+                        r.ssim2_src_base.unwrap_or(f64::NAN),
+                        r.ssim2_src_head.unwrap_or(f64::NAN),
+                        r.delta_ssim2_vs_src.unwrap_or(f64::NAN),
+                        r.max_vis_delta,
+                        r.head_bytes,
+                        r.base_bytes,
+                        ratio
+                    );
+                }
+            }
+            let fmt_changed_notable: Vec<&&EncoderMetricRow> =
+                all_enc_rows.iter().filter(|r| r.base_fmt != r.head_fmt).take(15).collect();
+            if !fmt_changed_notable.is_empty() {
+                eprintln!(
+                    "  Format-changed cases ({baseline_label} fallback -> HEAD native format, up to 15):"
+                );
+                for r in fmt_changed_notable {
+                    let ratio = if r.base_bytes > 0 {
+                        (r.head_bytes as f64 / r.base_bytes as f64) * 100.0
+                    } else {
+                        100.0
+                    };
+                    eprintln!(
+                        "    {} [fmt={}->{}] (lossless={}): ssim2(b,h)={:.2} zensim={:.2} src_base={:.2} src_head={:.2} d_src={:+.2} vis={} sz={}/{} ({:.1}%)",
+                        r.name,
+                        r.base_fmt,
+                        r.head_fmt,
+                        r.is_lossless,
+                        r.ssim2_base_vs_head,
+                        r.zensim_base_vs_head,
+                        r.ssim2_src_base.unwrap_or(f64::NAN),
+                        r.ssim2_src_head.unwrap_or(f64::NAN),
+                        r.delta_ssim2_vs_src.unwrap_or(f64::NAN),
+                        r.max_vis_delta,
+                        r.head_bytes,
+                        r.base_bytes,
+                        ratio
+                    );
+                }
             }
         }
         if !hard_mismatches.is_empty() {
@@ -929,6 +1151,7 @@ fn test_abi_head_cdylib_matches_core_bit_identical() {
         expected_baseline_failures: &[],
         expected_prior_release_pixel_diffs: &[],
         max_allowed_vis_delta: 0,
+        allow_head_only_formats: false,
     };
     dyn_abi::compare_side_by_side(&head_abi, "HEAD-cdylib", &cases, &policy);
 }
@@ -988,6 +1211,7 @@ fn test_abi_side_by_side_vs_v2_3_1_rc01() {
             "l4_rand_cmd_136",
         ],
         max_allowed_vis_delta: 20,
+        allow_head_only_formats: true,
     };
     let _ = dyn_abi::compare_side_by_side(&baseline, spec.tag, &cases, &policy);
 }
@@ -1027,11 +1251,15 @@ fn test_abi_side_by_side_vs_v2_2_0_rc01() {
             "l4_rand_dag_137",
             "l4_rand_dag_186",
         ],
-        expected_prior_release_pixel_diffs: &[],
+        // v2.2.0-rc01 predates the v2.3.1-rc01 `blend_matte` fix, leaving a 1-LSB diff on
+        // 47/6144 pixels of `l6_libpng_png24_matte_orange_alpha` (v2.3.1-rc01 and HEAD-cdylib
+        // both enforce 0-LSB exact across all 16 `libpng` cases).
+        expected_prior_release_pixel_diffs: &["l6_libpng_png24_matte_orange_alpha"],
         // v2.2.0-rc01 had the unfixed `blend_matte` bug on transparent pixels, so allow
         // resampling/matte pixel deltas up to 255 while still enforcing ExactPixels 0-LSB,
-        // exact dimensions, frame counts, and error parity across all 425 cases.
+        // exact dimensions, frame counts, and error parity across all cases.
         max_allowed_vis_delta: 255,
+        allow_head_only_formats: true,
     };
     let _ = dyn_abi::compare_side_by_side(&baseline, spec.tag, &cases, &policy);
 }

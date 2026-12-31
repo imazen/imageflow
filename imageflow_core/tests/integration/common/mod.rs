@@ -177,7 +177,7 @@ mod cms_hash_category_tests {
 /// Configured with hardcoded S3 defaults for imageflow reference images,
 /// env var overrides, diff output directory, and manifest from env.
 /// Replaces the old `ChecksumCtx` + `ChecksumAdapter` + `global_manifest()`.
-fn global_manager() -> &'static ChecksumManager {
+pub fn global_manager() -> &'static ChecksumManager {
     use std::sync::OnceLock;
     static MANAGER: OnceLock<ChecksumManager> = OnceLock::new();
     MANAGER.get_or_init(|| {
@@ -230,7 +230,7 @@ fn global_manager() -> &'static ChecksumManager {
 
 /// Returns true if `CREATE_BASELINES=1` env var is set.
 /// This only allows creating entries for brand-new tests — never replaces existing baselines.
-fn create_baselines_mode() -> bool {
+pub fn create_baselines_mode() -> bool {
     static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| std::env::var("CREATE_BASELINES").is_ok_and(|v| v == "1" || v == "true"))
 }
