@@ -1,7 +1,7 @@
 use super::visualize::{notify_graph_changed, GraphRecordingInfo, GraphRecordingUpdate};
 use crate::flow::definitions::*;
 use crate::internal_prelude::works_everywhere::*;
-use crate::Context;
+use crate::{BitmapKey, Context};
 use imageflow_helpers::timeywimey::precise_time_ns;
 use petgraph::dot::Dot;
 use petgraph::EdgeDirection;
@@ -11,11 +11,17 @@ pub struct Engine<'a> {
     c: &'a mut Context,
     g: Graph,
     more_frames: bool,
+    /// Keys already present in `c.bitmaps` before this `Engine` was created
+    /// (for example, bitmaps captured by an earlier job on a reused `Context`).
+    /// Never freed by this engine's per-frame cleanup or unwind guard.
+    initial_bitmap_keys: Vec<BitmapKey>,
 }
 
 impl<'a> Engine<'a> {
     pub fn create(context: &'a mut Context, g: Graph) -> Engine<'a> {
-        Engine { c: context, g, more_frames: false }
+        let initial_bitmap_keys =
+            context.borrow_bitmaps().map(|b| b.keys().collect()).unwrap_or_default();
+        Engine { c: context, g, more_frames: false, initial_bitmap_keys }
     }
 
     pub fn ctx(&self) -> OpCtx<'_> {
@@ -96,11 +102,95 @@ impl<'a> Engine<'a> {
         loop {
             let (more, p) = self.execute()?;
             vec.push(p);
+            self.free_uncaptured_frame_bitmaps();
             if !more {
                 return Ok(s::BuildPerformance { frames: vec });
             } else {
-                //TODO: free unused bitmaps from self.g
                 self.g = graph_copy.clone();
+            }
+        }
+    }
+
+    /// Eagerly free intermediate bitmaps whose producer node(s) have at least
+    /// one outgoing edge and whose outgoing consumers have all completed
+    /// (`result != NodeResult::None`), preserving any captured bitmap keys.
+    fn free_dead_bitmaps(&mut self) {
+        let mut candidates: Vec<BitmapKey> = Vec::new();
+        for ix in (0..self.g.node_count()).map(NodeIndex::new) {
+            if let NodeResult::Frame(key) = self.g.node_weight(ix).unwrap().result {
+                if self.initial_bitmap_keys.contains(&key) || self.c.is_bitmap_key_captured(key) {
+                    continue;
+                }
+                if !candidates.contains(&key) {
+                    candidates.push(key);
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+
+        for key in candidates {
+            let mut has_any_outgoing = false;
+            let mut has_pending_consumer = false;
+            for ix in (0..self.g.node_count()).map(NodeIndex::new) {
+                if self.g.node_weight(ix).unwrap().result == NodeResult::Frame(key) {
+                    for child in self.g.graph().neighbors_directed(ix, EdgeDirection::Outgoing) {
+                        has_any_outgoing = true;
+                        if self.g.node_weight(child).unwrap().result == NodeResult::None {
+                            has_pending_consumer = true;
+                            break;
+                        }
+                    }
+                    if has_pending_consumer {
+                        break;
+                    }
+                }
+            }
+            if has_any_outgoing && !has_pending_consumer {
+                if let Ok(mut bitmaps) = self.c.borrow_bitmaps_mut() {
+                    bitmaps.free(key);
+                }
+                for ix in (0..self.g.node_count()).map(NodeIndex::new) {
+                    let w = self.g.node_weight_mut(ix).unwrap();
+                    if w.result == NodeResult::Frame(key) {
+                        w.result = NodeResult::Consumed;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Free all uncaptured bitmaps created during this engine's execution,
+    /// both those referenced by `self.g` and any orphan allocations created
+    /// before an error, cancellation, or panic unwind.
+    fn free_uncaptured_frame_bitmaps(&mut self) {
+        for ix in (0..self.g.node_count()).map(NodeIndex::new) {
+            let w = self.g.node_weight_mut(ix).unwrap();
+            if let NodeResult::Frame(key) = w.result
+                && !self.initial_bitmap_keys.contains(&key)
+                && !self.c.is_bitmap_key_captured(key)
+            {
+                w.result = NodeResult::Consumed;
+            }
+        }
+        let to_free: Vec<BitmapKey> = self
+            .c
+            .borrow_bitmaps()
+            .map(|bitmaps| {
+                bitmaps
+                    .keys()
+                    .filter(|&k| {
+                        !self.initial_bitmap_keys.contains(&k) && !self.c.is_bitmap_key_captured(k)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !to_free.is_empty()
+            && let Ok(mut bitmaps) = self.c.borrow_bitmaps_mut()
+        {
+            for key in to_free {
+                bitmaps.free(key);
             }
         }
     }
@@ -558,6 +648,8 @@ impl<'a> Engine<'a> {
                         crate::codecs::write_png(&path, &mut bitmap.get_window_u8().unwrap())
                             .map_err(|e| e.at(here!()))?;
                     }
+
+                    self.free_dead_bitmaps();
                 }
             }
         }
@@ -595,6 +687,15 @@ impl<'a> Engine<'a> {
     ) -> Result<Vec<s::EncodeResult>> {
         let encodes = self.collect_encode_results();
         augment_encode_results(self.c, encodes, io)
+    }
+}
+
+impl Drop for Engine<'_> {
+    fn drop(&mut self) {
+        // RAII unwind guard: ensure intermediate or per-frame bitmaps are freed
+        // even when `execute_many` exits early via error, cancellation, or a
+        // caught panic on a reused `Context`.
+        self.free_uncaptured_frame_bitmaps();
     }
 }
 
@@ -660,4 +761,59 @@ pub fn inputs_estimates(g: &Graph, node_id: NodeIndex) -> Vec<FrameEstimate> {
         .iter(g)
         .filter_map(|(_, node_index)| g.node_weight(node_index).map(|w| w.frame_est))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphics::bitmaps::{BitmapCompositing, ColorSpace, PixelLayout};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    #[test]
+    fn engine_drop_frees_uncaptured_bitmaps_on_panic_unwind() {
+        let mut ctx = Context::create().unwrap();
+
+        // Pre-existing bitmap captured before the panicking run must survive.
+        let pre_existing = ctx
+            .borrow_bitmaps_mut()
+            .unwrap()
+            .create_bitmap_u8(
+                8,
+                8,
+                PixelLayout::RGBA,
+                false,
+                true,
+                ColorSpace::StandardRGB,
+                BitmapCompositing::ReplaceSelf,
+            )
+            .unwrap();
+        ctx.insert_captured_bitmap_key(1, pre_existing);
+
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            let engine = Engine::create(&mut ctx, Graph::new());
+            let _temp = engine
+                .ctx()
+                .c
+                .borrow_bitmaps_mut()
+                .unwrap()
+                .create_bitmap_u8(
+                    16,
+                    16,
+                    PixelLayout::RGBA,
+                    false,
+                    true,
+                    ColorSpace::StandardRGB,
+                    BitmapCompositing::ReplaceSelf,
+                )
+                .unwrap();
+            assert_eq!(engine.ctx().c.borrow_bitmaps().unwrap().len(), 2);
+            panic!("simulated mid-frame panic");
+        }));
+        assert!(unwound.is_err());
+
+        // Only the pre-existing captured bitmap should remain on the reused Context.
+        let bitmaps = ctx.borrow_bitmaps().unwrap();
+        assert_eq!(bitmaps.len(), 1);
+        assert!(bitmaps.get(pre_existing).is_some());
+    }
 }

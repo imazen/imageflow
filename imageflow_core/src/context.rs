@@ -688,6 +688,12 @@ impl Context {
         self.captured_bitmap_keys.as_ref()?.get(&capture_id).copied()
     }
 
+    pub fn is_bitmap_key_captured(&self, key: BitmapKey) -> bool {
+        self.captured_bitmap_keys
+            .as_ref()
+            .is_some_and(|map| map.values().any(|&captured| captured == key))
+    }
+
     /// Insert a captured BitmapKey (called by CaptureBitmapKey node during execution).
     pub fn insert_captured_bitmap_key(&mut self, capture_id: i32, key: BitmapKey) {
         self.captured_bitmap_keys

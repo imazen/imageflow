@@ -20,12 +20,9 @@
 //    }
 //}
 
-#[cfg(any(not(feature = "mimalloc"), feature = "forbid-unsafe"))]
-use std::alloc::System;
-#[cfg(any(not(feature = "mimalloc"), feature = "forbid-unsafe"))]
-#[global_allocator]
-static GLOBAL: System = System;
-
+// Only override the global allocator when `mimalloc` is explicitly enabled;
+// otherwise leave Rust's default `System` allocator uninstalled so downstream
+// binaries and leak-screening test harnesses can install their own allocator.
 #[cfg(all(feature = "mimalloc", not(feature = "forbid-unsafe")))]
 use mimalloc::MiMalloc;
 

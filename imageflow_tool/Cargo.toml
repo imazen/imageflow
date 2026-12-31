@@ -54,3 +54,6 @@ path = "src/main.rs"
 doc = false
 
 [dev-dependencies]
+
+[lints]
+workspace = true

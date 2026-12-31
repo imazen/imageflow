@@ -72,6 +72,18 @@ impl BitmapsContainer {
         self.map.remove(key).is_some()
     }
 
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = BitmapKey> + '_ {
+        self.map.keys()
+    }
+
     pub fn create_bitmap_f32(
         &mut self,
         w: u32,

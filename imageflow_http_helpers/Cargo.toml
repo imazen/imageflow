@@ -28,3 +28,6 @@ ureq = { version = "3.6", optional = true }
 uuid = { version = "1.23", features = ["v4"] }
 
 #[target.'cfg(all(target_arch = "aarch64", target_os = "windows"))'.dependencies]
+
+[lints]
+workspace = true

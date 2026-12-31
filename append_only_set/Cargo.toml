@@ -21,3 +21,6 @@ exclude = [
 ]
 
 [dependencies]
+
+[lints]
+workspace = true

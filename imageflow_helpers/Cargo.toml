@@ -42,3 +42,6 @@ mimalloc = { version = "3", features = ["secure"], optional = true }
 mimalloc = ["dep:mimalloc"]
 forbid-unsafe = []
 
+
+[lints]
+workspace = true

@@ -40,3 +40,6 @@ imageflow_types = { path = "../imageflow_types", version = "*", default-features
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 imageflow_riapi = { path = "../imageflow_riapi", version = "*" }
 imageflow_core = { path = "../imageflow_core", version = "*", default-features = false }
+
+[lints]
+workspace = true

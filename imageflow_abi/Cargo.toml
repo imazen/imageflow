@@ -50,3 +50,6 @@ rayon = "1"
 base64 = "0.23"
 imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 serde_json = "1.0.158"
+
+[lints]
+workspace = true

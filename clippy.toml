@@ -1,0 +1,13 @@
+# Disallow explicit leak APIs by default. Audited FFI handoffs (e.g. Box::into_raw
+# paired with a documented destroy entrypoint) annotate the exact site with
+# `#[allow(clippy::disallowed_methods)]` and a short ownership comment.
+disallowed-methods = [
+    { path = "std::mem::forget", reason = "leaks allocations/resources; justify with #[allow(clippy::disallowed_methods)] if truly needed" },
+    { path = "std::boxed::Box::leak", reason = "leaks heap allocation for process lifetime; justify with #[allow(clippy::disallowed_methods)] if intentional" },
+    { path = "std::vec::Vec::leak", reason = "leaks heap buffer for process lifetime; justify with #[allow(clippy::disallowed_methods)] if intentional" },
+    { path = "std::string::String::leak", reason = "leaks heap string for process lifetime; justify with #[allow(clippy::disallowed_methods)] if intentional" },
+    { path = "std::mem::ManuallyDrop::new", reason = "skips Drop and can leak resources; justify with #[allow(clippy::disallowed_methods)] if audited" },
+    { path = "std::boxed::Box::into_raw", reason = "transfers ownership out of RAII; justify with #[allow(clippy::disallowed_methods)] on audited FFI handoffs" },
+    { path = "std::rc::Rc::into_raw", reason = "leaks Rc strong count unless balanced by Rc::from_raw; justify with #[allow(clippy::disallowed_methods)] if audited" },
+    { path = "std::sync::Arc::into_raw", reason = "leaks Arc strong count unless balanced by Arc::from_raw; justify with #[allow(clippy::disallowed_methods)] if audited" },
+]
