@@ -1,4 +1,4 @@
-use rgb::Bgra;
+use rgb::RGBA8;
 
 use super::internal_prelude::*;
 use crate::graphics::{bitmaps::BitmapWindowMut, histogram::populate_histogram_from_window};
@@ -49,7 +49,7 @@ fn create_byte_mapping(low: usize, high: usize) -> Vec<u8> {
 }
 
 fn apply_mappings(
-    bitmap: &mut BitmapWindowMut<Bgra<u8, u8>>,
+    bitmap: &mut BitmapWindowMut<RGBA8>,
     map_red: &[u8],
     map_green: &[u8],
     map_blue: &[u8],
@@ -68,7 +68,7 @@ fn apply_mappings(
 }
 
 fn white_balance_srgb_mut(
-    bitmap: &mut BitmapWindowMut<Bgra<u8, u8>>,
+    bitmap: &mut BitmapWindowMut<RGBA8>,
     histograms: &[[u64; 256]; 3],
     pixels_sampled: u64,
     low_threshold: Option<f32>,
@@ -106,7 +106,7 @@ impl NodeDefMutateBitmap for WhiteBalanceSrgbMutDef {
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
 
-        let mut window = bitmap_bitmap.get_window_bgra32().unwrap();
+        let mut window = bitmap_bitmap.get_window_rgba32().unwrap();
 
         let mut histograms: [[u64; 256]; 3] = [[0; 256]; 3];
         let pixels_sampled: u64 = window.w() as u64 * window.h() as u64;

@@ -102,8 +102,8 @@ pub fn bitmap_window_transpose(
         return Err(nerror!(ErrorKind::InvalidArgument, "For transposition, canvas and input formats must be the same and dimensions must be swapped"));
     }
 
-    if from.info().pixel_layout() != PixelLayout::BGRA {
-        return Err(nerror!(ErrorKind::InvalidArgument, "Only BGRA layout is supported"));
+    if from.info().pixel_layout() != PixelLayout::RGBA {
+        return Err(nerror!(ErrorKind::InvalidArgument, "Only RGBA layout is supported"));
     }
 
     let from_stride = from.info().t_stride() as usize / 4;

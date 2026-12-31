@@ -350,7 +350,7 @@ impl ZenDecoder {
         }
     }
 
-    /// Codec working-set estimate (excludes the BGRA frame buffer) for decoding
+    /// Codec working-set estimate (excludes the RGBA frame buffer) for decoding
     /// into `w×h`. Returns `unknown()` (zeros) until the codec ships an estimator;
     /// used by `v1/estimate` to mirror the run-path decode memory gate.
     pub(crate) fn estimate_decode(
@@ -360,7 +360,7 @@ impl ZenDecoder {
         h: u32,
     ) -> zc::estimate::ResourceEstimate {
         let chars =
-            zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelFormat::BGRA8_SRGB);
+            zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelFormat::RGBA8_SRGB);
         self.config.estimate_decode_resources(&chars, env)
     }
 
@@ -676,17 +676,34 @@ impl ZenDecoder {
     }
 }
 
-/// Convert one row of arbitrary U8 pixels into BGRA.
+/// Convert one row of arbitrary U8 pixels into RGBA.
 #[inline]
-fn row_to_bgra(dst: &mut [u8], src: &[u8], width: usize, channels: usize) {
-    match channels {
-        4 => {
+fn row_to_rgba(
+    dst: &mut [u8],
+    src: &[u8],
+    width: usize,
+    order: zenpixels::ChannelOrder,
+    channels: usize,
+) {
+    match (channels, order) {
+        (4, zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx) => {
             garb::bytes::rgba_to_bgra(&src[..width * 4], &mut dst[..width * 4]).unwrap();
         }
-        3 => {
+        (4, _) => {
+            dst[..width * 4].copy_from_slice(&src[..width * 4]);
+        }
+        (3, zenpixels::ChannelOrder::Bgr) => {
+            // `rgb_to_bgra` swaps bytes 0 and 2 and appends alpha 255, which is
+            // symmetric and converts BGR -> RGBA in one pass.
             garb::bytes::rgb_to_bgra(&src[..width * 3], &mut dst[..width * 4]).unwrap();
         }
-        1 => {
+        (3, _) => {
+            garb::bytes::rgb_to_rgba(&src[..width * 3], &mut dst[..width * 4]).unwrap();
+        }
+        (2, _) => {
+            garb::bytes::gray_alpha_to_rgba(&src[..width * 2], &mut dst[..width * 4]).unwrap();
+        }
+        (1, _) => {
             garb::bytes::gray_to_rgba(&src[..width], &mut dst[..width * 4]).unwrap();
         }
         _ => {
@@ -694,10 +711,10 @@ fn row_to_bgra(dst: &mut [u8], src: &[u8], width: usize, channels: usize) {
                 let si = x * channels;
                 let di = x * 4;
                 if channels >= 4 {
-                    dst[di] = src[si + 2]; // B
-                    dst[di + 1] = src[si + 1]; // G
-                    dst[di + 2] = src[si]; // R
-                    dst[di + 3] = src[si + 3]; // A
+                    dst[di] = src[si];
+                    dst[di + 1] = src[si + 1];
+                    dst[di + 2] = src[si + 2];
+                    dst[di + 3] = src[si + 3];
                 } else {
                     let v = src[si];
                     dst[di] = v;
@@ -710,24 +727,26 @@ fn row_to_bgra(dst: &mut [u8], src: &[u8], width: usize, channels: usize) {
     }
 }
 
-/// Copy decoded pixels from a PixelView into a bitmap, handling stride and BGRA swizzle.
+/// Copy decoded pixels from a PixelView into a bitmap, handling stride and optional swizzle.
 fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels::PixelView<'_>) {
     let w = ps.width();
     let h = ps.height();
     let layout = ps.format().layout();
 
     let is_u8 = layout.sample() == zenpixels::SampleType::U8;
-    let is_bgra = is_u8 && layout.order() == zenpixels::ChannelOrder::Bgra;
-    let is_rgba = is_u8 && layout.order() == zenpixels::ChannelOrder::Rgba;
+    let is_rgba = is_u8
+        && matches!(layout.order(), zenpixels::ChannelOrder::Rgba | zenpixels::ChannelOrder::Rgbx);
+    let is_bgra = is_u8
+        && matches!(layout.order(), zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx);
     // Inverted CMYK (Adobe/libjpeg convention): pass through bytes verbatim into
-    // the BGRA bitmap slot — the downstream CMS stage (SourceProfile::CmykIcc,
+    // the 4bpp bitmap slot — the downstream CMS stage (SourceProfile::CmykIcc,
     // using lcms TYPE_CMYK_8_REV) interprets the inverted CMYK bytes directly.
     let is_cmyk_inverted = is_u8 && layout.order() == zenpixels::ChannelOrder::CmykInverted;
     let is_cmyk = is_u8 && layout.order() == zenpixels::ChannelOrder::Cmyk;
 
     let row_bytes = w as usize * 4;
 
-    if is_bgra || is_cmyk_inverted {
+    if is_rgba || is_cmyk_inverted {
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
@@ -744,22 +763,27 @@ fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels::
                 *d = 255 - s;
             }
         }
-    } else if is_rgba {
+    } else if is_bgra {
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
-            dst[dst_start..dst_start + row_bytes].copy_from_slice(&src_row[..row_bytes]);
+            garb::bytes::rgba_to_bgra(
+                &src_row[..row_bytes],
+                &mut dst[dst_start..dst_start + row_bytes],
+            )
+            .unwrap();
         }
-        let _ = garb::bytes::rgba_to_bgra_inplace_strided(dst, w as usize, h as usize, dst_stride);
     } else {
         let channels = layout.channels();
+        let order = layout.order();
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
-            row_to_bgra(
+            row_to_rgba(
                 &mut dst[dst_start..dst_start + w as usize * 4],
                 src_row,
                 w as usize,
+                order,
                 channels,
             );
         }
@@ -768,10 +792,10 @@ fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &zenpixels::
 
 // ─── BitmapRowSink ───────────────────────────────────────────────────────────
 
-/// Row sink that writes decoded strips directly into a bitmap's BGRA strided buffer.
+/// Row sink that writes decoded strips directly into a bitmap's RGBA strided buffer.
 ///
-/// For 8-bit 4bpp formats (BGRA, RGBA): writes directly into the bitmap buffer
-/// using the bitmap stride. RGBA is swizzled to BGRA in `finish()`.
+/// For 8-bit 4bpp formats (RGBA, BGRA): writes directly into the bitmap buffer
+/// using the bitmap stride. BGRA is swizzled to RGBA in `finish()`.
 ///
 /// For 8-bit non-4bpp formats (RGB, Gray): uses a temporary buffer per strip,
 /// then converts into the bitmap with pixel expansion.
@@ -785,9 +809,9 @@ struct BitmapRowSink<'a> {
     width: u32,
     height: u32,
     temp: Vec<u8>,
-    /// True for 4bpp U8 (BGRA/RGBA) — writes directly into bitmap.
+    /// True for 4bpp U8 (RGBA/BGRA) — writes directly into bitmap.
     is_4bpp: bool,
-    /// True if output is RGBA and needs BGRA swizzle in finish().
+    /// True if output is BGRA and needs RGBA swizzle in finish().
     needs_swizzle: bool,
     /// Metadata of the previous non-4bpp strip (for deferred conversion).
     prev_strip: Option<StripMeta>,
@@ -820,15 +844,17 @@ impl BitmapRowSink<'_> {
         let bpp = meta.layout.bytes_per_pixel();
         let src_stride = meta.width as usize * bpp;
         let channels = meta.layout.channels();
+        let order = meta.layout.order();
 
         for row in 0..meta.height as usize {
             let src_start = row * src_stride;
             let dst_start = (meta.y as usize + row) * self.stride;
             let w = meta.width as usize;
-            row_to_bgra(
+            row_to_rgba(
                 &mut self.data[dst_start..dst_start + w * 4],
                 &self.temp[src_start..src_start + w * channels],
                 w,
+                order,
                 channels,
             );
         }
@@ -849,7 +875,8 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         self.width = width;
         self.height = height;
         self.is_4bpp = layout.bytes_per_pixel() == 4;
-        self.needs_swizzle = layout.order() == zenpixels::ChannelOrder::Rgba;
+        self.needs_swizzle =
+            matches!(layout.order(), zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx);
         Ok(())
     }
 
@@ -924,7 +951,7 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         if let Some(meta) = self.prev_strip.take() {
             self.convert_strip(meta);
         }
-        // Swizzle RGBA→BGRA in-place
+        // Swizzle BGRA→RGBA in-place
         if self.needs_swizzle {
             let _ = garb::bytes::rgba_to_bgra_inplace_strided(
                 self.data,
@@ -1089,7 +1116,7 @@ impl Decoder for ZenDecoder {
             let chars = zc::estimate::ImageCharacteristics::new(
                 info.width,
                 info.height,
-                zenpixels::PixelFormat::BGRA8_SRGB,
+                zenpixels::PixelFormat::RGBA8_SRGB,
             );
             let mut env = zc::estimate::ComputeEnvironment::host();
             if let Some(n) = c.current_security().max_threads {
@@ -1118,14 +1145,11 @@ impl Decoder for ZenDecoder {
                     Some(limits.max_memory_bytes.map_or(codec_cap, |m| m.min(codec_cap)));
             }
         }
-        // Request BGRA8_SRGB only — every zen codec supports it natively, so
-        // the codec does the (possibly vectorized) swizzle internally and
-        // writes straight into the imageflow BGRA bitmap. No RGBA/RGB/Gray
-        // fallback path: if a codec ever drops BGRA support that's a bug
-        // upstream, not something to silently paper over here.
+        // Request RGBA8_SRGB — every zen codec's native 4bpp format — so the
+        // codec writes directly into the imageflow RGBA bitmap with zero swizzle.
         // (CMYK JPEGs with CmykHandling::Passthrough still emit CmykInverted and
         // bypass this negotiation — handled as a special case downstream.)
-        let preferred = [zenpixels::PixelFormat::BGRA8_SRGB];
+        let preferred = [zenpixels::PixelFormat::RGBA8_SRGB];
 
         // Animation path: use persistent full-frame decoder
         let is_animated = matches!(info.sequence, zc::ImageSequence::Animation { .. });
@@ -1205,7 +1229,7 @@ impl Decoder for ZenDecoder {
                 .create_bitmap_u8(
                     w,
                     h,
-                    PixelLayout::BGRA,
+                    PixelLayout::RGBA,
                     false,
                     info.has_alpha,
                     ColorSpace::StandardRGB,
@@ -1304,7 +1328,7 @@ impl Decoder for ZenDecoder {
             .create_bitmap_u8(
                 w,
                 h,
-                PixelLayout::BGRA,
+                PixelLayout::RGBA,
                 false,
                 has_alpha,
                 ColorSpace::StandardRGB,

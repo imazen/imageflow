@@ -1,11 +1,11 @@
-use rgb::Bgra;
+use rgb::RGBA8;
 
 use crate::graphics::prelude::*;
 
 /// Populates a histogram from a window of a bitmap.
 /// histogram order is RGB
 pub fn populate_histogram_from_window(
-    window: &mut BitmapWindowMut<Bgra<u8, u8>>,
+    window: &mut BitmapWindowMut<RGBA8>,
     histograms: &mut [[u64; 256]; 3],
 ) -> Result<(), FlowError> {
     let [r, g, b] = histograms;

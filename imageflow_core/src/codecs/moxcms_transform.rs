@@ -1,7 +1,6 @@
 use crate::codecs::source_profile::SourceProfile;
 use crate::codecs::tiny_lru::TinyLru;
 use crate::graphics::bitmaps::{BitmapWindowMut, PixelLayout};
-use crate::graphics::swizzle::{copy_swap_br, swap_br_inplace};
 use crate::{ErrorKind, FlowError, Result};
 use moxcms::{
     curve_from_gamma, BarycentricWeightScale, Chromaticity, CicpColorPrimaries, CicpProfile,
@@ -76,7 +75,7 @@ enum CachedTransform {
     InPlace(Arc<dyn InPlaceTransformExecutor<u8> + Send + Sync>),
     Regular(Arc<Transform8BitExecutor>),
     /// Gray ICC: GrayAlpha input (2 bpp) → RGBA output (4 bpp).
-    /// Needs dedicated apply logic since the frame is BGRA (4 bpp).
+    /// Needs dedicated apply logic since the frame is RGBA (4 bpp).
     Gray(Arc<Transform8BitExecutor>),
 }
 
@@ -84,15 +83,15 @@ pub struct MoxcmsTransformCache;
 
 #[allow(clippy::too_many_arguments)]
 impl MoxcmsTransformCache {
-    /// Apply a color transform from `profile` to sRGB on the given BGRA frame.
+    /// Apply a color transform from `profile` to sRGB on the given RGBA frame.
     pub fn transform_to_srgb(
         frame: &mut BitmapWindowMut<u8>,
         profile: &SourceProfile,
     ) -> Result<()> {
-        if frame.info().pixel_layout() != PixelLayout::BGRA {
+        if frame.info().pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(
                 ErrorKind::InvalidArgument,
-                "moxcms transform requires BGRA pixel layout, got {:?}",
+                "moxcms transform requires RGBA pixel layout, got {:?}",
                 frame.info().pixel_layout()
             ));
         }
@@ -232,7 +231,7 @@ impl MoxcmsTransformCache {
 
         if is_gray {
             // Gray ICC → RGBA: needs dedicated apply path because the frame
-            // is BGRA (4 bpp) but the transform expects GrayAlpha input (2 bpp).
+            // is RGBA (4 bpp) but the transform expects GrayAlpha input (2 bpp).
             let transform =
                 build_transform_8bit(&src, Layout::GrayAlpha, &dst, Layout::Rgba, opts)?;
             Ok(CachedTransform::Gray(transform))
@@ -278,10 +277,10 @@ impl MoxcmsTransformCache {
         Self::create_transform_prefer_in_place(&src, &dst, opts)
     }
 
-    /// Transform inverted-CMYK frame data to sRGB BGRA using a CMYK ICC profile.
+    /// Transform inverted-CMYK frame data to sRGB RGBA using a CMYK ICC profile.
     ///
     /// mozjpeg outputs CMYK as 4 bytes/pixel with inverted values (255-C, 255-M, 255-Y, 255-K).
-    /// We un-invert, apply the ICC CMYK→RGB transform, and write BGRA output.
+    /// We un-invert, apply the ICC CMYK→RGB transform, and write RGBA output.
     ///
     /// Overrides `rendering_intent` from the default (RelativeColorimetric, set in
     /// `lut_transform_opts`) back to Perceptual for CMYK sources. moxcms does not yet
@@ -312,8 +311,7 @@ impl MoxcmsTransformCache {
             transform
                 .transform(row, &mut scratch)
                 .map_err(|e| FlowError::from_cms_error(e).at(here!()))?;
-            // Copy RGBA → BGRA (swap R↔B) — symmetric operation
-            copy_swap_br(&scratch, row);
+            row.copy_from_slice(&scratch);
         }
 
         Ok(())
@@ -348,19 +346,13 @@ impl MoxcmsTransformCache {
         }
     }
 
-    /// Apply a cached transform to a BGRA frame.
-    /// moxcms only supports RGBA layout, so we swizzle B↔R around the transform.
+    /// Apply a cached transform directly to an RGBA frame (zero swizzling).
     fn apply_transform(frame: &mut BitmapWindowMut<u8>, transform: &CachedTransform) -> Result<()> {
         match transform {
             CachedTransform::InPlace(t) => {
                 for mut scanline in frame.scanlines() {
                     let row = scanline.row_mut();
-                    // BGRA → RGBA swap (B↔R)
-                    swap_br_inplace(row);
-                    // In-place color transform
                     t.transform(row).map_err(|e| FlowError::from_cms_error(e).at(here!()))?;
-                    // RGBA → BGRA swap (B↔R)
-                    swap_br_inplace(row);
                 }
                 Ok(())
             }
@@ -370,37 +362,28 @@ impl MoxcmsTransformCache {
                 let mut scratch = vec![0u8; row_bytes];
                 for mut scanline in frame.scanlines() {
                     let row = scanline.row_mut();
-                    // Copy BGRA → RGBA into scratch
-                    copy_swap_br(row, &mut scratch);
-                    // Transform scratch(RGBA) → row(RGBA)
+                    scratch.copy_from_slice(row);
                     t.transform(&scratch, row)
                         .map_err(|e| FlowError::from_cms_error(e).at(here!()))?;
-                    // Row is now RGBA, swap to BGRA
-                    swap_br_inplace(row);
                 }
                 Ok(())
             }
             CachedTransform::Gray(t) => {
-                // Gray ICC: frame is BGRA (4 bpp) but transform expects GrayAlpha (2 bpp)
-                // input and produces RGBA (4 bpp) output.
-                // For grayscale images, R=G=B so we take B channel as gray value.
+                // Gray ICC: frame is RGBA (4 bpp) and transform expects GrayAlpha (2 bpp)
+                // input and produces RGBA (4 bpp) output directly into `row`.
+                // For grayscale images, R=G=B so we take R channel as gray value.
                 let w = frame.w() as usize;
                 let mut gray_alpha = vec![0u8; w * 2];
-                let mut rgba_out = vec![0u8; w * 4];
                 for mut scanline in frame.scanlines() {
                     let row = scanline.row_mut();
-                    // Extract gray + alpha from BGRA pixels
                     for (pixel, ga) in
                         row.as_chunks::<4>().0.iter().zip(gray_alpha.as_chunks_mut::<2>().0)
                     {
-                        ga[0] = pixel[0]; // Gray ← B (R=G=B for grayscale)
+                        ga[0] = pixel[0]; // Gray ← R (R=G=B for grayscale)
                         ga[1] = pixel[3]; // Alpha
                     }
-                    // Transform GrayAlpha → RGBA
-                    t.transform(&gray_alpha, &mut rgba_out)
+                    t.transform(&gray_alpha, row)
                         .map_err(|e| FlowError::from_cms_error(e).at(here!()))?;
-                    // Write RGBA output back as BGRA (swap R↔B)
-                    copy_swap_br(&rgba_out, row);
                 }
                 Ok(())
             }

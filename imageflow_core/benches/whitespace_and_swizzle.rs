@@ -78,7 +78,7 @@ fn make_bordered_bitmap(w: u32, h: u32) -> Bitmap {
     let mut bitmap = Bitmap::create_u8(
         w,
         h,
-        PixelLayout::BGRA,
+        PixelLayout::RGBA,
         true,
         true,
         ColorSpace::StandardRGB,

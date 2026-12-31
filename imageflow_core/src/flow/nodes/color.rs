@@ -23,8 +23,8 @@ impl NodeDefMutateBitmap for ColorMatrixSrgbMutDef {
             let mut bitmap_bitmap =
                 bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
 
-            let mut window = bitmap_bitmap.get_window_bgra32().unwrap();
-            crate::graphics::color_matrix::window_bgra32_apply_color_matrix(&mut window, matrix)
+            let mut window = bitmap_bitmap.get_window_rgba32().unwrap();
+            crate::graphics::color_matrix::window_rgba32_apply_color_matrix(&mut window, matrix)
                 .map_err(|e| e.at(here!()))?;
             bitmap_bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
 

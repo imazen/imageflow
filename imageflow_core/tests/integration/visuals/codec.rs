@@ -411,7 +411,7 @@ fn test_jpeg_alpha_is_opaque() {
     window.normalize_unused_alpha().unwrap();
 
     // Verify every pixel's alpha is 255
-    for line in window.scanlines_bgra().unwrap() {
+    for line in window.scanlines_rgba().unwrap() {
         for pix in line.row() {
             assert_eq!(
                 pix.a, 255,

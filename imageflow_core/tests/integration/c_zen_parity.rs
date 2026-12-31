@@ -19,13 +19,13 @@ fn fetch_fixture(rel: &str) -> Vec<u8> {
         .unwrap_or_else(|e| panic!("failed to fetch fixture {rel}: {e}"))
 }
 
-/// Decoded BGRA8 image snapshot for direct pixel and zensim comparison.
+/// Decoded RGBA8 image snapshot for direct pixel and zensim comparison.
 #[derive(Clone)]
-struct BgraImage {
+struct RgbaImage {
     w: u32,
     h: u32,
-    /// Packed `w * h * 4` bytes in BGRA8 order.
-    bgra: Vec<u8>,
+    /// Packed `w * h * 4` bytes in RGBA8 order.
+    rgba: Vec<u8>,
     alpha_meaningful: bool,
 }
 
@@ -39,7 +39,7 @@ struct DiffMetrics {
     total_pixels: usize,
 }
 
-fn compare_bgra(expected: &BgraImage, actual: &BgraImage) -> DiffMetrics {
+fn compare_rgba(expected: &RgbaImage, actual: &RgbaImage) -> DiffMetrics {
     assert_eq!(
         (expected.w, expected.h),
         (actual.w, actual.h),
@@ -55,7 +55,7 @@ fn compare_bgra(expected: &BgraImage, actual: &BgraImage) -> DiffMetrics {
 
     let mut max_ch = [0u8; 4];
     let mut differing = 0usize;
-    for (ep, ap) in expected.bgra.as_chunks::<4>().0.iter().zip(actual.bgra.as_chunks::<4>().0) {
+    for (ep, ap) in expected.rgba.as_chunks::<4>().0.iter().zip(actual.rgba.as_chunks::<4>().0) {
         // Fully transparent pixels (alpha == 0 in both images) are visually
         // invisible; lossless encoders such as zenpng and zenwebp intentionally
         // zero RGB under alpha == 0 for better compression.
@@ -81,9 +81,9 @@ fn compare_bgra(expected: &BgraImage, actual: &BgraImage) -> DiffMetrics {
         100.0
     } else if w >= 8 && h >= 8 {
         let z = Zensim::new(ZensimProfile::latest());
-        let exp_src = StridedBytes::try_new(&expected.bgra, w, h, stride, ZPixelFormat::Srgb8Bgra)
+        let exp_src = StridedBytes::try_new(&expected.rgba, w, h, stride, ZPixelFormat::Srgb8Rgba)
             .expect("expected zensim StridedBytes");
-        let act_src = StridedBytes::try_new(&actual.bgra, w, h, stride, ZPixelFormat::Srgb8Bgra)
+        let act_src = StridedBytes::try_new(&actual.rgba, w, h, stride, ZPixelFormat::Srgb8Rgba)
             .expect("actual zensim StridedBytes");
         z.compute(&exp_src, &act_src).expect("zensim compute").score()
     } else {
@@ -101,7 +101,7 @@ fn compare_bgra(expected: &BgraImage, actual: &BgraImage) -> DiffMetrics {
     }
 }
 
-fn capture_from_ctx(ctx: &Context, capture_id: i32) -> BgraImage {
+fn capture_from_ctx(ctx: &Context, capture_id: i32) -> RgbaImage {
     let key = ctx.get_captured_bitmap_key(capture_id).expect("missing captured bitmap");
     let bitmaps = ctx.borrow_bitmaps().unwrap();
     let mut bm = bitmaps.try_borrow_mut(key).unwrap();
@@ -110,21 +110,21 @@ fn capture_from_ctx(ctx: &Context, capture_id: i32) -> BgraImage {
     let w = win.w();
     let h = win.h();
     let bpp = win.t_per_pixel();
-    assert_eq!(bpp, 4, "expected 4bpp BGRA/BGRX bitmap, got {bpp}");
-    let mut bgra = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    assert_eq!(bpp, 4, "expected 4bpp RGBA/RGBX bitmap, got {bpp}");
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
     for y in 0..h as usize {
         let row = win.row(y).unwrap();
         if alpha_meaningful {
-            bgra.extend_from_slice(&row[..(w as usize) * 4]);
+            rgba.extend_from_slice(&row[..(w as usize) * 4]);
         } else {
-            // Normalize opaque BGRX alpha channel to 0xFF so unused padding bytes
+            // Normalize opaque RGBX alpha channel to 0xFF so unused padding bytes
             // never cause spurious channel deltas between decoders.
             for px in row[..(w as usize) * 4].as_chunks::<4>().0 {
-                bgra.extend_from_slice(&[px[0], px[1], px[2], 0xFF]);
+                rgba.extend_from_slice(&[px[0], px[1], px[2], 0xFF]);
             }
         }
     }
-    BgraImage { w, h, bgra, alpha_meaningful }
+    RgbaImage { w, h, rgba, alpha_meaningful }
 }
 
 fn restrict_to_zen(ctx: &mut Context) {
@@ -151,7 +151,7 @@ fn decode_bytes(
     bytes: &[u8],
     commands: Option<Vec<s::DecoderCommand>>,
     apply_policy: impl FnOnce(&mut Context),
-) -> (BgraImage, s::ImageInfo) {
+) -> (RgbaImage, s::ImageInfo) {
     test_init();
     let mut ctx = Context::create().unwrap();
     apply_policy(&mut ctx);
@@ -452,7 +452,7 @@ fn zen_decode_representative_formats_color_profiles_and_exif() {
                 Some(vec![s::DecoderCommand::DiscardColorProfile]),
                 restrict_to_zen,
             );
-            let m = compare_bgra(&raw, &managed);
+            let m = compare_rgba(&raw, &managed);
             assert!(
                 m.differing_pixels > 0,
                 "[{name}] ICC transform produced identical pixels to DiscardColorProfile"
@@ -526,7 +526,7 @@ fn zen_encode_lossless_exact_roundtrips_and_structural_invariants() {
 
     // 1. Pixel-exact lossless roundtrips across PNG (Libpng, Lodepng->zenpng, Pngquant fallback)
     //    and WebPLossless.
-    let exact_cases: Vec<(&str, &[u8], &BgraImage, s::EncoderPreset)> = vec![
+    let exact_cases: Vec<(&str, &[u8], &RgbaImage, s::EncoderPreset)> = vec![
         (
             "libpng_png32_default",
             &shirt,
@@ -579,7 +579,7 @@ fn zen_encode_lossless_exact_roundtrips_and_structural_invariants() {
     for (name, input, expected, preset) in exact_cases {
         let out = encode_bytes_from_input(input, preset, restrict_to_zen);
         let (dec, _) = decode_bytes(&out, None, restrict_to_zen);
-        let m = compare_bgra(expected, &dec);
+        let m = compare_rgba(expected, &dec);
         assert_eq!(
             m.max_delta, 0,
             "[{name}] lossless roundtrip must be exact, got {:?}",
@@ -628,7 +628,7 @@ fn zen_encode_lossless_exact_roundtrips_and_structural_invariants() {
     assert!(pq_alpha.windows(4).any(|w| w == b"PLTE"), "Pngquant alpha missing PLTE");
     assert!(pq_alpha.windows(4).any(|w| w == b"tRNS"), "Pngquant alpha missing tRNS");
     let (pq_alpha_dec, _) = decode_bytes(&pq_alpha, None, restrict_to_zen);
-    let pq_alpha_m = compare_bgra(&shirt_src, &pq_alpha_dec);
+    let pq_alpha_m = compare_rgba(&shirt_src, &pq_alpha_dec);
     assert!(
         pq_alpha_m.zensim_score >= 85.0 && pq_alpha_m.max_channel_delta[3] <= 40,
         "Pngquant alpha regression on shirt_transparent: zensim={:.2}, maxΔ={:?}",
@@ -697,7 +697,7 @@ fn zen_encode_lossy_quality_monotonicity_and_ui_chroma_sharpness() {
             restrict_to_zen,
         );
         let (dec, _) = decode_bytes(&out, None, restrict_to_zen);
-        let m = compare_bgra(&photo_src, &dec);
+        let m = compare_rgba(&photo_src, &dec);
         assert!(
             m.zensim_score > prev_score && out.len() > prev_size,
             "Mozjpeg q={q} not monotonic: score {:.2} vs {prev_score:.2}, bytes {} vs {prev_size}",
@@ -719,7 +719,7 @@ fn zen_encode_lossy_quality_monotonicity_and_ui_chroma_sharpness() {
             restrict_to_zen,
         );
         let (dec, _) = decode_bytes(&out, None, restrict_to_zen);
-        let m = compare_bgra(&photo_src, &dec);
+        let m = compare_rgba(&photo_src, &dec);
         assert!(
             m.zensim_score > prev_w_score && out.len() > prev_w_size,
             "WebPLossy q={q} not monotonic: score {:.2} vs {prev_w_score:.2}, bytes {} vs {prev_w_size}",
@@ -738,7 +738,7 @@ fn zen_encode_lossy_quality_monotonicity_and_ui_chroma_sharpness() {
         restrict_to_zen,
     );
     let (ui_dec, _) = decode_bytes(&ui_jpg, None, restrict_to_zen);
-    let ui_m = compare_bgra(&ui_src, &ui_dec);
+    let ui_m = compare_rgba(&ui_src, &ui_dec);
     eprintln!(
         "[zen/ui_q95]  mozjpeg_q95: zensim={:.2} maxΔ={:?} bytes={}",
         ui_m.zensim_score,

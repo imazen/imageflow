@@ -530,16 +530,26 @@ pub fn file_extension_for_bytes(bytes: &[u8]) -> &'static str {
 /// Checksum bitmap pixels using seahash with dimensions baked in.
 ///
 /// Iterates scanlines to exclude stride padding. Dimensions are prepended
-/// to avoid collisions between differently-shaped images.
+/// to avoid collisions between differently-shaped images. 4bpp RGBA rows are
+/// hashed in BGRA byte order so historical `visual_check_bitmap!` baselines
+/// remain bit-identical across the internal BGRA→RGBA storage migration.
 pub fn checksum_bitmap_window(bitmap_window: &mut BitmapWindowMut<u8>) -> String {
     let w = bitmap_window.w();
     let h = bitmap_window.h();
+    let bpp = bitmap_window.t_per_pixel();
 
-    let mut buf = Vec::with_capacity(8 + (w as usize * h as usize * 4));
+    let mut buf = Vec::with_capacity(8 + (w as usize * h as usize * bpp));
     buf.extend_from_slice(&w.to_le_bytes());
     buf.extend_from_slice(&h.to_le_bytes());
     for line in bitmap_window.scanlines() {
-        buf.extend_from_slice(line.row());
+        let row = line.row();
+        if bpp == 4 {
+            for px in row.as_chunks::<4>().0 {
+                buf.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+        } else {
+            buf.extend_from_slice(row);
+        }
     }
 
     let hash = seahash::hash(&buf);
@@ -657,7 +667,7 @@ pub struct Constraints {
     pub max_file_size: Option<usize>,
 }
 
-/// Compare two BGRA bitmaps using zensim-regress.
+/// Compare two RGBA bitmaps using zensim-regress.
 ///
 /// Returns `(passed, zdsim)` — the pass/fail result and the measured zdsim
 /// dissimilarity (0 = identical, higher = worse).
@@ -686,14 +696,14 @@ fn compare_bitmaps_zensim(
     let expected_stride = expected.info().t_stride() as usize;
 
     let actual_img =
-        StridedBytes::try_new(actual.get_slice(), aw, ah, actual_stride, PixelFormat::Srgb8Bgra)
+        StridedBytes::try_new(actual.get_slice(), aw, ah, actual_stride, PixelFormat::Srgb8Rgba)
             .expect("actual bitmap: invalid for zensim");
     let expected_img = StridedBytes::try_new(
         expected.get_slice(),
         ew,
         eh,
         expected_stride,
-        PixelFormat::Srgb8Bgra,
+        PixelFormat::Srgb8Rgba,
     )
     .expect("expected bitmap: invalid for zensim");
 
@@ -726,18 +736,13 @@ fn compare_bitmaps_zensim(
     (report.passed(), zdsim)
 }
 
-/// Convert a strided BGRA BitmapWindowMut to packed RGBA bytes.
+/// Convert a strided RGBA BitmapWindowMut to packed RGBA bytes.
 fn bitmap_to_rgba_bytes(bm: &BitmapWindowMut<u8>, w: u32, h: u32) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    let row_bytes = (w as usize) * 4;
+    let mut rgba = Vec::with_capacity(row_bytes * (h as usize));
     for row in 0..h as usize {
         let slice = bm.row(row).unwrap();
-        for x in 0..w as usize {
-            let b = slice[x * 4];
-            let g = slice[x * 4 + 1];
-            let r = slice[x * 4 + 2];
-            let a = slice[x * 4 + 3];
-            rgba.extend_from_slice(&[r, g, b, a]);
-        }
+        rgba.extend_from_slice(&slice[..row_bytes]);
     }
     rgba
 }
@@ -878,9 +883,9 @@ pub fn check_visual_bitmap(
         w,
         h,
         stride,
-        zensim::PixelFormat::Srgb8Bgra,
+        zensim::PixelFormat::Srgb8Rgba,
     )
-    .expect("BGRA bitmap invalid for zensim");
+    .expect("RGBA bitmap invalid for zensim");
 
     check_against_baselines(global_manager(), identity, detail, &hash, &actual_img, tolerance)
 }
@@ -917,9 +922,9 @@ pub fn check_visual_bytes(
         w,
         h,
         stride,
-        zensim::PixelFormat::Srgb8Bgra,
+        zensim::PixelFormat::Srgb8Rgba,
     )
-    .expect("BGRA bitmap invalid for zensim");
+    .expect("RGBA bitmap invalid for zensim");
 
     check_against_baselines(global_manager(), identity, detail, &hash, &actual_img, tolerance)
 }
@@ -1013,10 +1018,10 @@ mod baseline_check_tests {
     use std::panic::AssertUnwindSafe;
 
     const IDENTITY: TestIdentity = TestIdentity { module: "harness", func_name: "visual_check" };
-    fn solid_bgra(b: u8, g: u8, r: u8, a: u8) -> [u8; 16 * 16 * 4] {
+    fn solid_rgba(r: u8, g: u8, b: u8, a: u8) -> [u8; 16 * 16 * 4] {
         let mut buf = [0u8; 16 * 16 * 4];
         for px in buf.as_chunks_mut::<4>().0 {
-            *px = [b, g, r, a];
+            *px = [r, g, b, a];
         }
         buf
     }
@@ -1049,7 +1054,7 @@ mod baseline_check_tests {
         tolerance: &Tolerance,
     ) -> std::thread::Result<bool> {
         let actual =
-            zensim::StridedBytes::try_new(pixels, 16, 16, 16 * 4, zensim::PixelFormat::Srgb8Bgra)
+            zensim::StridedBytes::try_new(pixels, 16, 16, 16 * 4, zensim::PixelFormat::Srgb8Rgba)
                 .unwrap();
         panic::catch_unwind(AssertUnwindSafe(|| {
             check_against_baselines(manager, &IDENTITY, "", hash, &actual, tolerance)
@@ -1060,7 +1065,7 @@ mod baseline_check_tests {
     fn hash_mismatch_without_a_reference_fails_and_saves_nothing() {
         let (manager, dir) =
             manager_with_baseline("mismatch", &checksum_bytes(b"the accepted output"));
-        let gray = solid_bgra(128, 128, 128, 255);
+        let gray = solid_rgba(128, 128, 128, 255);
         assert!(check_pixels(
             &manager,
             &checksum_bytes(b"a different output"),
@@ -1075,7 +1080,7 @@ mod baseline_check_tests {
     fn hash_match_saves_the_local_reference() {
         let hash = checksum_bytes(b"the accepted output");
         let (manager, dir) = manager_with_baseline("match", &hash);
-        let gray = solid_bgra(128, 128, 128, 255);
+        let gray = solid_rgba(128, 128, 128, 255);
         assert!(check_pixels(&manager, &hash, &gray, &Tolerance::exact()).unwrap());
         assert!(dir.join("images").join(IDENTITY.module).join("visual_check.png").exists());
     }
@@ -1084,8 +1089,8 @@ mod baseline_check_tests {
     fn hash_mismatch_against_saved_reference_fails_without_overwriting() {
         let baseline_hash = checksum_bytes(b"the accepted output");
         let (manager, dir) = manager_with_baseline("mismatch_with_ref", &baseline_hash);
-        let gray = solid_bgra(128, 128, 128, 255);
-        let white = solid_bgra(255, 255, 255, 255);
+        let gray = solid_rgba(128, 128, 128, 255);
+        let white = solid_rgba(255, 255, 255, 255);
         assert!(check_pixels(&manager, &baseline_hash, &gray, &Tolerance::exact()).unwrap());
 
         let ref_path = dir.join("images").join(IDENTITY.module).join("visual_check.png");
@@ -1104,7 +1109,7 @@ mod baseline_check_tests {
     fn within_tolerance_passes_without_overwriting_reference() {
         let baseline_hash = checksum_bytes(b"the accepted output");
         let (manager, dir) = manager_with_baseline("within_tol", &baseline_hash);
-        let gray = solid_bgra(128, 128, 128, 255);
+        let gray = solid_rgba(128, 128, 128, 255);
         let mut near_gray = gray;
         near_gray[0] = 129; // 1 channel of 1 pixel off by 1
         assert!(check_pixels(&manager, &baseline_hash, &gray, &Tolerance::exact()).unwrap());

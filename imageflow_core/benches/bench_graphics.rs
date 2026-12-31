@@ -20,7 +20,7 @@ fn benchmark_transpose(ctx: &mut Criterion) {
         let mut a = Bitmap::create_u8(
             w,
             h,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,
@@ -30,7 +30,7 @@ fn benchmark_transpose(ctx: &mut Criterion) {
         let mut b = Bitmap::create_u8(
             h,
             w,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,
@@ -99,7 +99,7 @@ fn benchmark_transpose_block_sizes(_ctx: &mut Criterion) {
 
 // cargo bench -- benchmark_flip_v
 fn benchmark_flip_v(ctx: &mut Criterion) {
-    let fmts = [PixelLayout::BGRA];
+    let fmts = [PixelLayout::RGBA];
 
     for &fmt in fmts.iter() {
         for w in (500u32..3000u32).step_by(2373) {
@@ -125,7 +125,7 @@ fn benchmark_flip_v(ctx: &mut Criterion) {
 
                 group.bench_function("Rust", |b| {
                     b.iter(|| {
-                        imageflow_core::graphics::flip::flow_bitmap_bgra_flip_vertical_safe(
+                        imageflow_core::graphics::flip::flow_bitmap_rgba_flip_vertical_safe(
                             &mut bitmap_a,
                         )
                         .unwrap();
@@ -140,7 +140,7 @@ fn benchmark_flip_v(ctx: &mut Criterion) {
 
 // cargo bench --bench bench_graphics  -- flip_h
 fn benchmark_flip_h(ctx: &mut Criterion) {
-    let fmts = [PixelLayout::BGRA];
+    let fmts = [PixelLayout::RGBA];
 
     for &fmt in fmts.iter() {
         for w in (500u32..3000u32).step_by(2373) {
@@ -165,7 +165,7 @@ fn benchmark_flip_h(ctx: &mut Criterion) {
 
                 group.bench_function("Rust", |b| {
                     b.iter(|| {
-                        imageflow_core::graphics::flip::flow_bitmap_bgra_flip_horizontal_safe(
+                        imageflow_core::graphics::flip::flow_bitmap_rgba_flip_horizontal_safe(
                             &mut a,
                         )
                         .unwrap();
@@ -179,7 +179,7 @@ fn benchmark_flip_h(ctx: &mut Criterion) {
 }
 
 fn benchmark_scale_2d(ctx: &mut Criterion) {
-    let fmts = [PixelLayout::BGRA];
+    let fmts = [PixelLayout::RGBA];
     let float_spaces = [WorkingFloatspace::LinearRGB, WorkingFloatspace::StandardRGB];
     for &float_space in float_spaces.iter() {
         for &fmt in fmts.iter() {
@@ -188,7 +188,7 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
                     let mut bitmap_a = Bitmap::create_u8(
                         w,
                         h,
-                        PixelLayout::BGRA,
+                        PixelLayout::RGBA,
                         true,
                         true,
                         ColorSpace::LinearRGB,
@@ -199,7 +199,7 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
                     let mut bitmap_b = Bitmap::create_u8(
                         800u32,
                         800u32,
-                        PixelLayout::BGRA,
+                        PixelLayout::RGBA,
                         true,
                         true,
                         ColorSpace::LinearRGB,
@@ -391,7 +391,7 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
         let mut src_bitmap = Bitmap::create_u8(
             src_w,
             src_h,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,
@@ -418,7 +418,7 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
         let mut dst_bitmap = Bitmap::create_u8(
             dst_w,
             dst_h,
-            PixelLayout::BGRA,
+            PixelLayout::RGBA,
             true,
             true,
             ColorSpace::StandardRGB,

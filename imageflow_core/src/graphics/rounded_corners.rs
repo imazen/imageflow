@@ -184,18 +184,18 @@ impl QuadrantInfo {
 //     }
 // }
 
-pub fn flow_bitmap_bgra_clear_around_rounded_corners(
-    b: &mut BitmapWindowMut<BGRA8>,
+pub fn flow_bitmap_rgba_clear_around_rounded_corners(
+    b: &mut BitmapWindowMut<rgb::RGBA8>,
     round_corners_mode: RoundCornersMode,
     color: Color,
 ) -> Result<(), FlowError> {
-    if b.info().pixel_layout() != PixelLayout::BGRA {
-        return Err(nerror!(ErrorKind::InvalidArgument, "Only BGRA supported for rounded corners"));
+    if b.info().pixel_layout() != PixelLayout::RGBA {
+        return Err(nerror!(ErrorKind::InvalidArgument, "Only RGBA supported for rounded corners"));
     }
 
     let colorcontext = ColorContext::new(WorkingFloatspace::LinearRGB, 0f32);
     let matte32 = color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?;
-    let matte = matte32.to_bgra8();
+    let matte = matte32.to_rgba8();
 
     let alpha_to_float = (1.0f32) / 255.0f32;
 
@@ -320,10 +320,10 @@ pub fn flow_bitmap_bgra_clear_around_rounded_corners(
 
                     let matte_a = (1.0f32 - pixel_a_f32) * matte_a;
                     let final_a: f32 = matte_a + pixel_a_f32;
-                    row_pixels[x] = rgb::alt::BGRA8 {
-                        b: colorcontext.floatspace_to_srgb(
-                            (colorcontext.srgb_to_floatspace(pixel.b) * pixel_a_f32
-                                + matte_b * matte_a)
+                    row_pixels[x] = rgb::RGBA8 {
+                        r: colorcontext.floatspace_to_srgb(
+                            (colorcontext.srgb_to_floatspace(pixel.r) * pixel_a_f32
+                                + matte_r * matte_a)
                                 / final_a,
                         ),
                         g: colorcontext.floatspace_to_srgb(
@@ -331,9 +331,9 @@ pub fn flow_bitmap_bgra_clear_around_rounded_corners(
                                 + matte_g * matte_a)
                                 / final_a,
                         ),
-                        r: colorcontext.floatspace_to_srgb(
-                            (colorcontext.srgb_to_floatspace(pixel.r) * pixel_a_f32
-                                + matte_r * matte_a)
+                        b: colorcontext.floatspace_to_srgb(
+                            (colorcontext.srgb_to_floatspace(pixel.b) * pixel_a_f32
+                                + matte_b * matte_a)
                                 / final_a,
                         ),
                         a: uchar_clamp_ff(255f32 * final_a),

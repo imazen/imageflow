@@ -47,10 +47,10 @@ pub fn scale_and_render(
             .ok_or_else(|| nerror!(ErrorKind::InvalidArgument, "Crop window out of bounds"))?
     };
 
-    if input.info().pixel_layout() != PixelLayout::BGRA {
+    if input.info().pixel_layout() != PixelLayout::RGBA {
         return Err(nerror!(ErrorKind::MethodNotImplemented));
     }
-    if cropped_canvas.info().pixel_layout() != PixelLayout::BGRA {
+    if cropped_canvas.info().pixel_layout() != PixelLayout::RGBA {
         return Err(nerror!(ErrorKind::MethodNotImplemented));
     }
 
@@ -71,7 +71,7 @@ pub fn scale_and_render(
             )?;
         }
         BitmapCompositing::BlendWithMatte(ref color) => {
-            let bgra = color.to_bgra8().unwrap_or(rgb::alt::BGRA8 { b: 0, g: 0, r: 0, a: 0 });
+            let rgba = color.to_rgba8().unwrap_or(rgb::RGBA8::new(0, 0, 0, 0));
             resize_with_matte(
                 &input,
                 &mut cropped_canvas,
@@ -79,7 +79,7 @@ pub fn scale_and_render(
                 zen_filter,
                 linear,
                 alpha_meaningful,
-                bgra,
+                rgba,
             )?;
         }
         BitmapCompositing::BlendWithSelf => {
@@ -130,7 +130,7 @@ fn resize_with_matte(
     filter: ZenFilter,
     linear: bool,
     alpha_meaningful: bool,
-    matte: rgb::alt::BGRA8,
+    matte: rgb::RGBA8,
 ) -> Result<(), FlowError> {
     let desc = pixel_desc(alpha_meaningful);
     let mut builder = ResizeConfig::builder(input.w(), input.h(), info.w, info.h)
@@ -146,9 +146,7 @@ fn resize_with_matte(
     }
     let config = builder.build();
 
-    // SolidBackground takes (r, g, b, a) positional args. Since our data is BGRA,
-    // pass B as the first arg so pixel[0] = linear(B), matching the BGRA channel order.
-    let bg = SolidBackground::from_srgb_u8(matte.b, matte.g, matte.r, matte.a, &desc);
+    let bg = SolidBackground::from_srgb_u8(matte.r, matte.g, matte.b, matte.a, &desc);
     let mut stream = StreamingResize::with_background(&config, bg).map_err(|e| {
         FlowError::from_at_error(ErrorKind::InvalidState, "zenresize composite", &e)
     })?;
@@ -277,7 +275,7 @@ fn drain_resize_u8<B: zenresize::Background>(
     Ok(())
 }
 
-/// Composite a linear f32 row (BGRA order, straight alpha) over a sRGB u8 canvas row.
+/// Composite a linear f32 row (RGBA order, straight alpha) over a sRGB u8 canvas row.
 ///
 /// When the source has no meaningful alpha its pixels replace the canvas. When the canvas has
 /// none it is opaque, whatever value its unused alpha byte holds.
@@ -300,11 +298,11 @@ fn composite_f32_over_srgb_u8(
             continue;
         }
         let src_a = src_px[3];
-        let [src_b, src_g, src_r] = [src_px[0] * src_a, src_px[1] * src_a, src_px[2] * src_a];
+        let [src_r, src_g, src_b] = [src_px[0] * src_a, src_px[1] * src_a, src_px[2] * src_a];
         if src_a > 0.994f32 {
-            canvas_px[0] = cc.floatspace_to_srgb(src_b);
+            canvas_px[0] = cc.floatspace_to_srgb(src_r);
             canvas_px[1] = cc.floatspace_to_srgb(src_g);
-            canvas_px[2] = cc.floatspace_to_srgb(src_r);
+            canvas_px[2] = cc.floatspace_to_srgb(src_b);
             canvas_px[3] = 255;
         } else {
             let dest_a = canvas_px[3];
@@ -312,13 +310,13 @@ fn composite_f32_over_srgb_u8(
                 (1.0f32 - src_a) * (dest_alpha_coeff * dest_a as i32 as f32 + dest_alpha_offset);
             let final_alpha = src_a + dest_coeff;
             canvas_px[0] = cc.floatspace_to_srgb(
-                (src_b + dest_coeff * cc.srgb_to_floatspace(canvas_px[0])) / final_alpha,
+                (src_r + dest_coeff * cc.srgb_to_floatspace(canvas_px[0])) / final_alpha,
             );
             canvas_px[1] = cc.floatspace_to_srgb(
                 (src_g + dest_coeff * cc.srgb_to_floatspace(canvas_px[1])) / final_alpha,
             );
             canvas_px[2] = cc.floatspace_to_srgb(
-                (src_r + dest_coeff * cc.srgb_to_floatspace(canvas_px[2])) / final_alpha,
+                (src_b + dest_coeff * cc.srgb_to_floatspace(canvas_px[2])) / final_alpha,
             );
             canvas_px[3] = uchar_clamp_ff(final_alpha * 255_f32);
         }
@@ -329,14 +327,14 @@ fn uchar_clamp_ff(clr: f32) -> u8 {
     color::uchar_clamp_ff(clr)
 }
 
-/// Build the PixelFormat for BGRA u8 sRGB with the right alpha mode.
+/// Build the PixelFormat for RGBA u8 sRGB with the right alpha mode.
 fn pixel_desc(alpha_meaningful: bool) -> PixelFormat {
     if alpha_meaningful {
         // Straight alpha — zenresize will premultiply internally before filtering
-        PixelFormat::BGRA8_SRGB
+        PixelFormat::RGBA8_SRGB
     } else {
         // 4 channels, no meaningful alpha — treat 4th byte as padding so zenresize skips premultiply
-        PixelFormat::BGRX8_SRGB
+        PixelFormat::RGBX8_SRGB
     }
 }
 
@@ -400,7 +398,7 @@ mod composite_tests {
                 .create_bitmap_u8(
                     SIZE,
                     SIZE,
-                    PixelLayout::BGRA,
+                    PixelLayout::RGBA,
                     false,
                     alpha_meaningful,
                     ColorSpace::StandardRGB,
