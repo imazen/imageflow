@@ -82,7 +82,8 @@ tolerance max-delta:3 zensim:95 (dissim 0.05) pixels-changed:100.0%
 ## test_problematic_png_lossy crop_1230x760
 tolerance zensim:95 (dissim 0.05)
 x mad-kite-f0fa059c45:sea  x86_64-avx512  @8ca16e2d  superseded
-= royal-pike-d9c1d82db7:sea  x86_64-avx512  @813f25f2  human-verified zenquant vs lame-fox-0e8a329214:sea (zensim:82.1, max-delta:[69,23,42])
+= oral-hive-974ef7b325:sea  x86_64-avx512  @ee75d5a3  human-verified zenpng v2 Balanced vs royal-pike-d9c1d82db7:sea (zensim:93.5, max-delta:[46,14,16])
+~ royal-pike-d9c1d82db7:sea  x86_64-avx512  @813f25f2  human-verified zenquant vs lame-fox-0e8a329214:sea (zensim:82.1, max-delta:[69,23,42])
 ~ lame-fox-0e8a329214:sea  x86_64-avx512  @b2fa14d8  c-codecs human-verified vs mad-kite-f0fa059c45:sea (zensim:88.8, max-delta:[71,36,37])
 
 ## test_branching_crop_whitespace gradient_output_1
