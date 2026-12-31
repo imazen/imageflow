@@ -94,6 +94,7 @@ zensim-regress = "0.3.2"
 zensim = "0.2.7"
 seahash = "4.1.0"
 zenbench = "0.1.12"
+sha2 = "0.11"
 
 [features]
 default = ["zen-codecs"]

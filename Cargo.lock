@@ -656,6 +656,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "constant_time_eq"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -785,6 +791,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
 ]
 
@@ -1354,13 +1361,22 @@ dependencies = [
  "backtrace",
  "base64 0.23.1",
  "cbindgen",
+ "enough",
+ "hex",
  "imageflow_core",
  "imageflow_helpers",
  "imageflow_types",
  "libc",
  "rayon",
  "regex-lite",
+ "rgb",
  "serde_json",
+ "sha2",
+ "zengif",
+ "zenjpeg",
+ "zenpng",
+ "zensim",
+ "zenwebp",
 ]
 
 [[package]]
@@ -1395,6 +1411,7 @@ dependencies = [
  "seahash",
  "serde",
  "serde_json",
+ "sha2",
  "slotmap",
  "tinyvec",
  "twox-hash",
