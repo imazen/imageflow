@@ -1,19 +1,15 @@
-<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <!-- This file is included by Imageflow.NativeRuntime.Common.targets when ImageflowNugetRid is win-x86 -->
-  <!-- It includes the native libraries in the build output and NuGet package. -->
-
-  <!-- If RID is set, let the system copy it instead. Only copy if the current project is not .NET Core. -->
-  <ItemGroup Condition=" '$(RuntimeIdentifier)' == '' AND '$(TargetFrameworkIdentifier)' != '.NETCoreApp' ">
-    <Content Include="$(MSBuildThisFileDirectory)../../runtimes/win-x86/native/*">
-      <Link>runtimes/win-x86/native/imageflow.dll</Link>
+  <PropertyGroup>
+    <ImageflowCopyNativeWinX86 Condition="'$(ImageflowCopyNativeWinX86)' == '' AND '$(ImageflowCopyNativeAssets)' != 'false' AND '$(TargetFrameworkIdentifier)' != '.NETCoreApp' AND '$(TargetFrameworkIdentifier)' != '.NETStandard' AND ('$(RuntimeIdentifier)' == '' OR '$(_UsingDefaultRuntimeIdentifier)' == 'true') AND ('$(PlatformTarget)' == '' OR '$(PlatformTarget)' == 'AnyCPU' OR '$(PlatformTarget)' == 'x86' OR '$(_UsingDefaultPlatformTarget)' == 'true')">true</ImageflowCopyNativeWinX86>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ImageflowCopyNativeWinX86)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)..\..\runtimes\win-x86\native\imageflow.dll">
+      <Link>runtimes\win-x86\native\imageflow.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Visible>False</Visible>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <Pack>False</Pack>
-      <PackagePath>runtimes/win-x86/native/imageflow.dll</PackagePath>
-    </Content>
+      <Visible>false</Visible>
+      <Pack>false</Pack>
+    </None>
   </ItemGroup>
-
-
-</Project> 
+</Project>

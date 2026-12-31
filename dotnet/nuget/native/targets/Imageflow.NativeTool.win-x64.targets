@@ -1,16 +1,15 @@
-<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <!-- We only need to copy when .NET won't copy dependency 'runtime/[rid]/native/**' automatically to build/publish -->
-
-  <!-- Basically, is this .NET Framework running the show? If so, copy. If running .NET Core+, we don't need to copy -->
-  <ItemGroup Condition=" '$(RuntimeIdentifier)' == '' AND '$(TargetFrameworkIdentifier)' != '.NETCoreApp' ">
-    <Content Include="$(MSBuildThisFileDirectory)../../runtimes/win-x64/native/*">
-      <Link>runtimes/win-x64/native/imageflow_tool.exe</Link>
+  <PropertyGroup>
+    <ImageflowCopyNativeToolWinX64 Condition="'$(ImageflowCopyNativeToolWinX64)' == '' AND '$(ImageflowCopyNativeAssets)' != 'false' AND '$(TargetFrameworkIdentifier)' != '.NETCoreApp' AND '$(TargetFrameworkIdentifier)' != '.NETStandard' AND ('$(RuntimeIdentifier)' == '' OR '$(_UsingDefaultRuntimeIdentifier)' == 'true') AND ('$(PlatformTarget)' == '' OR '$(PlatformTarget)' == 'AnyCPU' OR '$(PlatformTarget)' == 'x64' OR '$(_UsingDefaultPlatformTarget)' == 'true')">true</ImageflowCopyNativeToolWinX64>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ImageflowCopyNativeToolWinX64)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)..\..\runtimes\win-x64\native\imageflow_tool.exe">
+      <Link>runtimes\win-x64\native\imageflow_tool.exe</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Visible>False</Visible>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <Pack>False</Pack>
-      <PackagePath>runtimes/win-x64/native/imageflow_tool.exe</PackagePath>
-    </Content>
+      <Visible>false</Visible>
+      <Pack>false</Pack>
+    </None>
   </ItemGroup>
-</Project> 
+</Project>
