@@ -24,8 +24,7 @@ exclude = [
 # only enable ureq if we have the feature flag ureq
 
 [dependencies]
-imageflow_helpers = { path = "../imageflow_helpers" }
-ureq = { version = "3", optional = true }
-uuid = { version = "1.0", features = ["v4"] }
+ureq = { version = "3.6", optional = true }
+uuid = { version = "1.23", features = ["v4"] }
 
 #[target.'cfg(all(target_arch = "aarch64", target_os = "windows"))'.dependencies]

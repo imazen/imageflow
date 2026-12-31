@@ -1424,30 +1424,29 @@ where
     if a != b {
         let text1 = format!("{:#?}", a);
         let text2 = format!("{:#?}", b);
-        use ::difference::{Changeset, Difference};
-
-        // compare both texts, the third parameter defines the split level
-        let changeset = Changeset::new(&text1, &text2, "\n");
-
+        let lines1: Vec<&str> = text1.lines().collect();
+        let lines2: Vec<&str> = text2.lines().collect();
+        let max_len = lines1.len().max(lines2.len());
         let mut last_same = false;
-        for diff in &changeset.diffs {
-            match diff {
-                Difference::Same(x) => {
-                    if !last_same {
+        for i in 0..max_len {
+            match (lines1.get(i), lines2.get(i)) {
+                (Some(l1), Some(l2)) if l1 == l2 => {
+                    if !collapse_same || !last_same {
                         if collapse_same {
                             t.push_str("...\n");
                         } else {
-                            t.push_str(&format!(" {}\n", x));
+                            t.push_str(&format!(" {}\n", l1));
                         }
                         last_same = true;
                     }
                 }
-                Difference::Add(x) => {
-                    t.push_str(&format!("+{}\n", x));
-                    last_same = false;
-                }
-                Difference::Rem(x) => {
-                    t.push_str(&format!("-{}\n", x));
+                (l1, l2) => {
+                    if let Some(s) = l1 {
+                        t.push_str(&format!("-{}\n", s));
+                    }
+                    if let Some(s) = l2 {
+                        t.push_str(&format!("+{}\n", s));
+                    }
                     last_same = false;
                 }
             }

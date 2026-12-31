@@ -26,27 +26,26 @@ doctest = false
 bench = false
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-twox-hash = "2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+twox-hash = "2.1.5"
 
 ## Crate-specific dependencies
-petgraph = "0.8.1" #Upgrade to
-daggy = "0.9" # Upgrade to
+petgraph = "0.8.1"
+daggy = "0.9"
 
 tinyvec = { version = "1.13", features = ["alloc"] }
-itertools = "0.14"
+itertools = "0.16"
 imgref = "1.12.3"
 slotmap = "1"
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 # TODO(rgb-0.8.91): Change back to "0.8.91" when published to crates.io
 rgb = { version = "0.8.53", features = ["bytemuck"] }
-zenflate = "0.6.1"
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1.23", features = ["v4"] }
 
 imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
@@ -67,19 +66,15 @@ lcms = "0.1.2"
 moxcms = { version = "0.9.3", features = ["in_place", "options"], optional = true }
 
 # Used for schema generation if feature enabled
-utoipa = { version = "5.3.1", features = [], optional = true }
+utoipa = { version = "6", features = [], optional = true }
 
-#ravif = { version = "0.11.12", features = [] }
-#jxl-oxide = { version = "0.11.4", features = ["lcms2"] }
-#jpegxl-rs = { version = "0.11", features = ["vendored"] }
-
-schemars = { version = "1", features = ["derive"], optional = true }
+schemars = { version = "1.2.3", features = ["derive"], optional = true }
 
 # --- Zen codec dependencies (pure safe-Rust, published crate versions) ---
 zc = { version = "0.2.0", package = "zencodec", features = ["std"] }
 zenjpeg = { version = "0.9.1", features = ["parallel", "zencodec"], optional = true }
-zengif = { version = "0.9.1", optional = true }
-zenwebp = { version = "0.5.2", optional = true }
+zengif = { version = "0.9.2", optional = true }
+zenwebp = { version = "0.6.0", optional = true }
 zenavif = { version = "0.2.0", features = ["encode"], optional = true }
 zenpixels = { version = "0.6.0", default-features = false, optional = true }
 zenpng = { version = "0.2.1", features = ["zencodec"], optional = true }
@@ -89,21 +84,17 @@ zenbitmaps = { version = "0.2.0", features = ["bmp", "zencodec"], optional = tru
 mozjpeg-rs = { version = "0.10.0", optional = true, default-features = false, features = ["fast-yuv", "simd", "zencodec"] }
 
 [dev-dependencies]
-fs2 = "0.4.3"
 zenpng = { version = "0.2.1", features = ["zencodec"] }
+zenflate = "0.6.1"
 imageflow_http_helpers = { path = "../imageflow_http_helpers", version = "*" }
 criterion = "0.8"
-rand = "*"
 include_dir = { version = "0.7.4", features = ["glob"] }
-anyhow = "1.0"
-walkdir = "2"
-csv = "1"
 rayon = "1"
-colorutils-rs = "0.7"
-zensim-regress = "0.3.0"
-zensim = "0.2.4"
+colorutils-rs = "0.8"
+zensim-regress = "0.3.2"
+zensim = "0.2.7"
 seahash = "4.1.0"
-zenbench = "0.1.11"
+zenbench = "0.1.12"
 
 [features]
 default = ["zen-codecs"]

@@ -1094,10 +1094,10 @@
           "builder_config": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Build001Config"
               },
               {
-                "$ref": "#/components/schemas/Build001Config"
+                "type": "null"
               }
             ]
           },
@@ -1118,30 +1118,30 @@
           "graph_recording": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Build001GraphRecording"
               },
               {
-                "$ref": "#/components/schemas/Build001GraphRecording"
+                "type": "null"
               }
             ]
           },
           "job_options": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/JobOptions"
               },
               {
-                "$ref": "#/components/schemas/JobOptions"
+                "type": "null"
               }
             ]
           },
           "security": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ExecutionSecurity"
               },
               {
-                "$ref": "#/components/schemas/ExecutionSecurity"
+                "type": "null"
               }
             ]
           }
@@ -1322,44 +1322,44 @@
           "decode_formats": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AllowDenyList",
                 "description": "Allowed/denied input image formats."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "decoders": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AllowDenyList",
                 "description": "Allowed/denied decoder implementations."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "encode_formats": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AllowDenyList",
                 "description": "Allowed/denied output image formats."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "encoders": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AllowDenyList",
                 "description": "Allowed/denied encoder implementations."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -1522,20 +1522,20 @@
           "canvas_color": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Color"
               },
               {
-                "$ref": "#/components/schemas/Color"
+                "type": "null"
               }
             ]
           },
           "gravity": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ConstraintGravity"
               },
               {
-                "$ref": "#/components/schemas/ConstraintGravity"
+                "type": "null"
               }
             ]
           },
@@ -1550,10 +1550,10 @@
           "hints": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ResampleHints"
               },
               {
-                "$ref": "#/components/schemas/ResampleHints"
+                "type": "null"
               }
             ]
           },
@@ -1916,40 +1916,40 @@
           "gif": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/GifEncoderHints"
               },
               {
-                "$ref": "#/components/schemas/GifEncoderHints"
+                "type": "null"
               }
             ]
           },
           "jpeg": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/JpegEncoderHints"
               },
               {
-                "$ref": "#/components/schemas/JpegEncoderHints"
+                "type": "null"
               }
             ]
           },
           "png": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/PngEncoderHints"
               },
               {
-                "$ref": "#/components/schemas/PngEncoderHints"
+                "type": "null"
               }
             ]
           },
           "webp": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WebpEncoderHints"
               },
               {
-                "$ref": "#/components/schemas/WebpEncoderHints"
+                "type": "null"
               }
             ]
           }
@@ -1974,32 +1974,32 @@
                   "allow": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/AllowedFormats"
                       },
                       {
-                        "$ref": "#/components/schemas/AllowedFormats"
+                        "type": "null"
                       }
                     ]
                   },
                   "lossless": {
                     "oneOf": [
                       {
-                        "type": "null"
-                      },
-                      {
                         "$ref": "#/components/schemas/BoolKeep",
                         "description": "Whether to use, disable, or keep lossless encoding."
+                      },
+                      {
+                        "type": "null"
                       }
                     ]
                   },
                   "matte": {
                     "oneOf": [
                       {
-                        "type": "null"
-                      },
-                      {
                         "$ref": "#/components/schemas/Color",
                         "description": "Applies a matte - background color to the image to eliminate transparency."
+                      },
+                      {
+                        "type": "null"
                       }
                     ]
                   },
@@ -2036,20 +2036,20 @@
                   "allow": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/AllowedFormats"
                       },
                       {
-                        "$ref": "#/components/schemas/AllowedFormats"
+                        "type": "null"
                       }
                     ]
                   },
                   "encoder_hints": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/EncoderHints"
                       },
                       {
-                        "$ref": "#/components/schemas/EncoderHints"
+                        "type": "null"
                       }
                     ]
                   },
@@ -2059,33 +2059,33 @@
                   "lossless": {
                     "oneOf": [
                       {
-                        "type": "null"
-                      },
-                      {
                         "$ref": "#/components/schemas/BoolKeep",
                         "description": "Whether to use, disable, or keep lossless encoding."
+                      },
+                      {
+                        "type": "null"
                       }
                     ]
                   },
                   "matte": {
                     "oneOf": [
                       {
-                        "type": "null"
-                      },
-                      {
                         "$ref": "#/components/schemas/Color",
                         "description": "Applies a matte - background color to the image to eliminate transparency."
+                      },
+                      {
+                        "type": "null"
                       }
                     ]
                   },
                   "quality_profile": {
                     "oneOf": [
                       {
-                        "type": "null"
-                      },
-                      {
                         "$ref": "#/components/schemas/QualityProfile",
                         "description": "A quality profile to use.."
+                      },
+                      {
+                        "type": "null"
                       }
                     ]
                   },
@@ -2113,10 +2113,10 @@
                   "matte": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/Color"
                       },
                       {
-                        "$ref": "#/components/schemas/Color"
+                        "type": "null"
                       }
                     ]
                   },
@@ -2155,20 +2155,20 @@
                   "depth": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/PngBitDepth"
                       },
                       {
-                        "$ref": "#/components/schemas/PngBitDepth"
+                        "type": "null"
                       }
                     ]
                   },
                   "matte": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/Color"
                       },
                       {
-                        "$ref": "#/components/schemas/Color"
+                        "type": "null"
                       }
                     ]
                   },
@@ -2257,10 +2257,10 @@
                   "matte": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/Color"
                       },
                       {
-                        "$ref": "#/components/schemas/Color"
+                        "type": "null"
                       }
                     ]
                   },
@@ -2411,11 +2411,11 @@
           "format": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/OutputImageFormat",
                 "description": "Reserved for future encode-side memory modeling. Currently ignored —\n`v1/estimate` models only the decode stage plus the exact BGRA buffer."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -2426,11 +2426,11 @@
           "security": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ExecutionSecurity",
                 "description": "Optional per-call security tightening (monotonically intersected with\ncontext defaults and any trusted security policy)."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -2448,30 +2448,30 @@
           "graph_recording": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Build001GraphRecording"
               },
               {
-                "$ref": "#/components/schemas/Build001GraphRecording"
+                "type": "null"
               }
             ]
           },
           "job_options": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/JobOptions"
               },
               {
-                "$ref": "#/components/schemas/JobOptions"
+                "type": "null"
               }
             ]
           },
           "security": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ExecutionSecurity"
               },
               {
-                "$ref": "#/components/schemas/ExecutionSecurity"
+                "type": "null"
               }
             ]
           }
@@ -2501,41 +2501,41 @@
           "codec_restrictions": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/CodecRestrictions",
                 "description": "Optional monotonic allow/deny restrictions on formats and codec\nimplementations permitted for this context or job."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "max_decode_size": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FrameSizeLimit"
               },
               {
-                "$ref": "#/components/schemas/FrameSizeLimit"
+                "type": "null"
               }
             ]
           },
           "max_encode_size": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FrameSizeLimit"
               },
               {
-                "$ref": "#/components/schemas/FrameSizeLimit"
+                "type": "null"
               }
             ]
           },
           "max_frame_size": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FrameSizeLimit"
               },
               {
-                "$ref": "#/components/schemas/FrameSizeLimit"
+                "type": "null"
               }
             ]
           },
@@ -2576,11 +2576,11 @@
           "mem_budget_policy": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/MemBudgetPolicy",
                 "description": "Optional memory-budget assertions (estimate-gated and/or tracked)."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -2794,11 +2794,11 @@
           "security": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ExecutionSecurity",
                 "description": "Optional per-call security tightening (monotonically intersected with\ncontext defaults and any trusted security policy)."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -3059,10 +3059,10 @@
           "performance": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/BuildPerformance"
               },
               {
-                "$ref": "#/components/schemas/BuildPerformance"
+                "type": "null"
               }
             ]
           }
@@ -3074,10 +3074,10 @@
           "mimic": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/JpegEncoderStyle"
               },
               {
-                "$ref": "#/components/schemas/JpegEncoderStyle"
+                "type": "null"
               }
             ]
           },
@@ -3972,11 +3972,11 @@
           "error_details": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ErrorDetails",
                 "description": "Optional structured error details (`category_code`, machine-readable `reason`, format/codec/direction, limits)."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4613,10 +4613,10 @@
                   "hints": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/ResampleHints"
                       },
                       {
-                        "$ref": "#/components/schemas/ResampleHints"
+                        "type": "null"
                       }
                     ]
                   },
@@ -4647,10 +4647,10 @@
                   "blend": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/CompositingMode"
                       },
                       {
-                        "$ref": "#/components/schemas/CompositingMode"
+                        "type": "null"
                       }
                     ]
                   },
@@ -4662,10 +4662,10 @@
                   "hints": {
                     "oneOf": [
                       {
-                        "type": "null"
+                        "$ref": "#/components/schemas/ResampleHints"
                       },
                       {
-                        "$ref": "#/components/schemas/ResampleHints"
+                        "type": "null"
                       }
                     ]
                   },
@@ -4824,20 +4824,20 @@
           "lossless": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/BoolKeep"
               },
               {
-                "$ref": "#/components/schemas/BoolKeep"
+                "type": "null"
               }
             ]
           },
           "mimic": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/PngEncoderStyle"
               },
               {
-                "$ref": "#/components/schemas/PngEncoderStyle"
+                "type": "null"
               }
             ]
           },
@@ -5159,10 +5159,10 @@
           "data_validation": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/QueryStringSchemaValueValidation"
               },
               {
-                "$ref": "#/components/schemas/QueryStringSchemaValueValidation"
+                "type": "null"
               }
             ]
           },
@@ -5419,40 +5419,40 @@
           "background_color": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Color"
               },
               {
-                "$ref": "#/components/schemas/Color"
+                "type": "null"
               }
             ]
           },
           "down_filter": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Filter"
               },
               {
-                "$ref": "#/components/schemas/Filter"
+                "type": "null"
               }
             ]
           },
           "resample_when": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ResampleWhen"
               },
               {
-                "$ref": "#/components/schemas/ResampleWhen"
+                "type": "null"
               }
             ]
           },
           "scaling_colorspace": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ScalingFloatspace"
               },
               {
-                "$ref": "#/components/schemas/ScalingFloatspace"
+                "type": "null"
               }
             ]
           },
@@ -5466,20 +5466,20 @@
           "sharpen_when": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SharpenWhen"
               },
               {
-                "$ref": "#/components/schemas/SharpenWhen"
+                "type": "null"
               }
             ]
           },
           "up_filter": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Filter"
               },
               {
-                "$ref": "#/components/schemas/Filter"
+                "type": "null"
               }
             ]
           }
@@ -5511,10 +5511,10 @@
           "error_details": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ErrorDetails"
               },
               {
-                "$ref": "#/components/schemas/ErrorDetails"
+                "type": "null"
               }
             ]
           },
@@ -5932,40 +5932,40 @@
           "fit_box": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WatermarkConstraintBox"
               },
               {
-                "$ref": "#/components/schemas/WatermarkConstraintBox"
+                "type": "null"
               }
             ]
           },
           "fit_mode": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WatermarkConstraintMode"
               },
               {
-                "$ref": "#/components/schemas/WatermarkConstraintMode"
+                "type": "null"
               }
             ]
           },
           "gravity": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ConstraintGravity"
               },
               {
-                "$ref": "#/components/schemas/ConstraintGravity"
+                "type": "null"
               }
             ]
           },
           "hints": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ResampleHints"
               },
               {
-                "$ref": "#/components/schemas/ResampleHints"
+                "type": "null"
               }
             ]
           },
@@ -6183,10 +6183,10 @@
           "lossless": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/BoolKeep"
               },
               {
-                "$ref": "#/components/schemas/BoolKeep"
+                "type": "null"
               }
             ]
           },

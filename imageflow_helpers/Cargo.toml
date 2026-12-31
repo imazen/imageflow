@@ -22,37 +22,17 @@ exclude = [
 
 [dependencies]
 # time
-time = "0.3.47"
-chrono =  "0.4"
+chrono = "0.4.46"
 
-# serialization
-serde = "*"
-serde_json = "*"
-serde_derive = "*"
-
-
-# fast hashes, crypto hashs
+# fast hashes, crypto hashes
 zenhash = { version = "0.1.0", default-features = false, features = ["xxh64"] }
-blake2-rfc = "*"
-sha2 = "*"
-digest = "*"
-
-uuid = { version = "*", features= ["v4", "v5"]}
+blake2-rfc = "0.2"
 
 # regex
-regex-lite = { version = "0.1.6" } #, features = ["pattern"]
-rand = "*"
+regex-lite = "0.1.6"
 rgb = "0.8.53"
 
-base64 = "0.22"
-
-
-# HTTPS is a little bit of a nightmare
-
-#error-chain = "*"
-
-
-mimalloc = { version = "*", features = ["secure"], optional = true }
+mimalloc = { version = "3", features = ["secure"], optional = true }
 
 
 [dev-dependencies]
