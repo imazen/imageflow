@@ -201,7 +201,7 @@ impl CmdBuild {
             return Ok((before, Vec::new()));
         }
 
-        let user_providing_numbers = args.as_slice().iter().any(|v| v.parse::<i32>().is_ok());
+        let user_providing_numbers = args.iter().any(|v| v.parse::<i32>().is_ok());
 
         // If they're not all consecutive, we can't assign by io_id. Let's not even try. Just do order of appearance.
         // /old_io_ids.sort(); //ascending
@@ -209,7 +209,6 @@ impl CmdBuild {
         // /let first_existing_io_id = old_io_ids.as_slice().iter().min().unwrap();
         let old_io_ids = before
             .io
-            .as_slice()
             .iter()
             .filter(|io| io.direction == dir)
             .map(|io| io.io_id)
@@ -227,7 +226,7 @@ impl CmdBuild {
         }
 
         let vec_of_io_results = if user_providing_numbers {
-            args.as_slice().chunks(2).map(|pair| {
+            args.chunks(2).map(|pair| {
                 if pair.len() == 1 {
                     return Err(CmdError::InconsistentUseOfIoId(
                         format!("Use of io_id values must be consistent. Odd number of values ({}) for {:?}", args.len(), dir)));
@@ -245,8 +244,7 @@ impl CmdBuild {
                 Ok((io_id, pair[1].as_ref()))
             }).collect::<Vec<Result<(i32,&str)>>>()
         } else {
-            args.as_slice()
-                .iter()
+            args.iter()
                 .enumerate()
                 .map(|(index, v)| Ok((old_io_ids[index], v.as_ref())))
                 .collect::<Vec<Result<(i32, &str)>>>()

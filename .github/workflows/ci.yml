@@ -896,7 +896,7 @@ jobs:
             PackageVersion        = "${{ env.NUGET_PACKAGE_VERSION }}"
             ImageflowNetVersion   = "*"
             NativeArtifactBasePath = "$(pwd)/artifacts/native_binaries" # Base path containing all downloaded RID subdirs
-            PackOutputDirectory   = "${{ env.REL_NUGET_OUTPUT_DIR }}"    # Final output directory
+            PackOutputDirectory   = "$(pwd)/${{ env.REL_NUGET_OUTPUT_DIR }}" # Final output directory
             SkipTest              = $false
             TargetRid             = "linux-x64"
             # Push switches added conditionally below

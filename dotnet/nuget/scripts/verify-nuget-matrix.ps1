@@ -1079,6 +1079,7 @@ foreach ($extraTfm in @("net462", "net48")) {
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Imageflow.Net.All" Version="$PackageVersion" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 </Project>
 "@ | Set-Content "$tDir\App.csproj" -Encoding UTF8

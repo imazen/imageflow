@@ -383,7 +383,7 @@ fn generate_aspects(into: &mut Vec<AspectRatio>, temp: &mut Vec<AspectRatio>, se
     n_boxes.reserve(n.len() * 4 + 2);
     n_boxes.push(seed);
     let _ = seed.transpose().map(|v| n_boxes.push(v));
-    for aspect in n.as_slice().iter() {
+    for aspect in n.iter() {
         let transposed_aspect = aspect.transpose().unwrap();
         let _ = transposed_aspect.box_of(&seed, BoxKind::Outer).map(|v| n_boxes.push(v));
         let _ = transposed_aspect.box_of(&seed, BoxKind::Inner).map(|v| n_boxes.push(v));
