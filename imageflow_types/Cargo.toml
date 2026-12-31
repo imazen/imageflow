@@ -26,21 +26,19 @@ name="imageflow_types"
 doctest = false
 
 [dependencies]
-serde = "1"
-serde_json = "1"
-serde_derive = "1"
-regex-lite = { version = "0.1.6" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 append_only_set = { path = "../append_only_set", optional = true }
-chrono = "0.4"
+chrono = "0.4.46"
 imgref = "1.12.3"
 rgb = "0.8.53"
-schemars = { version = "1", features = ["derive"], optional = true }
-utoipa = { version = "5.3.1", features = [], optional = true }
+schemars = { version = "1.2.3", features = ["derive"], optional = true }
+utoipa = { version = "6", features = [], optional = true }
 
 [build-dependencies]
 quick-error = "2"
-chrono = "0.4"
+chrono = "0.4.46"
 rayon = "1"
 
 [features]

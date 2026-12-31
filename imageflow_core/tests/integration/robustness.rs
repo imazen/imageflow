@@ -592,15 +592,15 @@ fn test_gif_oob_palette_in_pixels() {
 }
 
 // =============================================================================
-// GIF frame bounds and buffer sizing (zengif strict frame consistency)
+// GIF frame bounds and buffer sizing (zengif 0.9.2+ clipping + pre-alloc caps)
 // =============================================================================
 
-// `zengif` enforces strict logical-screen and frame-descriptor bounds checking
-// before allocating any frame decode buffer: a zero-dimension logical screen is
-// rejected at probe time, and any frame whose descriptor exceeds the logical
-// screen is rejected with `frame descriptor is out-of-bounds` before allocation
-// (both for directly decoded frames and for frames skipped/composited on the way
-// to a requested frame).
+// `zengif` rejects zero-dimension logical screens at probe time, clips valid
+// overhanging sub-frames to the logical screen by default (matching browsers
+// and ImageMagick), and enforces dimension / pixel / memory limits against
+// each frame's declared descriptor BEFORE allocating a frame decode buffer
+// (both for directly decoded frames and for frames skipped/composited on the
+// way to a requested frame).
 
 /// The committed crash repro: a 34-byte GIF87a whose logical screen is 0 x 256
 /// and whose image descriptor declares a 65535 x 65519 frame at (18746, 65535).
@@ -618,20 +618,16 @@ fn test_gif_frame_buffer_oob() {
     );
 }
 
-/// A frame whose descriptor exceeds the logical screen is rejected by `zengif`
-/// before allocating a frame buffer.
+/// A valid frame larger than the logical screen (well under the 100 MP default
+/// limit): `zengif 0.9.2+` clips the overhanging frame to the 4 x 4 logical
+/// screen instead of rejecting it.
 #[test]
-fn test_gif_frame_larger_than_logical_screen_rejected() {
+fn test_gif_frame_larger_than_logical_screen_decodes() {
     let mut gif = craft_gif_header(4, 4, 256);
     craft_gif_frame(&mut gif, 64, 64, Some(&craft_pixels(64, 64)));
     gif.push(0x3B);
 
-    let message = expect_gif_error(run_gif_decode_encode(&gif, None), ErrorKind::GifDecodingError);
-    assert!(
-        message.contains("frame descriptor is out-of-bounds"),
-        "unexpected error message: {}",
-        message
-    );
+    expect_gif_size(run_gif_decode_encode(&gif, None), 4, 4);
 }
 
 /// A small frame followed by a larger frame within the logical screen: frame 0
@@ -648,35 +644,37 @@ fn test_gif_frame_buffer_grows_between_frames() {
     expect_gif_size(run_gif_decode_encode(&gif, Some(1)), 64, 64);
 }
 
-/// A 5000 x 5000 frame declared on a 4 x 4 logical screen (no pixel data):
-/// `zengif` rejects the out-of-bounds descriptor before allocating a buffer.
+/// A 15000 x 15000 (225 MP) frame declared on a 4 x 4 logical screen (no pixel
+/// data): exceeds the default 12000 x 12000 / 100 MP decode limit, so `zengif`
+/// rejects the descriptor with `SizeLimitExceeded` before allocating or reading
+/// LZW pixel data.
 #[test]
 fn test_gif_frame_buffer_size_cap_rejects_oversized_frame() {
     let mut gif = craft_gif_header(4, 4, 256);
-    craft_gif_frame(&mut gif, 5000, 5000, None);
+    craft_gif_frame(&mut gif, 15_000, 15_000, None);
     gif.push(0x3B);
 
-    let message = expect_gif_error(run_gif_decode_encode(&gif, None), ErrorKind::GifDecodingError);
+    let message = expect_gif_error(run_gif_decode_encode(&gif, None), ErrorKind::SizeLimitExceeded);
     assert!(
-        message.contains("frame descriptor is out-of-bounds"),
+        message.contains("exceeds") || message.contains("too large") || message.contains("limit"),
         "unexpected error message: {}",
         message
     );
 }
 
-/// The bounds check also rejects oversized frames that are skipped/composited on
-/// the way to a later requested frame.
+/// The pre-allocation frame dimension cap also rejects oversized frames that
+/// are skipped/composited on the way to a later requested frame.
 #[test]
 fn test_gif_frame_buffer_size_cap_applies_to_skipped_frames() {
     let mut gif = craft_gif_header(4, 4, 256);
-    craft_gif_frame(&mut gif, 5000, 5000, None);
+    craft_gif_frame(&mut gif, 15_000, 15_000, None);
     craft_gif_frame(&mut gif, 4, 4, Some(&craft_pixels(4, 4)));
     gif.push(0x3B);
 
     let message =
-        expect_gif_error(run_gif_decode_encode(&gif, Some(1)), ErrorKind::GifDecodingError);
+        expect_gif_error(run_gif_decode_encode(&gif, Some(1)), ErrorKind::SizeLimitExceeded);
     assert!(
-        message.contains("frame descriptor is out-of-bounds"),
+        message.contains("exceeds") || message.contains("too large") || message.contains("limit"),
         "unexpected error message: {}",
         message
     );

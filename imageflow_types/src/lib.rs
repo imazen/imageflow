@@ -30,7 +30,7 @@
 pub mod build_env_info;
 pub mod version;
 
-use serde_derive::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 
 use std::fmt;
 
@@ -2205,7 +2205,7 @@ pub enum ResponsePayload {
 /// Contains the types that are exclusively used in the JSON endpoints
 /// To prevent name collisions with other types
 pub mod json_messages {
-    use serde_derive::{Deserialize, Serialize};
+    use serde::{Deserialize, Serialize};
 
     #[cfg(feature = "schema-export")]
     use utoipa::ToSchema;

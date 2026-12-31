@@ -23,12 +23,9 @@ exclude = [
 [dependencies]
 imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
-url = "*"
-ieee754 ="0.2"
-time="*"
+url = "2.5.9"
 macro-attr= { git="https://github.com/DanielKeep/rust-custom-derive.git"}
 enum_derive= { git="https://github.com/DanielKeep/rust-custom-derive.git" }
 option-filter = "1"
 
 [dev-dependencies]
-difference = "2" # update to v2
