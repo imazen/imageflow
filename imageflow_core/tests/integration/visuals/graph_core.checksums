@@ -1,0 +1,921 @@
+# graph_core.checksums — v1
+# Tolerances are controlled by code (ToleranceSpec), not by this file.
+# This file tracks baselines (= lines) and auto-accepted variants (~ lines).
+# The 'tolerance' line below each section header is informational only.
+
+## graph_core l1_alpha_on_alpha_grid_linear_compose
+tolerance off-by-one
+= ripe-pod-f85ceed558:xxh3  x86_64-avx512  @ff289211  human-verified (png 1293B enc:aa3a62a934c5cf99)
+
+## graph_core l1_alpha_on_alpha_grid_linear_overwrite
+tolerance off-by-one
+= avid-lace-10ef9009f3:xxh3  x86_64-avx512  @ff289211  human-verified (png 555B enc:272669ca610848d2)
+
+## graph_core l1_alpha_on_alpha_grid_srgb_compose
+tolerance off-by-one
+= calm-dock-fd1df049d6:xxh3  x86_64-avx512  @ff289211  human-verified (png 1260B enc:a0fe0cde5e2bd0ca)
+
+## graph_core l1_alpha_on_alpha_grid_srgb_overwrite
+tolerance off-by-one
+= major-squid-13a57033b9:xxh3  x86_64-avx512  @ff289211  human-verified (png 876B enc:0f3e0329916b9960)
+
+## graph_core l1_checker_downscale_linear
+tolerance off-by-one
+= frugal-nest-9a372e3017:xxh3  x86_64-avx512  @ff289211  human-verified (png 180B enc:ab00f7b11c42c1b2)
+
+## graph_core l1_checker_downscale_srgb
+tolerance off-by-one
+= modal-sail-a5213cfd76:xxh3  x86_64-avx512  @ff289211  human-verified (png 180B enc:d4b55d1398ddfdb4)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgr32_compose_full_alpha_in
+tolerance off-by-one
+= deep-marsh-583a944ccb:xxh3  x86_64-avx512  @ff289211  human-verified (png 977B enc:a465ef1548bb5ffc)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgr32_compose_subrect_alpha_in
+tolerance off-by-one
+= outer-hive-105f1705ed:xxh3  x86_64-avx512  @ff289211  human-verified (png 846B enc:aa2111b22c7e12e6)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgr32_default_full_alpha_in
+tolerance off-by-one
+= deep-marsh-583a944ccb:xxh3  x86_64-avx512  @ff289211  human-verified (png 977B enc:a465ef1548bb5ffc)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgr32_default_subrect_alpha_in
+tolerance off-by-one
+= outer-hive-105f1705ed:xxh3  x86_64-avx512  @ff289211  human-verified (png 846B enc:aa2111b22c7e12e6)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgr32_overwrite_full_alpha_in
+tolerance off-by-one
+= deep-marsh-583a944ccb:xxh3  x86_64-avx512  @ff289211  human-verified (png 977B enc:a465ef1548bb5ffc)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgr32_overwrite_subrect_alpha_in
+tolerance off-by-one
+= outer-hive-105f1705ed:xxh3  x86_64-avx512  @ff289211  human-verified (png 846B enc:aa2111b22c7e12e6)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgra32_compose_full_alpha_in
+tolerance off-by-one
+= deep-marsh-583a944ccb:xxh3  x86_64-avx512  @ff289211  human-verified (png 977B enc:a465ef1548bb5ffc)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgra32_compose_subrect_alpha_in
+tolerance off-by-one
+= outer-hive-105f1705ed:xxh3  x86_64-avx512  @ff289211  human-verified (png 846B enc:aa2111b22c7e12e6)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgra32_default_full_alpha_in
+tolerance off-by-one
+= deep-marsh-583a944ccb:xxh3  x86_64-avx512  @ff289211  human-verified (png 977B enc:a465ef1548bb5ffc)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgra32_default_subrect_alpha_in
+tolerance off-by-one
+= outer-hive-105f1705ed:xxh3  x86_64-avx512  @ff289211  human-verified (png 846B enc:aa2111b22c7e12e6)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgra32_overwrite_full_alpha_in
+tolerance off-by-one
+= noble-storm-48feff9cf2:xxh3  x86_64-avx512  @ff289211  human-verified (png 1126B enc:e15aa0ae39017058)
+
+## graph_core l1_draw_canvas_opaque_magenta_bgra32_overwrite_subrect_alpha_in
+tolerance off-by-one
+= stout-lynx-d5dc21c849:xxh3  x86_64-avx512  @ff289211  human-verified (png 1019B enc:cfcd5063fe81a03b)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgr32_compose_full_alpha_in
+tolerance off-by-one
+= done-leaf-c7efac36c0:xxh3  x86_64-avx512  @ff289211  human-verified (png 1023B enc:a52a39658d07b0be)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgr32_compose_subrect_alpha_in
+tolerance off-by-one
+= jolly-plum-64552becdf:xxh3  x86_64-avx512  @ff289211  human-verified (png 863B enc:3bcb9a9c032c9a28)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgr32_default_full_alpha_in
+tolerance off-by-one
+= done-leaf-c7efac36c0:xxh3  x86_64-avx512  @ff289211  human-verified (png 1023B enc:a52a39658d07b0be)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgr32_default_subrect_alpha_in
+tolerance off-by-one
+= jolly-plum-64552becdf:xxh3  x86_64-avx512  @ff289211  human-verified (png 863B enc:3bcb9a9c032c9a28)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgr32_overwrite_full_alpha_in
+tolerance off-by-one
+= done-leaf-c7efac36c0:xxh3  x86_64-avx512  @ff289211  human-verified (png 1023B enc:a52a39658d07b0be)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgr32_overwrite_subrect_alpha_in
+tolerance off-by-one
+= jolly-plum-64552becdf:xxh3  x86_64-avx512  @ff289211  human-verified (png 863B enc:3bcb9a9c032c9a28)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgra32_compose_full_alpha_in
+tolerance off-by-one
+= fatal-lace-a0dc544277:xxh3  x86_64-avx512  @ff289211  human-verified (png 1356B enc:b74c70d4621cb9fb)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgra32_compose_subrect_alpha_in
+tolerance off-by-one
+= spare-gust-21839ad343:xxh3  x86_64-avx512  @ff289211  human-verified (png 1025B enc:135e0b1a1f40ef0d)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgra32_default_full_alpha_in
+tolerance off-by-one
+= fatal-lace-a0dc544277:xxh3  x86_64-avx512  @ff289211  human-verified (png 1356B enc:b74c70d4621cb9fb)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgra32_default_subrect_alpha_in
+tolerance off-by-one
+= spare-gust-21839ad343:xxh3  x86_64-avx512  @ff289211  human-verified (png 1025B enc:135e0b1a1f40ef0d)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgra32_overwrite_full_alpha_in
+tolerance off-by-one
+= noble-storm-48feff9cf2:xxh3  x86_64-avx512  @ff289211  human-verified (png 1126B enc:e15aa0ae39017058)
+
+## graph_core l1_draw_canvas_semialpha_teal_bgra32_overwrite_subrect_alpha_in
+tolerance off-by-one
+= dark-gecko-3cdc0a7d69:xxh3  x86_64-avx512  @ff289211  human-verified (png 1009B enc:886ee1bcafb2dfcd)
+
+## graph_core l1_draw_canvas_transparent_bgr32_compose_full_alpha_in
+tolerance off-by-one
+= loud-crow-7f622f8346:xxh3  x86_64-avx512  @ff289211  human-verified (png 1063B enc:c39c07132b49f637)
+
+## graph_core l1_draw_canvas_transparent_bgr32_compose_subrect_alpha_in
+tolerance off-by-one
+= false-wail-a54fcfbd38:xxh3  x86_64-avx512  @ff289211  human-verified (png 851B enc:2b36213cde0681bf)
+
+## graph_core l1_draw_canvas_transparent_bgr32_default_full_alpha_in
+tolerance off-by-one
+= loud-crow-7f622f8346:xxh3  x86_64-avx512  @ff289211  human-verified (png 1063B enc:c39c07132b49f637)
+
+## graph_core l1_draw_canvas_transparent_bgr32_default_subrect_alpha_in
+tolerance off-by-one
+= false-wail-a54fcfbd38:xxh3  x86_64-avx512  @ff289211  human-verified (png 851B enc:2b36213cde0681bf)
+
+## graph_core l1_draw_canvas_transparent_bgr32_overwrite_full_alpha_in
+tolerance off-by-one
+= chief-plume-37175918e7:xxh3  x86_64-avx512  @ff289211  human-verified (png 243B enc:db2e7739dc2a08db)
+
+## graph_core l1_draw_canvas_transparent_bgr32_overwrite_subrect_alpha_in
+tolerance off-by-one
+= born-mace-3e376e297b:xxh3  x86_64-avx512  @ff289211  human-verified (png 283B enc:22d17efed9dbe865)
+
+## graph_core l1_draw_canvas_transparent_bgra32_compose_full_alpha_in
+tolerance off-by-one
+= naval-ace-faa4253a88:xxh3  x86_64-avx512  @ff289211  human-verified (png 1075B enc:2f187ce9be4f300d)
+
+## graph_core l1_draw_canvas_transparent_bgra32_compose_subrect_alpha_in
+tolerance off-by-one
+= giant-flow-bafb747ae2:xxh3  x86_64-avx512  @ff289211  human-verified (png 987B enc:37c1fd006acbd90f)
+
+## graph_core l1_draw_canvas_transparent_bgra32_default_full_alpha_in
+tolerance off-by-one
+= naval-ace-faa4253a88:xxh3  x86_64-avx512  @ff289211  human-verified (png 1075B enc:2f187ce9be4f300d)
+
+## graph_core l1_draw_canvas_transparent_bgra32_default_subrect_alpha_in
+tolerance off-by-one
+= giant-flow-bafb747ae2:xxh3  x86_64-avx512  @ff289211  human-verified (png 987B enc:37c1fd006acbd90f)
+
+## graph_core l1_draw_canvas_transparent_bgra32_overwrite_full_alpha_in
+tolerance off-by-one
+= noble-storm-48feff9cf2:xxh3  x86_64-avx512  @ff289211  human-verified (png 1126B enc:e15aa0ae39017058)
+
+## graph_core l1_draw_canvas_transparent_bgra32_overwrite_subrect_alpha_in
+tolerance off-by-one
+= prior-cub-7a87cea424:xxh3  x86_64-avx512  @ff289211  human-verified (png 999B enc:23c4f6bbdffef738)
+
+## graph_core l1_draw_jpeg_onto_opaque_magenta_linear
+tolerance off-by-one
+= ionic-clam-3b39710fe2:xxh3  x86_64-avx512  @ff289211  human-verified (png 895B enc:d060dbd9863e39d2)
+
+## graph_core l1_draw_jpeg_onto_opaque_magenta_srgb
+tolerance off-by-one
+= rapid-river-01145a5247:xxh3  x86_64-avx512  @ff289211  human-verified (png 914B enc:92917a65934675ea)
+
+## graph_core l1_draw_jpeg_onto_semialpha_teal_linear
+tolerance off-by-one
+= mixed-dune-903b152742:xxh3  x86_64-avx512  @ff289211  human-verified (png 897B enc:e694929a2ebce37a)
+
+## graph_core l1_draw_jpeg_onto_semialpha_teal_srgb
+tolerance off-by-one
+= peak-fire-5d33eb0cf2:xxh3  x86_64-avx512  @ff289211  human-verified (png 915B enc:1d509744a55c4ef0)
+
+## graph_core l1_draw_jpeg_onto_transparent_linear
+tolerance off-by-one
+= lofty-lotus-932fdf4cc3:xxh3  x86_64-avx512  @ff289211  human-verified (png 910B enc:ce1eef454d715433)
+
+## graph_core l1_draw_jpeg_onto_transparent_srgb
+tolerance off-by-one
+= fair-mist-cfc10bebc9:xxh3  x86_64-avx512  @ff289211  human-verified (png 910B enc:14ed05d381a564cc)
+~ major-wave-19f3e5f692:xxh3  x86_64-sse2  @ff289211  auto-accepted (off-by-one) vs fair-mist-cfc10bebc9:xxh3 (vis:1 max_ch:[0, 1, 0, 0] zs:98.63)
+
+## graph_core l1_exact_canvas_fill_rects_and_crop
+tolerance identical
+= fast-clam-0a7ca9a625:xxh3  x86_64-avx512  @ff289211  human-verified (png 154B enc:bfecdc18773075df)
+
+## graph_core l1_exact_create_canvas_semialpha_only
+tolerance identical
+= fresh-petal-6055d89971:xxh3  x86_64-avx512  @ff289211  human-verified (png 120B enc:09dd25da151912d7)
+
+## graph_core l1_exact_op_alpha_50
+tolerance identical
+= ready-marsh-54b1edace9:xxh3  x86_64-avx512  @ff289211  human-verified (png 312B enc:e7450bbbd55fe7e3) vs src:alpha_dirty (s2:56.45 zs:-100.24 d:127)
+
+## graph_core l1_exact_op_brightness_25
+tolerance identical
+= small-frost-56b10b6bc6:xxh3  x86_64-avx512  @ff289211  human-verified (png 315B enc:73d2ae39e80c78f4) vs src:alpha_dirty (s2:57.60 zs:7.60 d:64)
+
+## graph_core l1_exact_op_contrast_30
+tolerance identical
+= close-moss-f99a8b5975:xxh3  x86_64-avx512  @ff289211  human-verified (png 308B enc:3d96644c08177093) vs src:alpha_dirty (s2:86.44 zs:51.75 d:29)
+
+## graph_core l1_exact_op_flip_h
+tolerance identical
+= grand-doe-16b3259afc:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:82f591fb145ab14a) vs src:alpha_dirty (s2:-23.36 zs:-428.86 d:255)
+
+## graph_core l1_exact_op_flip_v
+tolerance identical
+= grand-ore-ba859b2fac:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:7317873ac5137d86) vs src:alpha_dirty (s2:-41.60 zs:-545.68 d:255)
+
+## graph_core l1_exact_op_gray_bt709
+tolerance identical
+= swift-calf-2de389439b:xxh3  x86_64-avx512  @ff289211  human-verified (png 279B enc:c977b7899034d696) vs src:alpha_dirty (s2:-9.17 zs:-83.53 d:237)
+
+## graph_core l1_exact_op_gray_flat
+tolerance identical
+= numb-vale-a03100d1e0:xxh3  x86_64-avx512  @ff289211  human-verified (png 309B enc:d31541e0a2dfab52) vs src:alpha_dirty (s2:-11.79 zs:-289.44 d:255)
+
+## graph_core l1_exact_op_gray_ntsc
+tolerance identical
+= full-onyx-54848837bc:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:885969af289cc966) vs src:alpha_dirty (s2:-8.82 zs:-74.75 d:208)
+
+## graph_core l1_exact_op_gray_ry
+tolerance identical
+= elite-orbit-97f91533b0:xxh3  x86_64-avx512  @ff289211  human-verified (png 309B enc:7648f0d30b74751d) vs src:alpha_dirty (s2:-11.48 zs:-326.03 d:234)
+
+## graph_core l1_exact_op_invert
+tolerance identical
+= edgy-dust-d5ed75e670:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:343cc734f5388453) vs src:alpha_dirty (s2:-61.74 zs:-562.13 d:255)
+
+## graph_core l1_exact_op_red_dot
+tolerance identical
+= salty-coal-295ed51fca:xxh3  x86_64-avx512  @ff289211  human-verified (png 306B enc:41eb5de39df59b82) vs src:alpha_dirty (s2:70.93 zs:-15.30 d:255)
+
+## graph_core l1_exact_op_rotate_180
+tolerance identical
+= regal-axe-b2d94461f2:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:7a63df3b1cfe5a48) vs src:alpha_dirty (s2:-31.06 zs:-428.86 d:255)
+
+## graph_core l1_exact_op_rotate_270
+tolerance identical
+= gruff-clam-d652eab993:xxh3  x86_64-avx512  @ff289211  human-verified (png 314B enc:dfd78a4836890bf1)
+
+## graph_core l1_exact_op_rotate_90
+tolerance identical
+= bold-hoof-724c8b5381:xxh3  x86_64-avx512  @ff289211  human-verified (png 307B enc:ea378787cf189a4a)
+
+## graph_core l1_exact_op_saturation_neg50
+tolerance identical
+= slim-bell-dac7b292e2:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:3853641226f11f64) vs src:alpha_dirty (s2:58.37 zs:17.99 d:117)
+
+## graph_core l1_exact_op_sepia
+tolerance identical
+= prime-drum-d5ba70dc3c:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:d4bbfe9ae1bfd6b3) vs src:alpha_dirty (s2:-8.17 zs:-28.22 d:216)
+
+## graph_core l1_exact_op_transpose
+tolerance identical
+= swift-ray-4538134247:xxh3  x86_64-avx512  @ff289211  human-verified (png 306B enc:26ee59be1dc754c6)
+
+## graph_core l1_exact_op_white_balance
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l1_expand_canvas_jpeg_bgr32_opaque_gold
+tolerance identical
+= mad-snail-37be871b74:xxh3  x86_64-avx512  @ff289211  human-verified (png 1424B enc:47b7fd95bc5b96c9)
+
+## graph_core l1_expand_canvas_jpeg_bgr32_semialpha_cyan
+tolerance identical
+= calm-brick-8c44a38877:xxh3  x86_64-avx512  @ff289211  human-verified (png 1608B enc:17f887934b207bd6)
+
+## graph_core l1_expand_canvas_jpeg_bgr32_transparent
+tolerance identical
+= both-bass-522701b641:xxh3  x86_64-avx512  @ff289211  human-verified (png 1521B enc:a02e8163a3a78e82)
+
+## graph_core l1_expand_canvas_png_bgra32_opaque_gold
+tolerance identical
+= plush-bloom-5328e3bbad:xxh3  x86_64-avx512  @ff289211  human-verified (png 352B enc:a8853404e6444ed5)
+
+## graph_core l1_expand_canvas_png_bgra32_semialpha_cyan
+tolerance identical
+= red-buck-4ac893313c:xxh3  x86_64-avx512  @ff289211  human-verified (png 337B enc:48f50ab8fd909953)
+
+## graph_core l1_expand_canvas_png_bgra32_transparent
+tolerance identical
+= icy-osprey-dd6092c964:xxh3  x86_64-avx512  @ff289211  human-verified (png 326B enc:366aca525a552848)
+
+## graph_core l1_resample_downscale_dirty_alpha_opaque_bg
+tolerance off-by-one
+= draft-moose-6ef7bcccf8:xxh3  x86_64-avx512  @ff289211  human-verified (png 689B enc:694d293e790f2853)
+
+## graph_core l1_resample_downscale_dirty_alpha_transparent_bg
+tolerance off-by-one
+= frugal-slate-ebbe100974:xxh3  x86_64-avx512  @ff289211  human-verified (png 302B enc:1c044340d5207087)
+
+## graph_core l1_resample_jpeg_downscale_sharpen
+tolerance off-by-one
+= full-poppy-a26b289b5a:xxh3  x86_64-avx512  @ff289211  human-verified (png 537B enc:458017826a7a06bf)
+
+## graph_core l1_resample_same_size_noop
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l1_resample_same_size_sharpen_always
+tolerance off-by-one
+= legal-root-dd0a270517:xxh3  x86_64-avx512  @ff289211  human-verified (png 1123B enc:d90535a5629b929e) vs src:quad_png (s2:83.41 zs:-33.79 d:131)
+
+## graph_core l1_resample_same_size_with_opaque_matte
+tolerance off-by-one
+= oval-nest-9ff9dce957:xxh3  x86_64-avx512  @ff289211  human-verified (png 825B enc:27383bb765fba4f2) vs src:alpha_dirty (s2:21.64 zs:-245.84 d:255)
+
+## graph_core l1_resample_same_size_with_semialpha_matte
+tolerance off-by-one
+= fine-chip-ecf0050667:xxh3  x86_64-avx512  @ff289211  human-verified (png 1022B enc:086aaee9fddcbfd6) vs src:alpha_dirty (s2:57.57 zs:-15.60 d:136)
+
+## graph_core l1_resample_upscale_dirty_alpha
+tolerance off-by-one
+= lazy-colt-a6c021c38a:xxh3  x86_64-avx512  @ff289211  human-verified (png 2012B enc:ab661d7b36aa48ea)
+
+## graph_core l1_state_after_color_alpha_then_draw_compose
+tolerance off-by-one
+= dry-eel-72f80f2fa0:xxh3  x86_64-avx512  @ff289211  human-verified (png 847B enc:90867f3b6a5f8495)
+
+## graph_core l1_state_after_color_alpha_then_draw_overwrite
+tolerance off-by-one
+= dry-eel-72f80f2fa0:xxh3  x86_64-avx512  @ff289211  human-verified (png 847B enc:90867f3b6a5f8495)
+
+## graph_core l1_state_after_color_matrix_then_draw_compose
+tolerance off-by-one
+= lucid-root-71efd65e9e:xxh3  x86_64-avx512  @ff289211  human-verified (png 834B enc:a67ea7f708c9cc1b)
+
+## graph_core l1_state_after_color_matrix_then_draw_overwrite
+tolerance off-by-one
+= lucid-root-71efd65e9e:xxh3  x86_64-avx512  @ff289211  human-verified (png 834B enc:a67ea7f708c9cc1b)
+
+## graph_core l1_state_after_copy_rect_then_draw_compose
+tolerance off-by-one
+= broad-bud-416bd3ac18:xxh3  x86_64-avx512  @ff289211  human-verified (png 932B enc:d41ddc1d360d2308)
+
+## graph_core l1_state_after_fill_rect_then_draw_compose
+tolerance off-by-one
+= fresh-jewel-9ab935dd37:xxh3  x86_64-avx512  @ff289211  human-verified (png 889B enc:b4ff4ffff46deeae)
+
+## graph_core l1_state_after_fill_rect_then_draw_overwrite
+tolerance off-by-one
+= fresh-jewel-9ab935dd37:xxh3  x86_64-avx512  @ff289211  human-verified (png 889B enc:b4ff4ffff46deeae)
+
+## graph_core l1_state_after_round_corners_then_draw_compose
+tolerance off-by-one
+= heavy-hill-b9d6631357:xxh3  x86_64-avx512  @ff289211  human-verified (png 873B enc:35979c7265e42de2)
+
+## graph_core l1_state_after_round_corners_then_draw_overwrite
+tolerance off-by-one
+= heavy-hill-b9d6631357:xxh3  x86_64-avx512  @ff289211  human-verified (png 873B enc:35979c7265e42de2)
+
+## graph_core l1_state_double_draw_on_opaque_magenta
+tolerance off-by-one
+= coral-boar-1676437d0b:xxh3  x86_64-avx512  @ff289211  human-verified (png 1050B enc:e2c0e349fa060ca9)
+
+## graph_core l1_state_double_draw_on_transparent
+tolerance off-by-one
+= jolly-dune-8350e8d6c4:xxh3  x86_64-avx512  @ff289211  human-verified (png 1272B enc:9e57086a06ca8d8c)
+
+## graph_core l2_cmd_animated_gif_resize_rotate_pad#1@f0
+tolerance off-by-one
+= new-jar-0757db9ab7:xxh3  x86_64-avx512  @ff289211  human-verified (gif 264B enc:ff1efab9ba1dd251)
+
+## graph_core l2_cmd_animated_gif_resize_rotate_pad#1@f1
+tolerance off-by-one
+= deep-axe-c9ae4ee8e9:xxh3  x86_64-avx512  @ff289211  human-verified (gif 264B enc:ff1efab9ba1dd251)
+
+## graph_core l2_cmd_animated_gif_with_watermark#1@f0
+tolerance off-by-one
+= loud-box-07de0d371f:xxh3  x86_64-avx512  @ff289211  human-verified (gif 1096B enc:e9fc20fd90d1dd6b)
+
+## graph_core l2_cmd_animated_gif_with_watermark#1@f1
+tolerance off-by-one
+= oily-shrew-6abec4b707:xxh3  x86_64-avx512  @ff289211  human-verified (gif 1096B enc:e9fc20fd90d1dd6b)
+
+## graph_core l2_cmd_crop_px
+tolerance off-by-one
+= petty-ridge-7bdd08b1aa:xxh3  x86_64-avx512  @ff289211  human-verified (png 383B enc:9d900c0fb84fa52f)
+
+## graph_core l2_cmd_crop_units_and_resize
+tolerance off-by-one
+= heavy-onyx-dcb1150945:xxh3  x86_64-avx512  @ff289211  human-verified (png 819B enc:f2d34142c352ee8f)
+
+## graph_core l2_cmd_filter_alpha
+tolerance off-by-one
+= hefty-zone-d90144c2e4:xxh3  x86_64-avx512  @ff289211  human-verified (png 583B enc:76ab98f278e851f2) vs src:quad_png (s2:25.82 zs:-199.31 d:127)
+
+## graph_core l2_cmd_filter_alpha_on_alpha
+tolerance off-by-one
+= ready-marsh-54b1edace9:xxh3  x86_64-avx512  @ff289211  human-verified (png 312B enc:e7450bbbd55fe7e3) vs src:alpha_dirty (s2:56.45 zs:-100.24 d:127)
+
+## graph_core l2_cmd_filter_balancewhite
+tolerance off-by-one
+= spare-frog-b328c7f7b0:xxh3  x86_64-avx512  @ff289211  human-verified (png 482B enc:1f0fefa2bdb7ea04) vs src:quad_png (s2:100.00 zs:100.00 d:0)
+
+## graph_core l2_cmd_filter_bc_sat
+tolerance off-by-one
+= level-drum-8548ddb356:xxh3  x86_64-avx512  @ff289211  human-verified (png 400B enc:3c9bf5c014070b8a) vs src:quad_png (s2:31.81 zs:-104.44 d:104)
+
+## graph_core l2_cmd_filter_gray_bt709
+tolerance off-by-one
+= own-dock-283226a064:xxh3  x86_64-avx512  @ff289211  human-verified (png 379B enc:632ae0c395b166ef) vs src:quad_png (s2:-47.43 zs:-139.38 d:237)
+
+## graph_core l2_cmd_filter_gray_flat
+tolerance off-by-one
+= rural-yew-ee2b49998b:xxh3  x86_64-avx512  @ff289211  human-verified (png 412B enc:337ce9f4cafe771c) vs src:quad_png (s2:-48.17 zs:-459.90 d:255)
+
+## graph_core l2_cmd_filter_gray_ry
+tolerance off-by-one
+= fit-tiger-0e7ba45229:xxh3  x86_64-avx512  @ff289211  human-verified (png 377B enc:c18363c8c0201adb) vs src:quad_png (s2:-47.84 zs:-330.12 d:234)
+
+## graph_core l2_cmd_filter_gray_true
+tolerance off-by-one
+= calm-drum-79e8199292:xxh3  x86_64-avx512  @ff289211  human-verified (png 384B enc:ad03a10abeb2d62f) vs src:quad_png (s2:-47.23 zs:-143.91 d:226)
+
+## graph_core l2_cmd_filter_sepia
+tolerance off-by-one
+= faded-rust-2b4fc2014c:xxh3  x86_64-avx512  @ff289211  human-verified (png 455B enc:93f4fa99807839c9) vs src:quad_png (s2:-47.42 zs:-125.04 d:244)
+
+## graph_core l2_cmd_format_jpg_alpha_white_matte
+tolerance off-by-one
+= fair-coal-0a1a3d052b:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 602B enc:f24283bbb6904fd7)
+
+## graph_core l2_cmd_format_jpg_explicit_bgcolor
+tolerance off-by-one
+= lone-dawn-92c3b30780:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 642B enc:6c70237064e23b3a)
+
+## graph_core l2_cmd_format_png_from_jpeg_pad
+tolerance off-by-one
+= same-flux-f8217e7c52:xxh3  x86_64-avx512  @ff289211  human-verified (png 994B enc:aff4759c4e828385)
+
+## graph_core l2_cmd_format_webp_lossless_alpha
+tolerance off-by-one
+= moist-spire-913f5d4a13:xxh3  x86_64-avx512  @ff289211  human-verified (webp 324B enc:7b1ca865637622b8)
+
+## graph_core l2_cmd_kitchen_sink_server_query
+tolerance off-by-one
+= sharp-cone-24847fd83c:xxh3  x86_64-avx512  @ff289211  human-verified (png 186B enc:ae543c0e27431552)
+
+## graph_core l2_cmd_mode_carve
+tolerance off-by-one
+= hardy-chip-8d0464a812:xxh3  x86_64-avx512  @ff289211  human-verified (png 932B enc:9306560b2d91be98)
+
+## graph_core l2_cmd_mode_crop_center
+tolerance off-by-one
+= steep-hub-061abc5553:xxh3  x86_64-avx512  @ff289211  human-verified (png 1051B enc:3ecb33e0e72a9e2c)
+
+## graph_core l2_cmd_mode_crop_topleft
+tolerance off-by-one
+= late-larch-b13e2376ce:xxh3  x86_64-avx512  @ff289211  human-verified (png 983B enc:e4d09fac63b3763f)
+
+## graph_core l2_cmd_mode_max_alpha
+tolerance off-by-one
+= paid-ivy-eb71cebb5e:xxh3  x86_64-avx512  @ff289211  human-verified (png 903B enc:f50d37b818e521d4)
+
+## graph_core l2_cmd_mode_pad_anchor_bottomright
+tolerance off-by-one
+= shy-silk-2a7d13f5f6:xxh3  x86_64-avx512  @ff289211  human-verified (png 695B enc:49e2afb2c64bf9b6)
+
+## graph_core l2_cmd_mode_pad_anchor_topleft
+tolerance off-by-one
+= ionic-pond-dd788183a0:xxh3  x86_64-avx512  @ff289211  human-verified (png 696B enc:255473aa2e3914b1)
+
+## graph_core l2_cmd_mode_pad_opaque_bg
+tolerance off-by-one
+= new-lace-0f6216e2c1:xxh3  x86_64-avx512  @ff289211  human-verified (png 873B enc:85bc9369bc697914)
+
+## graph_core l2_cmd_mode_pad_semialpha_bg
+tolerance off-by-one
+= lean-gate-eda478e129:xxh3  x86_64-avx512  @ff289211  human-verified (png 1178B enc:97b9c8017bf791ed)
+
+## graph_core l2_cmd_mode_pad_transparent
+tolerance off-by-one
+= minor-tide-36eefee484:xxh3  x86_64-avx512  @ff289211  human-verified (png 1062B enc:5ea5c24230ad6689)
+
+## graph_core l2_cmd_mode_stretch
+tolerance off-by-one
+= hasty-cub-8065a63358:xxh3  x86_64-avx512  @ff289211  human-verified (png 513B enc:1ab0511999d2058b)
+
+## graph_core l2_cmd_rotate_270_flip_v
+tolerance off-by-one
+= ill-dune-e1ab129c01:xxh3  x86_64-avx512  @ff289211  human-verified (png 703B enc:0e583aaeba6d7709)
+
+## graph_core l2_cmd_rotate_90_flip_h
+tolerance off-by-one
+= ill-dune-e1ab129c01:xxh3  x86_64-avx512  @ff289211  human-verified (png 703B enc:0e583aaeba6d7709)
+
+## graph_core l2_cmd_roundcorners_4quad_custom
+tolerance off-by-one
+= minor-lime-4dfe010d52:xxh3  x86_64-avx512  @ff289211  human-verified (png 729B enc:db8b090567c908f1)
+
+## graph_core l2_cmd_roundcorners_uniform_opaque_bg
+tolerance off-by-one
+= mixed-moon-8232df104d:xxh3  x86_64-avx512  @ff289211  human-verified (png 910B enc:6f06d848d16e5fe1)
+
+## graph_core l2_cmd_roundcorners_uniform_transparent
+tolerance off-by-one
+= edgy-arc-5e0df28eaf:xxh3  x86_64-avx512  @ff289211  human-verified (png 781B enc:67ec6265e6a05560)
+
+## graph_core l2_cmd_sharpen_always_linear
+tolerance off-by-one
+= salty-hill-73d135ab19:xxh3  x86_64-avx512  @ff289211  human-verified (png 190B enc:df7f493febb4f9d6)
+
+## graph_core l2_cmd_sharpen_down_srgb
+tolerance off-by-one
+= north-star-2fb46bb388:xxh3  x86_64-avx512  @ff289211  human-verified (png 209B enc:c9b22a6dd435b5df)
+
+## graph_core l2_cmd_srotate_180_sflip_v
+tolerance off-by-one
+= edgy-seed-473e5bbf77:xxh3  x86_64-avx512  @ff289211  human-verified (png 696B enc:8dd75647b3e9eac7)
+
+## graph_core l2_cmd_srotate_270_sflip_xy
+tolerance off-by-one
+= plump-ridge-85e184f130:xxh3  x86_64-avx512  @ff289211  human-verified (png 917B enc:5e0853342f4e2e87)
+
+## graph_core l2_cmd_srotate_90_sflip_h
+tolerance off-by-one
+= regal-lotus-aca8f51089:xxh3  x86_64-avx512  @ff289211  human-verified (png 876B enc:6f5d90cf80407ca5)
+
+## graph_core l2_cmd_trim_basic
+tolerance off-by-one
+= numb-brook-7f41a8dbb1:xxh3  x86_64-avx512  @ff289211  human-verified (png 127B enc:3cae3cf1892f1fa2)
+
+## graph_core l2_cmd_trim_with_padding_and_pad_mode
+tolerance off-by-one
+= aged-bolt-4cee30aac6:xxh3  x86_64-avx512  @ff289211  human-verified (png 915B enc:da431c98fe13bf1e)
+
+## graph_core l2_cmd_upscale_linear
+tolerance off-by-one
+= dried-bee-c283627395:xxh3  x86_64-avx512  @ff289211  human-verified (png 176B enc:138f33cff4dc5c94) vs src:alpha_perp (s2:100.00 zs:100.00 d:0)
+
+## graph_core l2_cmd_upscale_srgb
+tolerance off-by-one
+= dried-bee-c283627395:xxh3  x86_64-avx512  @ff289211  human-verified (png 176B enc:138f33cff4dc5c94) vs src:alpha_perp (s2:100.00 zs:100.00 d:0)
+
+## graph_core l2_cmd_watermark_canvas_pct_distort_and_min_skip
+tolerance off-by-one
+= sharp-maple-23e33aa2fa:xxh3  x86_64-avx512  @ff289211  human-verified (png 1348B enc:5fa3438959e74fa4)
+
+## graph_core l2_cmd_watermark_image_margins_fitcrop
+tolerance off-by-one
+= stout-squid-f207123a0c:xxh3  x86_64-avx512  @ff289211  human-verified (png 1980B enc:0c9a212bd860382b)
+
+## graph_core l2_cmd_watermark_red_dot
+tolerance off-by-one
+= cute-dune-f28af6dc81:xxh3  x86_64-avx512  @ff289211  human-verified (png 738B enc:a7fe4c5e4765622d)
+
+## graph_core l2_cmd_watermark_stacked_image_and_canvas_on_pad
+tolerance off-by-one
+= hazy-silk-0926412080:xxh3  x86_64-avx512  @ff289211  human-verified (png 1623B enc:10aada7d95612123)
+
+## graph_core l3_dag_4output_pyramid_constrain#1
+tolerance off-by-one
+= like-disc-c55ef8f067:xxh3  x86_64-avx512  @ff289211  human-verified (png 1068B enc:ed5c27440f614d4a)
+
+## graph_core l3_dag_4output_pyramid_constrain#2
+tolerance off-by-one
+= loyal-silk-28fa397f41:xxh3  x86_64-avx512  @ff289211  human-verified (png 1039B enc:3844a540c245526a)
+
+## graph_core l3_dag_4output_pyramid_constrain#3
+tolerance off-by-one
+= lunar-mound-b19b847258:xxh3  x86_64-avx512  @ff289211  human-verified (png 723B enc:c0fa59ae7cdf13ff)
+
+## graph_core l3_dag_4output_pyramid_constrain#4
+tolerance off-by-one
+= happy-ape-07e2e8814d:xxh3  x86_64-avx512  @ff289211  human-verified (png 280B enc:625ee8fe571fab55)
+
+## graph_core l3_dag_animated_gif_graph_resample#1@f0
+tolerance off-by-one
+= ivory-lilac-51e8fa9ccc:xxh3  x86_64-avx512  @ff289211  human-verified (gif 243B enc:e827624c2c95e8c8)
+
+## graph_core l3_dag_animated_gif_graph_resample#1@f1
+tolerance off-by-one
+= empty-olive-1910442c98:xxh3  x86_64-avx512  @ff289211  human-verified (gif 243B enc:e827624c2c95e8c8)
+
+## graph_core l3_dag_diamond_copy_rect_from_self_branches
+tolerance off-by-one
+= salty-storm-c7781f3f16:xxh3  x86_64-avx512  @ff289211  human-verified (png 532B enc:795a0504c48c1621) vs src:quad_png (s2:-64.17 zs:-585.54 d:255)
+
+## graph_core l3_dag_diamond_draw_image_exact
+tolerance off-by-one
+= novel-hull-7c47e2a239:xxh3  x86_64-avx512  @ff289211  human-verified (png 1350B enc:4024bf560b64dd81)
+
+## graph_core l3_dag_fanout_create_canvas_dual_encode#1
+tolerance identical
+= outer-drum-c28ad52f03:xxh3  x86_64-avx512  @ff289211  human-verified (png 96B enc:2aaf621ea6ac5233)
+
+## graph_core l3_dag_fanout_create_canvas_dual_encode#2
+tolerance identical
+= outer-drum-c28ad52f03:xxh3  x86_64-avx512  @ff289211  human-verified (png 119B enc:3485e548075fbd27)
+
+## graph_core l3_dag_fanout_decode_crop_resample_raw#1
+tolerance off-by-one
+= fatal-swift-2f334bfd1d:xxh3  x86_64-avx512  @ff289211  human-verified (png 272B enc:aba8a07a31931368)
+
+## graph_core l3_dag_fanout_decode_crop_resample_raw#2
+tolerance off-by-one
+= frugal-slate-ebbe100974:xxh3  x86_64-avx512  @ff289211  human-verified (png 302B enc:1c044340d5207087)
+
+## graph_core l3_dag_fanout_decode_crop_resample_raw#3
+tolerance off-by-one
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l3_dag_fanout_decode_two_crops_and_flips#1
+tolerance off-by-one
+= crisp-whale-f7cdb5b074:xxh3  x86_64-avx512  @ff289211  human-verified (png 300B enc:79ebbe877550e5f1)
+
+## graph_core l3_dag_fanout_decode_two_crops_and_flips#2
+tolerance off-by-one
+= dusty-vine-9174d01cef:xxh3  x86_64-avx512  @ff289211  human-verified (png 408B enc:43b0141ba08733fb)
+
+## graph_core l3_deep_canvas_chain_all_compositors
+tolerance off-by-one
+= fresh-duck-4b8ba5b4c5:xxh3  x86_64-avx512  @ff289211  human-verified (png 1513B enc:e644864751be9ee3)
+
+## graph_core l3_region_out_of_bounds_bg_fill
+tolerance identical
+= grown-horn-cdc066768f:xxh3  x86_64-avx512  @ff289211  human-verified (png 326B enc:f44618b1970bbc7c)
+
+## graph_core l3_region_percent_partial_oob
+tolerance identical
+= fast-gale-9b2281a380:xxh3  x86_64-avx512  @ff289211  human-verified (png 506B enc:a8b057be75797dca)
+
+## graph_core l5_apply_orient_flag_2
+tolerance identical
+= grand-doe-16b3259afc:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:82f591fb145ab14a) vs src:alpha_dirty (s2:-23.36 zs:-428.86 d:255)
+
+## graph_core l5_apply_orient_flag_3
+tolerance identical
+= regal-axe-b2d94461f2:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:7a63df3b1cfe5a48) vs src:alpha_dirty (s2:-31.06 zs:-428.86 d:255)
+
+## graph_core l5_apply_orient_flag_4
+tolerance identical
+= grand-ore-ba859b2fac:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:7317873ac5137d86) vs src:alpha_dirty (s2:-41.60 zs:-545.68 d:255)
+
+## graph_core l5_apply_orient_flag_5
+tolerance identical
+= swift-ray-4538134247:xxh3  x86_64-avx512  @ff289211  human-verified (png 306B enc:26ee59be1dc754c6)
+
+## graph_core l5_apply_orient_flag_6
+tolerance identical
+= bold-hoof-724c8b5381:xxh3  x86_64-avx512  @ff289211  human-verified (png 307B enc:ea378787cf189a4a)
+
+## graph_core l5_apply_orient_flag_7
+tolerance identical
+= plain-mast-93bf647140:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:ef76fc1eb67a778e)
+
+## graph_core l5_apply_orient_flag_8
+tolerance identical
+= gruff-clam-d652eab993:xxh3  x86_64-avx512  @ff289211  human-verified (png 314B enc:dfd78a4836890bf1)
+
+## graph_core l5_cancel_apply_orient_5_then_5
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_apply_orient_6_then_8
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_apply_orient_all_noops
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_apply_orient_involution_7
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_dihedral_soup
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_flip_h_twice
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_flip_hv_rot180
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_flip_v_twice
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_rot180_twice
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_rot90_rot270
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_rot90_x4
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cancel_transpose_twice
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_cascade_nested_crop_expand_region_offsets
+tolerance identical
+= oval-bay-3fc43f4520:xxh3  x86_64-avx512  @ff289211  human-verified (png 302B enc:0e20dd40fe13dcf5)
+
+## graph_core l5_cascade_resize_pingpong
+tolerance off-by-one
+= small-cobra-4da99d2569:xxh3  x86_64-avx512  @ff289211  human-verified (png 875B enc:9f5d495e26427704)
+
+## graph_core l5_collapse_fanout_multi_outgoing#1
+tolerance identical
+= grand-doe-16b3259afc:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:82f591fb145ab14a) vs src:alpha_dirty (s2:-23.36 zs:-428.86 d:255)
+
+## graph_core l5_collapse_fanout_multi_outgoing#2
+tolerance identical
+= grand-ore-ba859b2fac:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:7317873ac5137d86) vs src:alpha_dirty (s2:-41.60 zs:-545.68 d:255)
+
+## graph_core l5_collapse_fanout_multi_outgoing#3
+tolerance identical
+= bold-hoof-724c8b5381:xxh3  x86_64-avx512  @ff289211  human-verified (png 307B enc:ea378787cf189a4a)
+
+## graph_core l5_collapse_noop_resample_on_canvas_edge
+tolerance off-by-one
+= moot-horn-b0ee354577:xxh3  x86_64-avx512  @ff289211  human-verified (png 732B enc:2fbf8ef28557ccfa)
+
+## graph_core l5_collapse_on_canvas_edge
+tolerance off-by-one
+= exact-reef-1889ebe22e:xxh3  x86_64-avx512  @ff289211  human-verified (png 730B enc:e31932b681a89cb7)
+
+## graph_core l5_constrain_aspect_crop
+tolerance identical
+= exact-storm-ea21def933:xxh3  x86_64-avx512  @ff289211  human-verified (png 244B enc:a2ffc1e5277b0534)
+
+## graph_core l5_constrain_fit
+tolerance off-by-one
+= sharp-sail-2d0bd3b209:xxh3  x86_64-avx512  @ff289211  human-verified (png 1913B enc:26fdd5d30d510089)
+
+## graph_core l5_constrain_fit_pad
+tolerance off-by-one
+= exact-seed-2d307ba4aa:xxh3  x86_64-avx512  @ff289211  human-verified (png 2143B enc:87d47c018792092c)
+
+## graph_core l5_constrain_larger_than
+tolerance off-by-one
+= short-lily-ce1abe843b:xxh3  x86_64-avx512  @ff289211  human-verified (png 1594B enc:83cf63895472a336)
+
+## graph_core l5_constrain_within_crop
+tolerance off-by-one
+= keen-lodge-ff502c0d9b:xxh3  x86_64-avx512  @ff289211  human-verified (png 994B enc:65dddb090f171093)
+
+## graph_core l5_constrain_within_pad
+tolerance off-by-one
+= light-wren-cd6aeb046e:xxh3  x86_64-avx512  @ff289211  human-verified (png 1072B enc:ae037b1e587960e9)
+
+## graph_core l5_dead_disconnected_canvas_island
+tolerance identical
+= grand-doe-16b3259afc:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:82f591fb145ab14a) vs src:alpha_dirty (s2:-23.36 zs:-428.86 d:255)
+
+## graph_core l5_dead_multiple_unused_decodes
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b)
+
+## graph_core l5_dead_overwritten_by_copy_rect_full
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_dead_overwritten_by_draw_image_exact_opaque
+tolerance off-by-one
+= dusty-frog-2058549c65:xxh3  x86_64-avx512  @ff289211  human-verified (png 1515B enc:cf7272d74e73180f) vs src:quad_jpg (s2:82.82 zs:-42.53 d:131)
+
+## graph_core l5_dead_overwritten_by_full_fill_rect
+tolerance identical
+= damp-ox-0c33a9e45f:xxh3  x86_64-avx512  @ff289211  human-verified (png 96B enc:8cb37468603e76ac)
+
+## graph_core l5_dead_region_negative_oob_disconnects_chain
+tolerance identical
+= foggy-pod-03142dd40f:xxh3  x86_64-avx512  @ff289211  human-verified (png 96B enc:2c2272672ac3f453)
+
+## graph_core l5_dead_region_positive_oob_disconnects_chain
+tolerance identical
+= legal-wasp-0540f3e391:xxh3  x86_64-avx512  @ff289211  human-verified (png 83B enc:fb03250c55cec710)
+
+## graph_core l5_dead_unreferenced_leaf_branch
+tolerance identical
+= bold-hoof-724c8b5381:xxh3  x86_64-avx512  @ff289211  human-verified (png 307B enc:ea378787cf189a4a)
+
+## graph_core l5_multipass_chained_command_strings
+tolerance off-by-one
+= brute-slate-8bc6b80d5f:xxh3  x86_64-avx512  @ff289211  human-verified (png 972B enc:c407a7057582696b)
+
+## graph_core l5_multipass_command_string_empty_then_encode
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_multipass_crop_whitespace_into_command_string
+tolerance off-by-one
+= busy-buck-8cc48e36a1:xxh3  x86_64-avx512  @ff289211  human-verified (png 657B enc:f10ad5b7a5fb9021)
+
+## graph_core l5_multipass_trim_expand_white_trim_again
+tolerance identical
+= numb-brook-7f41a8dbb1:xxh3  x86_64-avx512  @ff289211  human-verified (png 127B enc:3cae3cf1892f1fa2)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#1
+tolerance off-by-one
+= fatal-swift-2f334bfd1d:xxh3  x86_64-avx512  @ff289211  human-verified (png 272B enc:aba8a07a31931368)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#2
+tolerance off-by-one
+= grand-doe-16b3259afc:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:82f591fb145ab14a) vs src:alpha_dirty (s2:-23.36 zs:-428.86 d:255)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#3
+tolerance off-by-one
+= grand-ore-ba859b2fac:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:7317873ac5137d86) vs src:alpha_dirty (s2:-41.60 zs:-545.68 d:255)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#4
+tolerance off-by-one
+= green-foam-d15c43ecaf:xxh3  x86_64-avx512  @ff289211  human-verified (png 316B enc:3e2c567b06592c2c) vs src:alpha_dirty (s2:34.38 zs:-48.86 d:94)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#5
+tolerance off-by-one
+= deep-flow-7d4d0c7398:xxh3  x86_64-avx512  @ff289211  human-verified (png 358B enc:aecf5c45ef431070) vs src:alpha_dirty (s2:85.59 zs:29.45 d:206)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#6
+tolerance off-by-one
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_mutprotect_all_6_simultaneous_fanout#7
+tolerance off-by-one
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_constrain_within_and_larger_than
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_degenerate_watermarks_cascade
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b)
+
+## graph_core l5_noop_double_enable_transparency_on_jpeg
+tolerance identical
+= damp-wasp-ae4c54a7c7:xxh3  x86_64-avx512  @ff289211  human-verified (png 1262B enc:e619856a46149a05) vs src:quad_jpg (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_expand_zero_x3
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_full_crop_and_region_chain
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_identity_color_matrix_x3
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_invert_twice
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_resample_cascade_x5
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_round_corners_zero_radius
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_noop_zero_color_filters
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_ref_alpha_fliph
+tolerance identical
+= grand-doe-16b3259afc:xxh3  x86_64-avx512  @ff289211  human-verified (png 311B enc:82f591fb145ab14a) vs src:alpha_dirty (s2:-23.36 zs:-428.86 d:255)
+
+## graph_core l5_ref_alpha_identity
+tolerance identical
+= damp-marsh-5426b2b995:xxh3  x86_64-avx512  @ff289211  human-verified (png 313B enc:f8aa67c3439a2b0b) vs src:alpha_dirty (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_ref_alpha_rot90
+tolerance identical
+= bold-hoof-724c8b5381:xxh3  x86_64-avx512  @ff289211  human-verified (png 307B enc:ea378787cf189a4a)
+
+## graph_core l5_ref_canvas_magenta_21x15
+tolerance identical
+= legal-wasp-0540f3e391:xxh3  x86_64-avx512  @ff289211  human-verified (png 83B enc:fb03250c55cec710)
+
+## graph_core l5_ref_canvas_slate_25x19
+tolerance identical
+= damp-ox-0c33a9e45f:xxh3  x86_64-avx512  @ff289211  human-verified (png 96B enc:8cb37468603e76ac)
+
+## graph_core l5_ref_canvas_teal_20x17
+tolerance identical
+= foggy-pod-03142dd40f:xxh3  x86_64-avx512  @ff289211  human-verified (png 96B enc:2c2272672ac3f453)
+
+## graph_core l5_ref_draw_exact_opaque_clean
+tolerance off-by-one
+= dusty-frog-2058549c65:xxh3  x86_64-avx512  @ff289211  human-verified (png 1515B enc:cf7272d74e73180f) vs src:quad_jpg (s2:82.82 zs:-42.53 d:131)
+
+## graph_core l5_ref_jpeg_identity
+tolerance identical
+= damp-wasp-ae4c54a7c7:xxh3  x86_64-avx512  @ff289211  human-verified (png 1262B enc:e619856a46149a05) vs src:quad_jpg (s2:100.00 zs:100.00 d:0)
+
+## graph_core l5_ref_trim_core
+tolerance identical
+= numb-brook-7f41a8dbb1:xxh3  x86_64-avx512  @ff289211  human-verified (png 127B enc:3cae3cf1892f1fa2)

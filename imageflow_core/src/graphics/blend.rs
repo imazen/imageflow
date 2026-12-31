@@ -64,6 +64,42 @@ pub fn apply_matte_rgba_bytes(
     Ok(())
 }
 
+/// Apply a matte color in linear RGB while streaming strided 4bpp RGBA8 rows
+/// directly into a packed 3bpp RGB8 buffer (`dst_rgb.len() == w * h * 3`).
+/// Matches `apply_matte` / `apply_matte_rgba_bytes` 0-LSB exact without an
+/// intermediate 4bpp copy.
+pub fn apply_matte_rgba_to_rgb_strided(
+    src: &[u8],
+    dst_rgb: &mut [u8],
+    w: usize,
+    h: usize,
+    src_stride: usize,
+    matte_color: imageflow_types::Color,
+) -> Result<(), FlowError> {
+    let colorcontext = ColorContext::new(WorkingFloatspace::LinearRGB, 0f32);
+    let matte = matte_color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
+    let alpha_to_float = 1.0f32 / 255.0f32;
+    let matte_a = matte.a as f32 * alpha_to_float;
+    let matte_r = colorcontext.srgb_to_floatspace(matte.r);
+    let matte_g = colorcontext.srgb_to_floatspace(matte.g);
+    let matte_b = colorcontext.srgb_to_floatspace(matte.b);
+
+    let row_bytes = w * 4;
+    let mut dst_pos = 0usize;
+    for y in 0..h {
+        let row = &src[y * src_stride..y * src_stride + row_bytes];
+        for px in row.as_chunks::<4>().0 {
+            let mut rgba = RGBA8 { r: px[0], g: px[1], b: px[2], a: px[3] };
+            blend_matte_pixel(&mut rgba, matte, matte_a, matte_r, matte_g, matte_b, &colorcontext);
+            dst_rgb[dst_pos] = rgba.r;
+            dst_rgb[dst_pos + 1] = rgba.g;
+            dst_rgb[dst_pos + 2] = rgba.b;
+            dst_pos += 3;
+        }
+    }
+    Ok(())
+}
+
 //noinspection RsBorrowChecker,RsBorrowChecker
 pub fn apply_matte(
     b: &mut BitmapWindowMut<RGBA8>,

@@ -48,8 +48,22 @@ rayon = "1"
 
 [dev-dependencies]
 base64 = "0.23"
+enough = { version = "0.4.5", features = ["std"] }
+fast-ssim2 = "0.10.1"
+hex = "0.4"
 imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
+rgb = { version = "0.8.53", features = ["bytemuck"] }
 serde_json = "1.0.158"
+sha2 = "0.11"
+zenavif = { version = "0.2.0", features = ["encode"] }
+zengif = "0.9.2"
+zenhash = { version = "0.1.0", features = ["xxh3"] }
+zenjpeg = { version = "0.9.1", features = ["parallel", "zencodec"] }
+zenjxl = { version = "0.3.0", features = ["zencodec"] }
+zenpixels = { version = "0.6.0", default-features = false }
+zenpng = "0.2.1"
+zensim = "0.2.7"
+zenwebp = "0.6.0"
 
 [lints]
 workspace = true

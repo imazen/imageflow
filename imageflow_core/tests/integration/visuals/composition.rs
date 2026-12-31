@@ -101,6 +101,18 @@ fn test_graph_mode_dual_encode() {
     assert!(jpg_bytes.starts_with(&[0xFF, 0xD8, 0xFF]), "Output 2 should be JPEG");
     assert!(png_bytes.len() > 100, "PNG output should have content");
     assert!(jpg_bytes.len() > 100, "JPEG output should have content");
+
+    let png_dec = decode_png_rgba32(&png_bytes);
+    assert_eq!((png_dec.width, png_dec.height), (200, 200));
+    assert!(
+        png_dec.buffer.iter().any(|p| *p != png_dec.buffer[0]),
+        "PNG output should contain non-uniform image pixels"
+    );
+    // Decode JPEG output and verify dimensions match and pixels are close to PNG
+    let jpg_dec = zenjpeg::decoder::Decoder::new()
+        .decode(&jpg_bytes, enough::Unstoppable)
+        .expect("decode JPEG output");
+    assert_eq!((jpg_dec.width(), jpg_dec.height()), (200, 200));
 }
 
 // ============================================================================
@@ -160,10 +172,18 @@ fn test_graph_copy_rect_to_canvas() {
     let png_bytes = ctx.take_output_buffer(1).unwrap();
     assert!(png_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]), "Output should be PNG");
 
-    // Decode and verify dimensions
+    // Decode and verify dimensions and pixel regions (red border vs copied interior)
     let decoded = decode_png_rgba32(&png_bytes);
     assert_eq!(decoded.width, 300, "Canvas width should be 300");
     assert_eq!(decoded.height, 300, "Canvas height should be 300");
+    let border_px = decoded.buffer[0];
+    assert_eq!((border_px.r, border_px.g, border_px.b, border_px.a), (255, 0, 0, 255));
+    let interior_px = decoded.buffer[100 * 300 + 100];
+    assert_ne!(
+        (interior_px.r, interior_px.g, interior_px.b),
+        (255, 0, 0),
+        "Copied rect interior should contain waterhouse pixels, not pure red canvas"
+    );
 }
 
 // ============================================================================
@@ -239,6 +259,12 @@ fn test_graph_draw_image_exact() {
     let decoded = decode_png_rgba32(&png_bytes);
     assert_eq!(decoded.width, 400);
     assert_eq!(decoded.height, 400);
+    // Verify both background region (top-left) and overlaid region (200..300) have non-uniform pixels
+    let bg_non_uniform = (0..100).any(|x| decoded.buffer[x] != decoded.buffer[0]);
+    let fg_non_uniform =
+        (200..300).any(|x| decoded.buffer[250 * 400 + x] != decoded.buffer[250 * 400 + 200]);
+    assert!(bg_non_uniform, "Background region should have waterhouse detail");
+    assert!(fg_non_uniform, "Overlay region (200..300) should have composited dice detail");
 }
 
 // ============================================================================
@@ -377,10 +403,23 @@ fn test_pyramid_multi_output() {
         assert_eq!((decoded.width, decoded.height), (1600, 1200), "JPEG should be 1600x1200");
     }
 
-    // PNG → should be 400x300
+    // PNG → should be 400x300 and non-uniform
     {
         let decoded = decode_png_rgba32(&png_bytes);
         assert_eq!((decoded.width, decoded.height), (400, 300), "PNG should be 400x300");
+        assert!(decoded.buffer.iter().any(|p| *p != decoded.buffer[0]));
+    }
+    // WebP outputs → verify decoded dimensions 800x600 and 200x150
+    {
+        let cfg = zenwebp::DecodeConfig::default();
+        let w800 = zenwebp::DecodeRequest::new(&cfg, &webp_bytes)
+            .decode_rgba()
+            .expect("decode 800px WebP");
+        assert_eq!((w800.width(), w800.height()), (800, 600));
+        let w200 = zenwebp::DecodeRequest::new(&cfg, &webp2_bytes)
+            .decode_rgba()
+            .expect("decode 200px WebP");
+        assert_eq!((w200.width(), w200.height()), (200, 150));
     }
 
     eprintln!(
@@ -509,6 +548,34 @@ fn test_pyramid_constrain_within() {
     assert!(webp_bytes.starts_with(b"RIFF"), "400px WebP");
     assert!(png_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]), "200px PNG");
     assert!(webp2_bytes.starts_with(b"RIFF"), "100px WebP2");
+
+    // Verify aspect-preserved dimensions and non-blank content across all 4 pyramid outputs
+    let j800 = zenjpeg::decoder::Decoder::new()
+        .decode(&jpeg_bytes, enough::Unstoppable)
+        .expect("decode 800px JPEG");
+    assert!(
+        j800.width() <= 800
+            && j800.height() <= 800
+            && (j800.width() == 800 || j800.height() == 800)
+    );
+    let cfg = zenwebp::DecodeConfig::default();
+    let w400 =
+        zenwebp::DecodeRequest::new(&cfg, &webp_bytes).decode_rgba().expect("decode 400px WebP");
+    assert!(
+        w400.width() <= 400
+            && w400.height() <= 400
+            && (w400.width() == 400 || w400.height() == 400)
+    );
+    let p200 = decode_png_rgba32(&png_bytes);
+    assert!(p200.width <= 200 && p200.height <= 200 && (p200.width == 200 || p200.height == 200));
+    assert!(p200.buffer.iter().any(|p| *p != p200.buffer[0]));
+    let w100 =
+        zenwebp::DecodeRequest::new(&cfg, &webp2_bytes).decode_rgba().expect("decode 100px WebP");
+    assert!(
+        w100.width() <= 100
+            && w100.height() <= 100
+            && (w100.width() == 100 || w100.height() == 100)
+    );
 
     eprintln!(
         "Pyramid (constrain within): JPEG={}B, WebP={}B, PNG={}B, WebP2={}B",

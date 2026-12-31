@@ -1,0 +1,720 @@
+# encoder_matrix.checksums — v1
+# Tolerances are controlled by code (ToleranceSpec), not by this file.
+# This file tracks baselines (= lines) and auto-accepted variants (~ lines).
+# The 'tolerance' line below each section header is informational only.
+
+## encoder_matrix l6_auto_good_jpeg_only_alpha_matte
+tolerance off-by-one
+= petty-arc-fb6b964a90:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 950B enc:bbb7172f012bee1e) vs src:enc_alpha (s2:-288.32 zs:-115.18 d:255)
+
+## encoder_matrix l6_auto_good_modern_dpr2_photo
+tolerance off-by-one
+= clear-raven-33d95540dc:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 4432B enc:ebf391b5c3bbd677) vs src:enc_photo_png (s2:84.50 zs:92.94 d:32)
+
+## encoder_matrix l6_auto_good_webp_only_gray
+tolerance off-by-one
+= plush-axe-e6f3dc2ff7:xxh3  x86_64-avx512  @ff289211  human-verified (webp 626B enc:3a27ec052a79fee5) vs src:enc_gray (s2:92.56 zs:79.75 d:9)
+
+## encoder_matrix l6_auto_high_websafe_anim_gif#1@f0
+tolerance off-by-one
+= noble-ape-fb1c00f451:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_auto_high_websafe_anim_gif#1@f1
+tolerance off-by-one
+= dual-maple-65664f791f:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_auto_high_websafe_jpg
+tolerance off-by-one
+= early-gate-e9a49e2d6f:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2753B enc:c251f351f097d12f) vs src:enc_photo_jpg (s2:86.37 zs:90.92 d:27)
+
+## encoder_matrix l6_auto_highest_modern_ui
+tolerance off-by-one
+= last-seal-cfc80e8fc7:xxh3  x86_64-avx512  @ff289211  human-verified (webp 3056B enc:0bdeabab321fb519) vs src:enc_ui (s2:25.21 zs:72.91 d:67)
+
+## encoder_matrix l6_auto_lossless_modern_alpha
+tolerance off-by-one
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (webp 620B enc:69c420aaac7e4658) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_auto_low_modern_photo
+tolerance off-by-one
+= brown-horn-836ee96e08:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1075B enc:f786748c98e4b768) vs src:enc_photo_png (s2:9.54 zs:38.89 d:137)
+
+## encoder_matrix l6_auto_lowest_websafe_photo
+tolerance off-by-one
+= lucid-tide-f8afeddd2b:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 737B enc:c1bf35e729ea9100) vs src:enc_photo_png (s2:7.05 zs:25.75 d:143)
+
+## encoder_matrix l6_auto_medium_websafe_alpha
+tolerance off-by-one
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 838B enc:2d573c72a82805c2) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_auto_medlow_modern_alpha
+tolerance off-by-one
+= ready-grain-11c9991f83:xxh3  x86_64-avx512  @ff289211  human-verified (webp 492B enc:7c963f3da88b0b83) vs src:enc_alpha (s2:76.29 zs:76.88 d:17)
+
+## encoder_matrix l6_auto_pct72_png_only_ui
+tolerance off-by-one
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 305B enc:02027160e79b2a74) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_cmd_avif_qp_good_photo
+tolerance off-by-one
+= brisk-mist-4cc2badd1a:xxh3  x86_64-avx512  @ff289211  human-verified (avif 1589B enc:03d61a299461b736) vs src:enc_photo_png (s2:77.81 zs:82.00 d:76)
+
+## encoder_matrix l6_cmd_gif_ui
+tolerance off-by-one
+= idle-knoll-8fb76ab3c7:xxh3  x86_64-avx512  @ff289211  human-verified (gif 733B enc:d5999d3106c5f8da) vs src:enc_ui (s2:62.26 zs:47.19 d:75)
+
+## encoder_matrix l6_cmd_jpg_bgcolor_alpha
+tolerance off-by-one
+= steep-viper-934b0fabb8:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 842B enc:bdf12cf653903800) vs src:enc_alpha (s2:-88.88 zs:-305.65 d:255)
+
+## encoder_matrix l6_cmd_jpg_jpegli_q80_photo
+tolerance off-by-one
+= lucky-ark-1f57f5ce7b:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1635B enc:a511b3685ca0515e) vs src:enc_photo_png (s2:33.78 zs:75.96 d:84)
+
+## encoder_matrix l6_cmd_jpg_q40_photo
+tolerance off-by-one
+= fast-mound-97512715b7:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1154B enc:bf65606fd429923c) vs src:enc_photo_png (s2:32.99 zs:52.61 d:112)
+
+## encoder_matrix l6_cmd_jpg_q90_prog_photo
+tolerance off-by-one
+= fancy-teal-c10587a95d:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2826B enc:39a6f2aba654c795) vs src:enc_photo_png (s2:68.10 zs:86.31 d:46)
+
+## encoder_matrix l6_cmd_jxl_lossless_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 357B enc:f827df7360e29ccb) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_cmd_jxl_qp_high_photo
+tolerance off-by-one
+= like-fawn-0d13d008aa:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2158B enc:116594f49cb3581c) vs src:enc_photo_png (s2:47.96 zs:89.33 d:142)
+
+## encoder_matrix l6_cmd_png_libpng_max_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 308B enc:f9de23f315eaf6c5) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_cmd_png_lossless_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 838B enc:2d573c72a82805c2) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_cmd_png_lossy_q60_photo
+tolerance off-by-one
+= fair-olive-1278819021:xxh3  x86_64-avx512  @ff289211  human-verified (png 3294B enc:61e7706bb9ada061) vs src:enc_photo_png (s2:75.57 zs:86.03 d:28)
+
+## encoder_matrix l6_cmd_png_quant_q75_s4_alpha
+tolerance off-by-one
+= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3118B enc:79d33c0e5db705b1) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+
+## encoder_matrix l6_cmd_qp_good_dpr2_webp_alpha
+tolerance off-by-one
+= dual-forge-fbb68d412c:xxh3  x86_64-avx512  @ff289211  human-verified (webp 1000B enc:f4ce5b45ef048ca4) vs src:enc_alpha (s2:93.09 zs:94.81 d:6)
+
+## encoder_matrix l6_cmd_qp_high_keep_jpg
+tolerance off-by-one
+= early-gate-e9a49e2d6f:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2753B enc:c251f351f097d12f) vs src:enc_photo_jpg (s2:86.37 zs:90.92 d:27)
+
+## encoder_matrix l6_cmd_qp_low_webp_photo
+tolerance off-by-one
+= brown-horn-836ee96e08:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 819B enc:d224c98d4cfa31a6) vs src:enc_photo_png (s2:9.54 zs:38.89 d:137)
+
+## encoder_matrix l6_cmd_webp_lossless_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (webp 620B enc:69c420aaac7e4658) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_cmd_webp_q60_photo
+tolerance off-by-one
+= flat-ridge-85ccf1e602:xxh3  x86_64-avx512  @ff289211  human-verified (webp 598B enc:d168c0955788cb7b) vs src:enc_photo_png (s2:24.88 zs:46.09 d:125)
+
+## encoder_matrix l6_cmd_webp_q85_bgcolor_alpha
+tolerance off-by-one
+= local-hull-b164623c41:xxh3  x86_64-avx512  @ff289211  human-verified (webp 534B enc:a9fd4bcdbdb2bd1a) vs src:enc_alpha (s2:-83.89 zs:-164.62 d:255)
+
+## encoder_matrix l6_format_avif_matte_alpha
+tolerance off-by-one
+= acid-jar-dd29c46541:xxh3  x86_64-avx512  @ff289211  human-verified (avif 652B enc:758203191fb66daa) vs src:enc_alpha (s2:-73.71 zs:-289.06 d:255)
+
+## encoder_matrix l6_format_avif_qp_good_alpha
+tolerance off-by-one
+= round-robin-ebe4ca6e24:xxh3  x86_64-avx512  @ff289211  human-verified (avif 1299B enc:687b16173475fa90) vs src:enc_alpha (s2:90.59 zs:92.46 d:17)
+
+## encoder_matrix l6_format_avif_qp_good_photo
+tolerance off-by-one
+= brisk-mist-4cc2badd1a:xxh3  x86_64-avx512  @ff289211  human-verified (avif 1589B enc:03d61a299461b736) vs src:enc_photo_png (s2:77.81 zs:82.00 d:76)
+
+## encoder_matrix l6_format_avif_qp_good_ui
+tolerance off-by-one
+= both-newt-dcb961721e:xxh3  x86_64-avx512  @ff289211  human-verified (avif 4385B enc:d67858209535fecb) vs src:enc_ui (s2:69.22 zs:83.73 d:54)
+
+## encoder_matrix l6_format_avif_qp_high_alpha
+tolerance off-by-one
+= raw-sail-e1f0c0339b:xxh3  x86_64-avx512  @ff289211  human-verified (avif 1595B enc:8d781c4ec801298c) vs src:enc_alpha (s2:94.61 zs:94.82 d:6)
+
+## encoder_matrix l6_format_avif_qp_high_photo
+tolerance off-by-one
+= cool-sloth-104c3adc5a:xxh3  x86_64-avx512  @ff289211  human-verified (avif 2428B enc:6f4d98d3ee256021) vs src:enc_photo_png (s2:84.88 zs:88.14 d:38)
+
+## encoder_matrix l6_format_avif_qp_high_ui
+tolerance off-by-one
+= fine-lace-a83665c441:xxh3  x86_64-avx512  @ff289211  human-verified (avif 5867B enc:5a464910cacd07aa) vs src:enc_ui (s2:79.79 zs:88.40 d:34)
+
+## encoder_matrix l6_format_avif_qp_medium_alpha
+tolerance off-by-one
+= equal-moon-5cccf7c026:xxh3  x86_64-avx512  @ff289211  human-verified (avif 1142B enc:a41f1250a2ab2678) vs src:enc_alpha (s2:88.57 zs:91.60 d:20)
+
+## encoder_matrix l6_format_avif_qp_medium_photo
+tolerance off-by-one
+= icy-loom-3c7fd69f66:xxh3  x86_64-avx512  @ff289211  human-verified (avif 1308B enc:9bb6d69a114dcf6d) vs src:enc_photo_png (s2:72.26 zs:78.24 d:79)
+
+## encoder_matrix l6_format_avif_qp_medium_ui
+tolerance off-by-one
+= plain-squid-af248688f1:xxh3  x86_64-avx512  @ff289211  human-verified (avif 3598B enc:3165ccbabee26ccd) vs src:enc_ui (s2:62.93 zs:80.37 d:62)
+
+## encoder_matrix l6_format_gif_alpha
+tolerance off-by-one
+= loyal-drum-1c1f17e274:xxh3  x86_64-avx512  @ff289211  human-verified (gif 3744B enc:47b535ae4c901b07) vs src:enc_alpha (s2:-36.54 zs:-76.19 d:127)
+
+## encoder_matrix l6_format_gif_anim_gif#1@f0
+tolerance off-by-one
+= noble-ape-fb1c00f451:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_gif_anim_gif#1@f1
+tolerance off-by-one
+= dual-maple-65664f791f:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_gif_ui
+tolerance off-by-one
+= idle-knoll-8fb76ab3c7:xxh3  x86_64-avx512  @ff289211  human-verified (gif 733B enc:d5999d3106c5f8da) vs src:enc_ui (s2:62.26 zs:47.19 d:75)
+
+## encoder_matrix l6_format_jpeg_allow_noprog_override_photo
+tolerance off-by-one
+= rich-zone-d6a9c8e15d:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2345B enc:ae15af54ea500d5f) vs src:enc_photo_png (s2:64.34 zs:81.96 d:52)
+
+## encoder_matrix l6_format_jpeg_qp_good_dpr1_5_photo
+tolerance off-by-one
+= clear-raven-33d95540dc:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 4432B enc:ebf391b5c3bbd677) vs src:enc_photo_png (s2:84.50 zs:92.94 d:32)
+
+## encoder_matrix l6_format_jpeg_qp_high_alpha_matte
+tolerance off-by-one
+= lofty-spire-bb304d01dc:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1248B enc:040f2a95d07acec0) vs src:enc_alpha (s2:-65.13 zs:-264.71 d:255)
+
+## encoder_matrix l6_format_jpeg_qp_low_photo
+tolerance off-by-one
+= brown-horn-836ee96e08:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1075B enc:f786748c98e4b768) vs src:enc_photo_png (s2:9.54 zs:38.89 d:137)
+
+## encoder_matrix l6_format_jpeg_qp_pct65_ui
+tolerance off-by-one
+= inner-hub-d51f02b2ff:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 7602B enc:278215d2a06c1d27) vs src:enc_ui (s2:6.16 zs:25.24 d:255)
+
+## encoder_matrix l6_format_jpeg_style_default_q80_photo
+tolerance off-by-one
+= fiery-cone-113c0b27a5:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2286B enc:346adec4a109a92c) vs src:enc_photo_png (s2:59.62 zs:78.60 d:75)
+
+## encoder_matrix l6_format_jpeg_style_jpegli_q80_photo
+tolerance off-by-one
+= same-hive-ee130ae7af:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1802B enc:9bddbf75d104bd09) vs src:enc_photo_png (s2:34.92 zs:74.54 d:86)
+
+## encoder_matrix l6_format_jpeg_style_ljt_q80_photo
+tolerance off-by-one
+= dusk-ember-a058eda28e:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2610B enc:b00303fb5aaa72ad) vs src:enc_photo_png (s2:62.73 zs:81.99 d:67)
+
+## encoder_matrix l6_format_jpeg_style_mozjpeg_q80_photo
+tolerance off-by-one
+= fiery-cone-113c0b27a5:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2286B enc:346adec4a109a92c) vs src:enc_photo_png (s2:59.62 zs:78.60 d:75)
+
+## encoder_matrix l6_format_jxl_lossless_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 357B enc:f827df7360e29ccb) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_jxl_lossless_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 3967B enc:8f0655b69e7dd81c) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_jxl_qp_good_alpha
+tolerance off-by-one
+= glad-dove-be882cae0b:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 798B enc:a75a5cf4ffbc3dd0) vs src:enc_alpha (s2:90.18 zs:94.52 d:15)
+
+## encoder_matrix l6_format_jxl_qp_good_photo
+tolerance off-by-one
+= bold-frost-ad75fd078c:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1374B enc:378c5e5ba8d2be95) vs src:enc_photo_png (s2:40.71 zs:83.73 d:112)
+
+## encoder_matrix l6_format_jxl_qp_good_ui
+tolerance off-by-one
+= dim-flora-a811132f90:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2912B enc:f52d96510f670e42) vs src:enc_ui (s2:28.96 zs:79.59 d:85)
+
+## encoder_matrix l6_format_jxl_qp_high_alpha
+tolerance off-by-one
+= naval-leaf-b31dfc4e86:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1019B enc:9a0a9550a2abf1f9) vs src:enc_alpha (s2:93.82 zs:96.28 d:8)
+
+## encoder_matrix l6_format_jxl_qp_high_photo
+tolerance off-by-one
+= like-fawn-0d13d008aa:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2158B enc:116594f49cb3581c) vs src:enc_photo_png (s2:47.96 zs:89.33 d:142)
+
+## encoder_matrix l6_format_jxl_qp_high_ui
+tolerance off-by-one
+= slow-sage-c2c21051ba:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 3959B enc:bdd4dd51418abcd9) vs src:enc_ui (s2:45.42 zs:84.92 d:92)
+
+## encoder_matrix l6_format_jxl_qp_medium_alpha
+tolerance off-by-one
+= pale-sage-245cf5f465:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 717B enc:b73f2d511aed6f5a) vs src:enc_alpha (s2:88.94 zs:93.17 d:25)
+
+## encoder_matrix l6_format_jxl_qp_medium_photo
+tolerance off-by-one
+= lucky-bull-735cd420c2:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1016B enc:d1d1d71fcc725f64) vs src:enc_photo_png (s2:26.33 zs:78.40 d:142)
+
+## encoder_matrix l6_format_jxl_qp_medium_ui
+tolerance off-by-one
+= dim-glow-faf01e1cd0:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2473B enc:5002c6d553e534bf) vs src:enc_ui (s2:19.41 zs:75.28 d:83)
+
+## encoder_matrix l6_format_keep_anim_gif#1@f0
+tolerance off-by-one
+= noble-ape-fb1c00f451:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_keep_anim_gif#1@f1
+tolerance off-by-one
+= dual-maple-65664f791f:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_keep_jpg
+tolerance off-by-one
+= dire-oat-1cd5ffdf77:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1992B enc:4f7280a6b68380cd) vs src:enc_photo_jpg (s2:56.03 zs:88.27 d:98)
+
+## encoder_matrix l6_format_keep_png
+tolerance off-by-one
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5479B enc:54444b3041ab6626) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_png_libpng_max_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 308B enc:f9de23f315eaf6c5) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_png_lodepng_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5479B enc:54444b3041ab6626) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_png_lossless_keep_jpg
+tolerance off-by-one
+= moved-wheat-aa79ba5337:xxh3  x86_64-avx512  @ff289211  human-verified (png 4063B enc:b695c9893d23c390) vs src:enc_photo_jpg (s2:74.04 zs:84.71 d:30)
+
+## encoder_matrix l6_format_png_lossless_true_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 838B enc:2d573c72a82805c2) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_png_pngquant_q75_min40_s4_alpha
+tolerance off-by-one
+= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3009B enc:64bf3c67bed8e044) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+
+## encoder_matrix l6_format_png_qp_good_ui
+tolerance off-by-one
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 398B enc:6135d2f0f6c0a90d) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_png_qp_medium_alpha_matte
+tolerance off-by-one
+= big-clay-1bb00f9924:xxh3  x86_64-avx512  @ff289211  human-verified (png 1874B enc:5592e2c9db1984b4) vs src:enc_alpha (s2:-92.52 zs:-302.22 d:255)
+
+## encoder_matrix l6_format_webp_lossless_hint_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (webp 274B enc:1f299e52720bef76) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_webp_lossless_keep_jpg
+tolerance off-by-one
+= ill-deer-e82efd28df:xxh3  x86_64-avx512  @ff289211  human-verified (webp 788B enc:d01fdfc54e0088c9) vs src:enc_photo_jpg (s2:29.51 zs:49.75 d:131)
+
+## encoder_matrix l6_format_webp_lossless_true_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (webp 620B enc:69c420aaac7e4658) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_format_webp_lossy_q50_photo
+tolerance off-by-one
+= odd-hedge-ee992319c3:xxh3  x86_64-avx512  @ff289211  human-verified (webp 540B enc:7b389e45acdf7275) vs src:enc_photo_png (s2:24.02 zs:42.39 d:124)
+
+## encoder_matrix l6_format_webp_lossy_q85_alpha_matte
+tolerance off-by-one
+= done-lily-8ef0c16f53:xxh3  x86_64-avx512  @ff289211  human-verified (webp 480B enc:d2286bcac297c86a) vs src:enc_alpha (s2:-131.28 zs:-334.49 d:255)
+
+## encoder_matrix l6_format_webp_qp_good_photo
+tolerance off-by-one
+= fiery-box-e7c12d691c:xxh3  x86_64-avx512  @ff289211  human-verified (webp 750B enc:5aa9acb5bd8d0132) vs src:enc_photo_png (s2:25.52 zs:47.68 d:146)
+
+## encoder_matrix l6_format_webp_qp_high_alpha
+tolerance off-by-one
+= lucky-sail-6145548cec:xxh3  x86_64-avx512  @ff289211  human-verified (webp 754B enc:53b95cc7eb030256) vs src:enc_alpha (s2:92.82 zs:93.52 d:7)
+
+## encoder_matrix l6_gif_alpha
+tolerance off-by-one
+= loyal-drum-1c1f17e274:xxh3  x86_64-avx512  @ff289211  human-verified (gif 3744B enc:47b535ae4c901b07) vs src:enc_alpha (s2:-36.54 zs:-76.19 d:127)
+
+## encoder_matrix l6_gif_anim_gif#1@f0
+tolerance off-by-one
+= noble-ape-fb1c00f451:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_gif_anim_gif#1@f1
+tolerance off-by-one
+= dual-maple-65664f791f:xxh3  x86_64-avx512  @ff289211  human-verified (gif 194B enc:9d83e8f2a1f0d618) vs src:anim_gif (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_gif_photo
+tolerance off-by-one
+= extra-pike-b6b5018096:xxh3  x86_64-avx512  @ff289211  human-verified (gif 4544B enc:6ed8c7d17f81575a) vs src:enc_photo_png (s2:76.49 zs:86.78 d:27)
+
+## encoder_matrix l6_gif_ui
+tolerance off-by-one
+= idle-knoll-8fb76ab3c7:xxh3  x86_64-avx512  @ff289211  human-verified (gif 733B enc:d5999d3106c5f8da) vs src:enc_ui (s2:62.26 zs:47.19 d:75)
+
+## encoder_matrix l6_libjpeg_turbo_default_alpha
+tolerance off-by-one
+= grown-gem-f2922dcc57:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1173B enc:bb2c463425128332) vs src:enc_alpha (s2:-331.46 zs:-143.08 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_default_photo
+tolerance off-by-one
+= old-cliff-04d8d68a64:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2325B enc:012620a3066ec7de) vs src:enc_photo_png (s2:54.01 zs:79.17 d:70)
+
+## encoder_matrix l6_libjpeg_turbo_default_ui
+tolerance off-by-one
+= avid-yew-c4050f53de:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 3712B enc:becd38b8a7578530) vs src:enc_ui (s2:-14.13 zs:22.37 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q100_base_huff_alpha
+tolerance off-by-one
+= fizzy-flow-d7c4cfba8d:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2511B enc:bf98ebd74c790e80) vs src:enc_alpha (s2:-328.58 zs:-142.54 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q100_base_huff_photo
+tolerance off-by-one
+= neat-gale-88249af768:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 7331B enc:ee803c4bc86329fe) vs src:enc_photo_png (s2:95.67 zs:95.76 d:4)
+
+## encoder_matrix l6_libjpeg_turbo_q100_base_huff_ui
+tolerance off-by-one
+= sharp-palm-3cdf3c9c3e:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 11479B enc:67944d223c15e195) vs src:enc_ui (s2:15.45 zs:24.87 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q30_base_nohuff_alpha
+tolerance off-by-one
+= odd-dock-6d3ecda94a:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 945B enc:2e52040916d2e2f1) vs src:enc_alpha (s2:-333.48 zs:-145.36 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q30_base_nohuff_photo
+tolerance off-by-one
+= empty-river-f0600f5ad9:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1353B enc:38988c913f53940e) vs src:enc_photo_png (s2:12.36 zs:51.79 d:114)
+
+## encoder_matrix l6_libjpeg_turbo_q30_base_nohuff_ui
+tolerance off-by-one
+= smart-stone-9852ff09ee:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1958B enc:efce77aa9b52608b) vs src:enc_ui (s2:-16.06 zs:16.00 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q75_base_huff_alpha
+tolerance off-by-one
+= grown-gem-f2922dcc57:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 801B enc:9b376fd7dcbff8a0) vs src:enc_alpha (s2:-331.46 zs:-143.08 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q75_base_huff_photo
+tolerance off-by-one
+= old-cliff-04d8d68a64:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1812B enc:8012eb3fc5ae391e) vs src:enc_photo_png (s2:54.01 zs:79.17 d:70)
+
+## encoder_matrix l6_libjpeg_turbo_q75_base_huff_ui
+tolerance off-by-one
+= avid-yew-c4050f53de:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 3177B enc:6e604ee33ac67c50) vs src:enc_ui (s2:-14.13 zs:22.37 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q85_matte_magenta_alpha
+tolerance off-by-one
+= easy-shore-9cb326fab9:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1440B enc:986bcd1cecfdf31c) vs src:enc_alpha (s2:-91.58 zs:-153.69 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q85_matte_magenta_photo
+tolerance off-by-one
+= dark-snake-78d69ec32b:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2499B enc:43801c0610d408d4) vs src:enc_photo_png (s2:66.62 zs:85.95 d:50)
+
+## encoder_matrix l6_libjpeg_turbo_q85_matte_magenta_ui
+tolerance off-by-one
+= dear-ram-bcda1855e8:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 4242B enc:0967986b8cdf7182) vs src:enc_ui (s2:21.55 zs:26.19 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q90_prog_huff_alpha
+tolerance off-by-one
+= ivory-oak-784b3d6d34:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1300B enc:5c52d3224359c106) vs src:enc_alpha (s2:-329.98 zs:-142.57 d:255)
+
+## encoder_matrix l6_libjpeg_turbo_q90_prog_huff_gray
+tolerance off-by-one
+= plush-spire-36370fe5b8:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1482B enc:d11453f0c3c081be) vs src:enc_gray (s2:94.94 zs:90.36 d:7)
+
+## encoder_matrix l6_libjpeg_turbo_q90_prog_huff_photo
+tolerance off-by-one
+= fixed-curl-5b5bdd5d85:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2960B enc:10b21b744f62188c) vs src:enc_photo_png (s2:77.12 zs:89.81 d:35)
+
+## encoder_matrix l6_libjpeg_turbo_q90_prog_huff_ui
+tolerance off-by-one
+= rusty-reed-673c56ca67:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 5017B enc:565e8dec1896743d) vs src:enc_ui (s2:1.01 zs:24.64 d:255)
+
+## encoder_matrix l6_libpng_default_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 838B enc:2d573c72a82805c2) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_default_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5479B enc:54444b3041ab6626) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_default_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 398B enc:6135d2f0f6c0a90d) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png24_matte_orange_alpha
+tolerance identical
+= neat-cod-36cb19f151:xxh3  x86_64-avx512  @ff289211  human-verified (png 1649B enc:e280031a2b5b6220) vs src:enc_alpha (s2:-128.24 zs:-95.80 d:255)
+
+## encoder_matrix l6_libpng_png24_matte_orange_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5093B enc:85a0f72db63e1451) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png24_matte_orange_ui
+tolerance identical
+= stark-lime-65c0dcc883:xxh3  x86_64-avx512  @ff289211  human-verified (png 296B enc:0f04493a76b2f38b) vs src:enc_ui (s2:36.73 zs:49.60 d:255)
+
+## encoder_matrix l6_libpng_png24_z6_alpha
+tolerance identical
+= safe-whale-59eee1afe3:xxh3  x86_64-avx512  @ff289211  human-verified (png 474B enc:d6272c57b313be45) vs src:enc_alpha (s2:-96.91 zs:-421.63 d:255)
+
+## encoder_matrix l6_libpng_png24_z6_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5093B enc:85a0f72db63e1451) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png24_z6_ui
+tolerance identical
+= elfin-tulip-5344b1a18a:xxh3  x86_64-avx512  @ff289211  human-verified (png 296B enc:34fdefc5b5f8f8fd) vs src:enc_ui (s2:22.16 zs:25.25 d:255)
+
+## encoder_matrix l6_libpng_png32_z1_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 3712B enc:076b2fd6c6e32cfe) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png32_z1_jpg
+tolerance identical
+= glad-sage-bcb518343c:xxh3  x86_64-avx512  @ff289211  human-verified (png 10313B enc:da429ceced3dc8a2) vs src:enc_photo_jpg (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png32_z1_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 8061B enc:eecaf939e5f810c7) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png32_z1_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 737B enc:60fc77d56a58e840) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png32_z9_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 687B enc:edf7f4e044e313ef) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png32_z9_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 4171B enc:a2213823ff9f3652) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_libpng_png32_z9_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 308B enc:f9de23f315eaf6c5) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_default_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 838B enc:2d573c72a82805c2) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_default_gray
+tolerance identical
+= muted-reed-76f0ba9da3:xxh3  x86_64-avx512  @ff289211  human-verified (png 510B enc:cf29d9267cdad398) vs src:enc_gray (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_default_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5479B enc:54444b3041ab6626) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_default_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 398B enc:6135d2f0f6c0a90d) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_fast_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 838B enc:2d573c72a82805c2) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_fast_gray
+tolerance identical
+= muted-reed-76f0ba9da3:xxh3  x86_64-avx512  @ff289211  human-verified (png 510B enc:cf29d9267cdad398) vs src:enc_gray (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_fast_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 5479B enc:54444b3041ab6626) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_fast_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 398B enc:6135d2f0f6c0a90d) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_max_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 687B enc:edf7f4e044e313ef) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_max_gray
+tolerance identical
+= muted-reed-76f0ba9da3:xxh3  x86_64-avx512  @ff289211  human-verified (png 457B enc:728dadf849ddcf5b) vs src:enc_gray (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_max_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 4171B enc:a2213823ff9f3652) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_lodepng_max_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 308B enc:f9de23f315eaf6c5) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_mozjpeg_default_alpha
+tolerance off-by-one
+= poor-flow-0f242c9871:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1133B enc:a6a0c77c4d7bdc4a) vs src:enc_alpha (s2:-330.58 zs:-142.99 d:255)
+
+## encoder_matrix l6_mozjpeg_default_photo
+tolerance off-by-one
+= rich-zone-d6a9c8e15d:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2588B enc:4bcbeb015087a144) vs src:enc_photo_png (s2:64.34 zs:81.97 d:52)
+
+## encoder_matrix l6_mozjpeg_default_ui
+tolerance off-by-one
+= done-lion-14e2eaac88:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 4249B enc:6a0d699eeeb99088) vs src:enc_ui (s2:-2.59 zs:23.96 d:255)
+
+## encoder_matrix l6_mozjpeg_q40_base_alpha
+tolerance off-by-one
+= pale-onyx-589c17e015:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 672B enc:eca175b325a44a15) vs src:enc_alpha (s2:-333.52 zs:-144.77 d:255)
+
+## encoder_matrix l6_mozjpeg_q40_base_photo
+tolerance off-by-one
+= fast-mound-97512715b7:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1154B enc:bf65606fd429923c) vs src:enc_photo_png (s2:32.99 zs:52.61 d:112)
+
+## encoder_matrix l6_mozjpeg_q40_base_ui
+tolerance off-by-one
+= glad-ivy-d7a65286a5:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1920B enc:c8829bd4e725bfd0) vs src:enc_ui (s2:-13.46 zs:16.26 d:255)
+
+## encoder_matrix l6_mozjpeg_q80_prog_alpha
+tolerance off-by-one
+= silly-moss-c224ef3426:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1047B enc:2c86b9301f5a3cfb) vs src:enc_alpha (s2:-330.99 zs:-142.80 d:255)
+
+## encoder_matrix l6_mozjpeg_q80_prog_gray
+tolerance off-by-one
+= solar-stork-1e9a1e8560:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1215B enc:e3852c05b498f54a) vs src:enc_gray (s2:72.98 zs:76.40 d:50)
+
+## encoder_matrix l6_mozjpeg_q80_prog_photo
+tolerance off-by-one
+= fiery-cone-113c0b27a5:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2286B enc:346adec4a109a92c) vs src:enc_photo_png (s2:59.62 zs:78.60 d:75)
+
+## encoder_matrix l6_mozjpeg_q80_prog_ui
+tolerance off-by-one
+= drawn-den-342f3efeef:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 3724B enc:04923a25dcebac93) vs src:enc_ui (s2:-4.46 zs:23.33 d:255)
+
+## encoder_matrix l6_mozjpeg_q85_matte_navy_alpha
+tolerance off-by-one
+= rapid-ape-d5c776bc54:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1152B enc:af77bd0171148b37) vs src:enc_alpha (s2:-93.11 zs:-309.38 d:255)
+
+## encoder_matrix l6_mozjpeg_q85_matte_navy_photo
+tolerance off-by-one
+= rich-zone-d6a9c8e15d:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2588B enc:4bcbeb015087a144) vs src:enc_photo_png (s2:64.34 zs:81.97 d:52)
+
+## encoder_matrix l6_mozjpeg_q85_matte_navy_ui
+tolerance off-by-one
+= stiff-ox-1821ed7f9c:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 4318B enc:c52f0ae12d3e87cb) vs src:enc_ui (s2:23.65 zs:-22.47 d:255)
+
+## encoder_matrix l6_mozjpeg_q95_prog_alpha
+tolerance off-by-one
+= early-owl-f8412ef10a:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1532B enc:391931253d7ac6e4) vs src:enc_alpha (s2:-329.62 zs:-142.57 d:255)
+
+## encoder_matrix l6_mozjpeg_q95_prog_photo
+tolerance off-by-one
+= outer-lava-0d569e94d8:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 3868B enc:8283d09520a99d0f) vs src:enc_photo_png (s2:81.12 zs:92.01 d:35)
+
+## encoder_matrix l6_mozjpeg_q95_prog_ui
+tolerance off-by-one
+= prior-pulse-69241e7ee8:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 6670B enc:a4d00f066e3d7ed9) vs src:enc_ui (s2:3.19 zs:24.68 d:255)
+
+## encoder_matrix l6_pngquant_default_alpha
+tolerance off-by-one
+= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3118B enc:79d33c0e5db705b1) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+
+## encoder_matrix l6_pngquant_default_photo
+tolerance off-by-one
+= fair-olive-1278819021:xxh3  x86_64-avx512  @ff289211  human-verified (png 3294B enc:61e7706bb9ada061) vs src:enc_photo_png (s2:75.57 zs:86.03 d:28)
+
+## encoder_matrix l6_pngquant_default_ui
+tolerance off-by-one
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 304B enc:f844ef0d0f0a3a99) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_pngquant_q100_min80_s1_max_alpha
+tolerance off-by-one
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (png 687B enc:edf7f4e044e313ef) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_pngquant_q100_min80_s1_max_photo
+tolerance off-by-one
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (png 4171B enc:a2213823ff9f3652) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_pngquant_q100_min80_s1_max_ui
+tolerance off-by-one
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 304B enc:4ed60284015365b8) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_pngquant_q60_min30_s10_alpha
+tolerance off-by-one
+= fuzzy-plum-bfa0b30245:xxh3  x86_64-avx512  @ff289211  human-verified (png 3325B enc:3425b78dc57eae39) vs src:enc_alpha (s2:77.78 zs:89.16 d:19)
+
+## encoder_matrix l6_pngquant_q60_min30_s10_photo
+tolerance off-by-one
+= frugal-den-1cc24ace50:xxh3  x86_64-avx512  @ff289211  human-verified (png 3398B enc:4db863a42ad992cf) vs src:enc_photo_png (s2:74.19 zs:86.03 d:26)
+
+## encoder_matrix l6_pngquant_q60_min30_s10_ui
+tolerance off-by-one
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 305B enc:02027160e79b2a74) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_pngquant_q85_min50_s4_alpha
+tolerance off-by-one
+= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3118B enc:79d33c0e5db705b1) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+
+## encoder_matrix l6_pngquant_q85_min50_s4_photo
+tolerance off-by-one
+= fair-olive-1278819021:xxh3  x86_64-avx512  @ff289211  human-verified (png 3294B enc:61e7706bb9ada061) vs src:enc_photo_png (s2:75.57 zs:86.03 d:28)
+
+## encoder_matrix l6_pngquant_q85_min50_s4_ui
+tolerance off-by-one
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (png 305B enc:02027160e79b2a74) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_webp_lossless_alpha
+tolerance identical
+= silly-snail-85d0bb542a:xxh3  x86_64-avx512  @ff289211  human-verified (webp 620B enc:deea76630891ea0e) vs src:enc_alpha (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_webp_lossless_gray
+tolerance identical
+= muted-reed-76f0ba9da3:xxh3  x86_64-avx512  @ff289211  human-verified (webp 158B enc:14ee84c343aff746) vs src:enc_gray (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_webp_lossless_photo
+tolerance identical
+= famed-star-bc71d587d7:xxh3  x86_64-avx512  @ff289211  human-verified (webp 4302B enc:e64d7ff7bdf573ac) vs src:enc_photo_png (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_webp_lossless_ui
+tolerance identical
+= happy-cork-dc7f9c5fc0:xxh3  x86_64-avx512  @ff289211  human-verified (webp 274B enc:1f299e52720bef76) vs src:enc_ui (s2:100.00 zs:100.00 d:0)
+
+## encoder_matrix l6_webp_lossy_q30_alpha
+tolerance off-by-one
+= poor-lance-ffa1f5fe30:xxh3  x86_64-avx512  @ff289211  human-verified (webp 492B enc:3a09061ef46b4a4b) vs src:enc_alpha (s2:77.18 zs:80.21 d:17)
+
+## encoder_matrix l6_webp_lossy_q30_gray
+tolerance off-by-one
+= mixed-port-c58eaf3051:xxh3  x86_64-avx512  @ff289211  human-verified (webp 506B enc:e2a30545daaf750c) vs src:enc_gray (s2:82.61 zs:60.33 d:17)
+
+## encoder_matrix l6_webp_lossy_q30_photo
+tolerance off-by-one
+= past-frost-1ae751cb88:xxh3  x86_64-avx512  @ff289211  human-verified (webp 416B enc:e7ea08eddd0af959) vs src:enc_photo_png (s2:18.81 zs:41.83 d:128)
+
+## encoder_matrix l6_webp_lossy_q30_ui
+tolerance off-by-one
+= sheer-cape-50af03d204:xxh3  x86_64-avx512  @ff289211  human-verified (webp 1174B enc:32a5b0a4f8a70a1c) vs src:enc_ui (s2:15.88 zs:61.72 d:89)
+
+## encoder_matrix l6_webp_lossy_q75_alpha
+tolerance off-by-one
+= legal-mace-2721ca1955:xxh3  x86_64-avx512  @ff289211  human-verified (webp 626B enc:3a4a682df6bcb58d) vs src:enc_alpha (s2:89.21 zs:88.89 d:12)
+
+## encoder_matrix l6_webp_lossy_q75_gray
+tolerance off-by-one
+= raw-birch-035dbcd9a6:xxh3  x86_64-avx512  @ff289211  human-verified (webp 588B enc:38b558a5bdbdd721) vs src:enc_gray (s2:93.50 zs:81.68 d:9)
+
+## encoder_matrix l6_webp_lossy_q75_photo
+tolerance off-by-one
+= outer-goose-889e42fd7a:xxh3  x86_64-avx512  @ff289211  human-verified (webp 694B enc:f0787a23ebb8d16f) vs src:enc_photo_png (s2:24.03 zs:46.30 d:146)
+
+## encoder_matrix l6_webp_lossy_q75_ui
+tolerance off-by-one
+= stiff-moss-686e19f474:xxh3  x86_64-avx512  @ff289211  human-verified (webp 1716B enc:63862487756b9cc9) vs src:enc_ui (s2:22.40 zs:71.32 d:75)
+
+## encoder_matrix l6_webp_lossy_q95_alpha
+tolerance off-by-one
+= snowy-swift-be343932c1:xxh3  x86_64-avx512  @ff289211  human-verified (webp 830B enc:8a13a77e32188714) vs src:enc_alpha (s2:93.38 zs:95.00 d:6)
+
+## encoder_matrix l6_webp_lossy_q95_gray
+tolerance off-by-one
+= old-silk-e417568215:xxh3  x86_64-avx512  @ff289211  human-verified (webp 750B enc:7a11aa1db90f0a22) vs src:enc_gray (s2:97.14 zs:93.74 d:2)
+
+## encoder_matrix l6_webp_lossy_q95_photo
+tolerance off-by-one
+= cool-stem-87708de1d7:xxh3  x86_64-avx512  @ff289211  human-verified (webp 1342B enc:5295b1065d553dc4) vs src:enc_photo_png (s2:27.02 zs:50.49 d:128)
+
+## encoder_matrix l6_webp_lossy_q95_ui
+tolerance off-by-one
+= mere-lake-fb6e700d98:xxh3  x86_64-avx512  @ff289211  human-verified (webp 2800B enc:5da482c4670d667c) vs src:enc_ui (s2:25.11 zs:73.11 d:67)
