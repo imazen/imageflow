@@ -1,5 +1,4 @@
 use crate::graphics::lut::linear_to_srgb_lut;
-use crate::graphics::math::fastpow;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum WorkingFloatspace {
@@ -72,16 +71,6 @@ impl ColorContext {
 }
 
 #[inline]
-pub fn flow_colorcontext_floatspace_to_srgb(c: &ColorContext, space_value: f32) -> u8 {
-    c.floatspace_to_srgb(space_value)
-}
-
-#[inline]
-pub fn flow_colorcontext_srgb_to_floatspace(c: &ColorContext, value: u8) -> f32 {
-    c.srgb_to_floatspace(value)
-}
-
-#[inline]
 fn srgb_to_linear(s: f32) -> f32 {
     if s <= 0.04045f32 {
         s / 12.92f32
@@ -89,14 +78,7 @@ fn srgb_to_linear(s: f32) -> f32 {
         f32::powf((s + 0.055f32) / (1_f32 + 0.055f32), 2.4f32)
     }
 }
-#[inline]
-fn linear_to_srgb(clr: f32) -> f32 {
-    if clr <= 0.0031308f32 {
-        12.92f32 * clr * 255.0f32
-    } else {
-        1.055f32 * 255.0f32 * fastpow(clr, 0.41666666f32) - 14.025f32
-    }
-}
+
 #[inline]
 pub(crate) fn uchar_clamp_ff(clr: f32) -> u8 {
     let mut result: u16;

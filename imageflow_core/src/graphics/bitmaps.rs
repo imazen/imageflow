@@ -84,27 +84,6 @@ impl BitmapsContainer {
         self.map.insert(RefCell::new(bitmap))
     }
 
-    pub fn create_bitmap_f32(
-        &mut self,
-        w: u32,
-        h: u32,
-        pixel_layout: PixelLayout,
-        alpha_premultiplied: bool,
-        alpha_meaningful: bool,
-        color_space: ColorSpace,
-    ) -> Result<BitmapKey, FlowError> {
-        let key = self.map.insert(RefCell::new(Bitmap::create_float(
-            w,
-            h,
-            pixel_layout,
-            alpha_premultiplied,
-            alpha_meaningful,
-            color_space,
-        )?));
-        // eprintln!("Creating bitmap {:?} in slotmap {:p}", key, &self.map);
-        Ok(key)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn create_bitmap_u8(
         &mut self,
@@ -125,7 +104,6 @@ impl BitmapsContainer {
             color_space,
             compose,
         )?));
-        // eprintln!("Creating bitmap {:?} in slotmap {:p}", key, &self.map);
         Ok(key)
     }
 }
@@ -133,8 +111,17 @@ impl BitmapsContainer {
 #[test]
 fn crop_bitmap() {
     let mut c = BitmapsContainer::with_capacity(2);
-    let b1 =
-        c.create_bitmap_f32(10, 10, PixelLayout::RGBA, false, true, ColorSpace::LinearRGB).unwrap();
+    let b1 = c
+        .create_bitmap_u8(
+            10,
+            10,
+            PixelLayout::RGBA,
+            false,
+            true,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .unwrap();
     let b2 = c
         .create_bitmap_u8(
             10,
@@ -148,9 +135,9 @@ fn crop_bitmap() {
         .unwrap();
 
     let mut bitmap = c.get(b1).unwrap().borrow_mut();
-    let mut full_window = bitmap.get_window_f32().unwrap();
+    let mut full_window = bitmap.get_window_u8().unwrap();
     let mut window = full_window.window(1, 1, 6, 6).unwrap();
-    window.slice_mut()[0] = 3f32;
+    window.slice_mut()[0] = 3u8;
 
     bitmap.set_alpha_meaningful(false);
 
@@ -210,34 +197,12 @@ where
     }
 
     #[inline]
-    pub fn size_16(&self) -> Result<(u16, u16), FlowError> {
-        let w = self.w();
-        let h = self.h();
-        if h > u16::MAX as u32 || w > u16::MAX as u32 {
-            return Err(nerror!(
-                ErrorKind::InvalidArgument,
-                "Bitmap size {}x{} is too large to fit in a u16",
-                w,
-                h
-            ));
-        }
-        Ok((w as u16, h as u16))
-    }
-
-    #[inline]
     pub fn size(&self) -> (u32, u32) {
         (self.w(), self.h())
     }
     #[inline]
     pub fn size_usize(&self) -> (usize, usize) {
         (self.w() as usize, self.h() as usize)
-    }
-    #[inline]
-    pub fn size_i32(&self) -> (i32, i32) {
-        if (self.w() > i32::MAX as u32) || (self.h() > i32::MAX as u32) {
-            panic!("Bitmap size {}x{} is too large to fit in a i32", self.w(), self.h());
-        }
-        (self.w() as i32, self.h() as i32)
     }
     #[inline]
     pub fn is_cropped(&self) -> bool {
@@ -249,14 +214,9 @@ where
         self.info.t_stride as usize
     }
 
-    /// Does not mean this is u8 instead of f32
     #[inline]
     pub fn pixel_format(&self) -> PixelFormat {
         self.info.calculate_pixel_format().unwrap()
-    }
-
-    pub fn stride_padding(&self) -> usize {
-        self.info.t_stride as usize - self.info.w as usize * self.t_per_pixel()
     }
 
     #[inline]
@@ -385,21 +345,6 @@ impl Bitmap {
         self.get_rgba32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
     }
 
-    pub fn get_window_rgba_f32(&mut self) -> Option<BitmapWindowMut<'_, rgb::Rgba<f32>>> {
-        let mut info = self.info();
-        if !info.t_stride.is_multiple_of(4) {
-            return None;
-        }
-        info.t_stride /= 4;
-        info.t_per_pixel = 1;
-
-        self.get_rgba_f32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
-    }
-    pub fn get_window_f32(&mut self) -> Option<BitmapWindowMut<'_, f32>> {
-        let info = self.info();
-        self.get_f32_slice().map(|slice| BitmapWindowMut { slice, info, is_sub_window: false })
-    }
-
     fn get_u8_slice(&mut self) -> Option<&mut [u8]> {
         let buf = self.pixel_buf_mut();
         if buf.format().layout().sample() != SampleType::U8 {
@@ -415,23 +360,6 @@ impl Bitmap {
         }
         let (slice, _) = buf.as_strided_mut()?;
         bytemuck::try_cast_slice_mut::<u8, rgb::RGBA8>(slice).ok()
-    }
-    fn get_f32_slice(&mut self) -> Option<&mut [f32]> {
-        let buf = self.pixel_buf_mut();
-        if buf.format().layout().sample() != SampleType::F32 {
-            return None;
-        }
-        let (slice, _) = buf.as_strided_mut()?;
-        bytemuck::try_cast_slice_mut::<u8, f32>(slice).ok()
-    }
-    fn get_rgba_f32_slice(&mut self) -> Option<&mut [rgb::Rgba<f32>]> {
-        let buf = self.pixel_buf_mut();
-        let layout = buf.format().layout();
-        if layout.sample() != SampleType::F32 || layout.channels() != 4 {
-            return None;
-        }
-        let (slice, _) = buf.as_strided_mut()?;
-        bytemuck::try_cast_slice_mut::<u8, rgb::Rgba<f32>>(slice).ok()
     }
 
     pub fn apply_matte(&mut self, matte: imageflow_types::Color) -> Result<(), FlowError> {
@@ -837,102 +765,6 @@ impl Bitmap {
             ));
         }
         Ok(())
-    }
-
-    pub fn get_stride<T>(
-        w: usize,
-        h: usize,
-        t_per_pixel: usize,
-        alignment_in_bytes: usize,
-    ) -> Result<u32, FlowError> {
-        Bitmap::check_dimensions::<T>(w, t_per_pixel).map_err(|e| e.at(here!()))?;
-
-        let un_padded_stride = w * t_per_pixel;
-        let alignment = alignment_in_bytes / std::mem::size_of::<T>();
-        if !alignment_in_bytes.is_multiple_of(std::mem::size_of::<T>()) {
-            return Err(nerror!(
-                ErrorKind::InvalidArgument,
-                "Bitmap alignment must be multiple of type size"
-            ));
-        }
-
-        let padding = if un_padded_stride.is_multiple_of(alignment) {
-            0
-        } else {
-            alignment - (un_padded_stride % alignment)
-        };
-
-        let stride = un_padded_stride.saturating_add(padding);
-
-        Bitmap::check_dimensions::<T>(stride, h).map_err(|e| e.at(here!()))?;
-
-        Ok(stride as u32)
-    }
-
-    pub(crate) fn create_float(
-        w: u32,
-        h: u32,
-        pixel_layout: PixelLayout,
-        alpha_premultiplied: bool,
-        alpha_meaningful: bool,
-        color_space: ColorSpace,
-    ) -> Result<Bitmap, FlowError> {
-        if w == 0 || h == 0 {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap dimensions cannot be zero"));
-        }
-        if w > i32::MAX as u32 || h > i32::MAX as u32 {
-            return Err(nerror!(
-                ErrorKind::InvalidArgument,
-                "Bitmap dimensions {}x{} would cause i32 overflow (max i32 is {})",
-                w,
-                h,
-                i32::MAX
-            ));
-        }
-        let t_per_pixel = pixel_layout.channels();
-        let zen_fmt = make_zen_pixel_format(
-            SampleType::F32,
-            pixel_layout,
-            alpha_premultiplied,
-            alpha_meaningful,
-            color_space,
-        );
-        let stride_bytes = zen_fmt
-            .layout()
-            .aligned_stride(w, RowAlign::Cache64)
-            .map_err(|e| nerror!(ErrorKind::InvalidArgument, "Invalid bitmap dimensions: {}", e))?;
-        if stride_bytes > i32::MAX as usize {
-            return Err(nerror!(
-                ErrorKind::InvalidArgument,
-                "Bitmap stride {} would cause i32 overflow",
-                stride_bytes
-            ));
-        }
-        Bitmap::check_dimensions::<u8>(stride_bytes, h as usize).map_err(|e| e.at(here!()))?;
-
-        let pixels = PixelBuf::new_raw_zeroed_aligned(w, h, zen_fmt, RowAlign::Cache64).map_err(
-            |e| {
-                let kind = match e.error() {
-                    BufferError::AllocationFailed => ErrorKind::AllocationFailed,
-                    _ => ErrorKind::InvalidArgument,
-                };
-                nerror!(
-                    kind.clone(),
-                    "Failed to allocate {}x{}x{} f32 bitmap ({} bytes). Reduce dimensions or increase RAM: {}",
-                    w,
-                    h,
-                    t_per_pixel,
-                    h as usize * stride_bytes,
-                    e
-                )
-            },
-        )?;
-
-        Ok(Bitmap {
-            pixels: Some(pixels),
-            compose: BitmapCompositing::BlendWithSelf,
-            cropped: false,
-        })
     }
 
     pub fn create_u8(
@@ -1511,17 +1343,6 @@ impl<'a, T> Iterator for ScanlineIterMut<'a, T> {
 }
 
 impl<'a> BitmapWindowMut<'a, RGBA8> {
-    pub fn to_window_u8(&mut self) -> Result<BitmapWindowMut<'_, u8>, FlowError> {
-        let buffer = FlowPixelBufferMut::try_cast_from(self.slice, &self.info, false, false)
-            .map_err(|e| e.at(here!()))?;
-
-        let mut info = self.info.clone();
-        info.t_per_pixel = buffer.t_per_pixel as u32;
-        info.t_stride = buffer.t_stride as u32;
-
-        Ok(BitmapWindowMut { slice: buffer.slice, info, is_sub_window: self.is_sub_window })
-    }
-
     pub fn apply_matte(&mut self, matte: imageflow_types::Color) -> Result<(), FlowError> {
         crate::graphics::blend::apply_matte(self, matte)
     }
@@ -1573,32 +1394,12 @@ impl<'a> BitmapWindowMut<'a, RGBA8> {
     }
 }
 impl<'a> BitmapWindowMut<'a, u8> {
-    pub fn to_window_rgba32(&mut self) -> Result<BitmapWindowMut<'_, rgb::RGBA8>, FlowError> {
-        if self.info.pixel_layout() != PixelLayout::RGBA {
-            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
-        }
-
-        let buffer = FlowPixelBufferMut::try_cast_from(self.slice, &self.info, false, false)
-            .map_err(|e| e.at(here!()))?;
-
-        let mut info = self.info.clone();
-        info.t_per_pixel = buffer.t_per_pixel as u32;
-        info.t_stride = buffer.t_stride as u32;
-
-        Ok(BitmapWindowMut { slice: buffer.slice, info, is_sub_window: self.is_sub_window })
-    }
-
     /// Creates an iterator over RGBA scanlines. Stride padding is not included.
     pub fn scanlines_rgba(&mut self) -> Result<ScanlineIterMut<'_, rgb::RGBA8>, FlowError> {
         if self.info.pixel_layout() != PixelLayout::RGBA {
             return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap is not RGBA"));
         }
         ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, false)
-    }
-
-    /// Creates an iterator over RGBA scanlines in reverse order. Stride padding is not included.
-    pub fn scanlines_rgba_reverse(&mut self) -> Result<ScanlineIterMut<'_, rgb::RGBA8>, FlowError> {
-        ScanlineIterMut::try_cast_from::<u8>(self.slice, &self.info, true)
     }
 
     pub fn fill_rect(
@@ -1662,7 +1463,9 @@ impl<'a> BitmapWindowMut<'a, u8> {
 
     pub fn set_alpha_to_255(&mut self) -> Result<(), FlowError> {
         for mut line in self.scanlines() {
-            crate::graphics::swizzle::set_alpha_to_255(line.row_mut());
+            let row = line.row_mut();
+            debug_assert!(row.len().is_multiple_of(4), "RGBA row length must be a multiple of 4");
+            garb::bytes::fill_alpha_rgba(row).unwrap();
         }
         Ok(())
     }
@@ -1775,25 +1578,7 @@ fn test_scanline_iterator_rgba32() {
 }
 
 #[test]
-fn test_scanline_iterator_f32_reverse() {
-    let mut c = BitmapsContainer::with_capacity(1);
-    let b1 = c
-        .create_bitmap_f32(10, 10, PixelLayout::RGBA, false, true, ColorSpace::StandardRGB)
-        .unwrap();
-
-    let mut bitmap = c.try_borrow_mut(b1).unwrap();
-    let mut window = bitmap.get_window_f32().unwrap();
-
-    for scanline in window.scanlines_reverse() {
-        assert_eq!(scanline.row.len(), scanline.w * scanline.t_per_pixel());
-    }
-    for scanline in window.scanlines() {
-        assert_eq!(scanline.row.len(), scanline.w * scanline.t_per_pixel());
-    }
-}
-
-#[test]
-fn test_pixelbuf_formats_and_f32_roundtrip() {
+fn test_pixelbuf_formats_u8_roundtrip() {
     for &cs in &[ColorSpace::StandardRGB, ColorSpace::LinearRGB] {
         for &(layout, alpha_premul, alpha_meaningful) in &[
             (PixelLayout::RGBA, false, true),
@@ -1819,20 +1604,6 @@ fn test_pixelbuf_formats_and_f32_roundtrip() {
             assert_eq!(info.alpha_meaningful(), alpha_meaningful);
             assert_eq!(info.alpha_premultiplied(), alpha_premul && alpha_meaningful);
             assert!(b_u8.get_window_u8().is_some());
-            assert!(b_u8.get_window_f32().is_none());
-
-            let mut b_f32 =
-                Bitmap::create_float(7, 5, layout, alpha_premul, alpha_meaningful, cs).unwrap();
-            let info_f = b_f32.info();
-            assert_eq!((info_f.width(), info_f.height()), (7, 5));
-            assert_eq!(info_f.pixel_layout(), layout);
-            assert_eq!(info_f.color_space(), cs);
-            assert_eq!(info_f.alpha_meaningful(), alpha_meaningful);
-            assert!(b_f32.get_window_f32().is_some());
-            assert!(b_f32.get_window_u8().is_none());
-            if layout == PixelLayout::RGBA {
-                assert!(b_f32.get_window_rgba_f32().is_some());
-            }
         }
     }
 }
@@ -2022,10 +1793,5 @@ fn test_dimension_validation_errors() {
     )
     .err()
     .unwrap();
-    assert_eq!(err.kind, ErrorKind::InvalidArgument);
-
-    let err = Bitmap::create_float(0, 10, PixelLayout::RGBA, false, true, ColorSpace::LinearRGB)
-        .err()
-        .unwrap();
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
 }
