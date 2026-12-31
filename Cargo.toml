@@ -35,3 +35,21 @@ opt-level = 2
 
 # [build]
 # rustflags = ["-C", "target-cpu=native"]
+
+# Temporary pins to upstream PRs and codec `main` branches until merged and published:
+# - zenpng PR 84 (cap strip_threads at 8, SIMD garb BGRA/RGBX/BGRX)
+# - zenquant PR 37 (4D alpha-aware RGBA Viterbi/run-extend/dither/joint)
+# - mozjpeg-rs PR 31 (native BGRA8/BGRX8 + row-wise strided encode)
+# - rav1d-safe PR 556 (drop unconditional cc and nasm-rs build-deps)
+# - zenwebp PR 179 (accept RGBX8/BGRX8 in WebpAnimationFrameEncoder)
+# - zenjpeg, zenpixels/zenpixels-convert: upstream `main`
+#   (zengif stays on published 0.9.2 because zengif main temporarily pins a separate zenquant PR rev)
+[patch.crates-io]
+zenpng = { git = "https://github.com/imazen/zenpng.git", rev = "0c865f9165fc49a8d68d69ec3007049786c05c1e" }
+zenquant = { git = "https://github.com/imazen/zenquant.git", rev = "aa26a4f6b569ab977025e588d8608d569570c9d0" }
+mozjpeg-rs = { git = "https://github.com/imazen/mozjpeg-rs.git", rev = "f884a5ca214a2e072f87c9f34fce8a663f3baadf" }
+rav1d-safe = { git = "https://github.com/imazen/rav1d-safe.git", rev = "5e4a6bd825e08af20e1389ec515ba2010d292f04" }
+zenwebp = { git = "https://github.com/imazen/zenwebp.git", rev = "9bcc62c1813db2f3232602d88b95f6ec2136617e" }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg.git", rev = "cec1680f84a63a0c4855525ef4959fa7b5d49107" }
+zenpixels = { git = "https://github.com/imazen/zenpixels.git", rev = "087d519c89508437c1aed067240a7173d67f9cf1" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels.git", rev = "087d519c89508437c1aed067240a7173d67f9cf1" }

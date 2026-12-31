@@ -27,18 +27,14 @@ pub fn write_png<T: AsRef<std::path::Path>>(
     let (fmt, owned): (zenpixels::PixelFormat, Option<Vec<u8>>) =
         match (bpp, window.info().alpha_meaningful()) {
             (4, true) => (zenpixels::PixelFormat::BGRA8_SRGB, None),
-            (4, false) => {
-                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
-                for y in 0..h as usize {
-                    let row = &bytes[y * stride..y * stride + row_bytes];
-                    for px in row.as_chunks::<4>().0 {
-                        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
-                    }
-                }
-                (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
-            }
+            (4, false) => (zenpixels::PixelFormat::BGRX8_SRGB, None),
             (3, _) => {
-                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+                let total = (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|px| px.checked_mul(3))
+                    .ok_or_else(|| err_oom!())?;
+                let mut rgb = Vec::new();
+                rgb.try_reserve_exact(total).map_err(|_| err_oom!())?;
                 for y in 0..h as usize {
                     let row = &bytes[y * stride..y * stride + row_bytes];
                     for px in row.as_chunks::<3>().0 {
@@ -47,16 +43,7 @@ pub fn write_png<T: AsRef<std::path::Path>>(
                 }
                 (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
             }
-            (1, _) => {
-                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
-                for y in 0..h as usize {
-                    let row = &bytes[y * stride..y * stride + row_bytes];
-                    for &g in row {
-                        rgb.extend_from_slice(&[g, g, g]);
-                    }
-                }
-                (zenpixels::PixelFormat::RGB8_SRGB, Some(rgb))
-            }
+            (1, _) => (zenpixels::PixelFormat::GRAY8_SRGB, None),
             _ => return Err(nerror!(ErrorKind::InvalidState, "Unsupported pixel format")),
         };
 
@@ -64,16 +51,18 @@ pub fn write_png<T: AsRef<std::path::Path>>(
         Some(v) => (v, (w as usize) * 3),
         None => (bytes, stride),
     };
-    let view = zenpixels::PixelView::new(src_bytes, w, h, src_stride, fmt)
-        .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "zenpng pixel view: {}", e))?;
-    let config = zenpng::PngEncoderConfig::new();
-    let enc = config
-        .dyn_job()
-        .into_encoder()
-        .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "zenpng encoder init: {}", e))?;
-    let out = enc
-        .encode(view)
-        .map_err(|e| nerror!(ErrorKind::ImageEncodingError, "zenpng encode: {}", e))?;
+    let view = zenpixels::PixelView::new(src_bytes, w, h, src_stride, fmt).map_err(|e| {
+        FlowError::from_at_error(ErrorKind::ImageEncodingError, "zenpng pixel view", &e)
+    })?;
+    let config = zenpng::PngEncoderConfig::new()
+        .with_compression(zenpng::Compression::Fast)
+        .with_max_threads(4);
+    let enc = config.dyn_job().into_encoder().map_err(|e| {
+        FlowError::from_dyn_codec_error(ErrorKind::ImageEncodingError, "zenpng encoder init", &*e)
+    })?;
+    let out = enc.encode(view).map_err(|e| {
+        FlowError::from_dyn_codec_error(ErrorKind::ImageEncodingError, "zenpng encode", &*e)
+    })?;
     let mut file = std::fs::File::create(path)
         .map_err(|e| nerror!(ErrorKind::InvalidOperation, "Failed to create PNG file: {}", e))?;
     let png_bytes = out.into_vec();
@@ -1477,5 +1466,84 @@ mod enabled_codecs_size_tests {
         // Neither output accessor may expose the partial prefix after a frame failure.
         assert_eq!(slot.output_buffer_raw_parts().unwrap_err().kind, ErrorKind::ImageEncodingError);
         assert_eq!(slot.take_output_buffer().unwrap_err().kind, ErrorKind::ImageEncodingError);
+    }
+
+    #[cfg(feature = "zen-codecs")]
+    #[test]
+    fn write_png_roundtrips_opaque_alpha_and_gray_bitmaps() {
+        use crate::graphics::bitmaps::{Bitmap, BitmapCompositing, ColorSpace};
+        let pid = std::process::id();
+        let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+
+        // 4bpp opaque -> BGRX8 zero-copy -> 24-bit RGB PNG (IHDR color type 2)
+        // Use 20x20 (>256 distinct non-gray colors) so zenpng doesn't auto-reduce to indexed/gray.
+        let mut b_opaque = Bitmap::create_u8(
+            20,
+            20,
+            s::PixelLayout::BGRA,
+            false,
+            false,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .unwrap();
+        {
+            let mut win = b_opaque.get_window_u8().unwrap();
+            for (y, mut line) in win.scanlines().enumerate() {
+                for (x, px) in line.row_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    *px = [(x * 12) as u8, (y * 12) as u8, ((x + y) * 6 + 17) as u8, 0];
+                }
+            }
+        }
+        let p_opaque = dir.join(format!("imageflow_write_png_opaque_{pid}.png"));
+        super::write_png(&p_opaque, &mut b_opaque.get_window_u8().unwrap()).unwrap();
+        let bytes = std::fs::read(&p_opaque).unwrap();
+        let _ = std::fs::remove_file(&p_opaque);
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(bytes[25], 2, "opaque 4bpp bitmap should write RGB PNG (color type 2)");
+
+        // 4bpp with meaningful alpha -> BGRA8 zero-copy -> 32-bit RGBA PNG (color type 6)
+        let mut b_alpha = Bitmap::create_u8(
+            20,
+            20,
+            s::PixelLayout::BGRA,
+            false,
+            true,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .unwrap();
+        {
+            let mut win = b_alpha.get_window_u8().unwrap();
+            for (y, mut line) in win.scanlines().enumerate() {
+                for (x, px) in line.row_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    *px = [(x * 12) as u8, (y * 12) as u8, ((x + y) * 6 + 17) as u8, 128];
+                }
+            }
+        }
+        let p_alpha = dir.join(format!("imageflow_write_png_alpha_{pid}.png"));
+        super::write_png(&p_alpha, &mut b_alpha.get_window_u8().unwrap()).unwrap();
+        let bytes = std::fs::read(&p_alpha).unwrap();
+        let _ = std::fs::remove_file(&p_alpha);
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(bytes[25], 6, "alpha 4bpp bitmap should write RGBA PNG (color type 6)");
+
+        // 1bpp grayscale -> GRAY8 zero-copy -> Grayscale PNG (color type 0)
+        let mut b_gray = Bitmap::create_u8(
+            8,
+            6,
+            s::PixelLayout::Gray,
+            false,
+            false,
+            ColorSpace::StandardRGB,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .unwrap();
+        let p_gray = dir.join(format!("imageflow_write_png_gray_{pid}.png"));
+        super::write_png(&p_gray, &mut b_gray.get_window_u8().unwrap()).unwrap();
+        let bytes = std::fs::read(&p_gray).unwrap();
+        let _ = std::fs::remove_file(&p_gray);
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(bytes[25], 0, "1bpp gray bitmap should write Grayscale PNG (color type 0)");
     }
 }

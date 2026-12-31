@@ -66,7 +66,10 @@ impl SourceProfile {
         if let Some(ref icc_data) = info.icc_profile {
             let bytes = icc_data.clone();
             // PNG color types: 0 = Grayscale, 4 = GrayscaleAlpha (3 = Indexed is RGB palette).
-            let is_gray = matches!(info.color_type, 0 | 4);
+            let is_gray = matches!(
+                info.color_type,
+                zenpng::ColorType::Grayscale | zenpng::ColorType::GrayscaleAlpha
+            );
             return if is_gray {
                 SourceProfile::IccProfileGray(bytes)
             } else {

@@ -11,16 +11,10 @@ fn build_gray_png(w: u32, h: u32) -> Vec<u8> {
             pixels[(y * w + x) as usize] = ((x * 255) / (w - 1).max(1)) as u8;
         }
     }
-    let gray: Vec<rgb::Gray<u8>> = pixels.into_iter().map(rgb::Gray::new).collect();
-    let img = imgref::Img::new(gray.as_slice(), w as usize, h as usize);
-    zenpng::encode_gray8(
-        img,
-        None,
-        &zenpng::EncodeConfig::default(),
-        &enough::Unstoppable,
-        &enough::Unstoppable,
-    )
-    .unwrap()
+    let view =
+        zenpixels::PixelView::new(&pixels, w, h, w as usize, zenpixels::PixelFormat::GRAY8_SRGB)
+            .unwrap();
+    zenpng::encode(view).unwrap().into_vec()
 }
 
 /// Build a grayscale JPEG from a gray PNG (decode + re-encode).

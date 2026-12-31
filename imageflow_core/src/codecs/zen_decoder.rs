@@ -176,9 +176,11 @@ pub(crate) fn decode_limits_from_security(
     security: &imageflow_types::ExecutionSecurity,
 ) -> Option<zc::ResourceLimits> {
     let frame = security.max_decode_size.as_ref().or(security.max_frame_size.as_ref());
+    let sequential = security.max_threads == Some(1);
     if frame.is_none()
         && security.max_input_file_bytes.is_none()
         && security.max_total_file_pixels.is_none()
+        && !sequential
     {
         return None;
     }
@@ -196,21 +198,39 @@ pub(crate) fn decode_limits_from_security(
     if let Some(pixels) = security.max_total_file_pixels {
         limits.max_total_pixels = Some(pixels);
     }
+    if sequential {
+        limits = limits.with_threading(zc::ThreadingPolicy::Sequential);
+    }
     Some(limits)
 }
 
 /// Map imageflow `ExecutionSecurity` encode caps → zencodec `ResourceLimits`
 /// for encode jobs. Returns `None` when no encode-relevant limit is configured.
+///
+/// Dimension/megapixel caps (`max_encode_size` / `max_frame_size`) set
+/// `max_pixels`, `max_width`, and `max_height` only — NOT `max_memory_bytes`.
+/// Codec working-set RAM caps come from `MemBudgetPolicy::byte_ceiling()` in
+/// [`encode_limits_capped`], so multi-megapixel encodes (e.g. `zenpng`, whose
+/// calibrated working set is >4 B/px) are not falsely rejected at 3–4 MP under
+/// a 100 MP frame limit.
 pub(crate) fn encode_limits_from_security(
     security: &imageflow_types::ExecutionSecurity,
 ) -> Option<zc::ResourceLimits> {
-    let frame = security.max_encode_size.as_ref().or(security.max_frame_size.as_ref())?;
+    let frame = security.max_encode_size.as_ref().or(security.max_frame_size.as_ref());
+    let sequential = security.max_threads == Some(1);
+    if frame.is_none() && !sequential {
+        return None;
+    }
     let mut limits = zc::ResourceLimits::default();
-    let max_pixels = (frame.megapixels as f64 * 1_000_000.0) as u64;
-    limits.max_pixels = Some(max_pixels);
-    limits.max_memory_bytes = Some(max_pixels.saturating_mul(4));
-    limits.max_width = Some(frame.w);
-    limits.max_height = Some(frame.h);
+    if let Some(f) = frame {
+        let max_pixels = (f.megapixels as f64 * 1_000_000.0) as u64;
+        limits.max_pixels = Some(max_pixels);
+        limits.max_width = Some(f.w);
+        limits.max_height = Some(f.h);
+    }
+    if sequential {
+        limits = limits.with_threading(zc::ThreadingPolicy::Sequential);
+    }
     Some(limits)
 }
 
