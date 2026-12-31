@@ -316,12 +316,11 @@ pub struct DecodedPngRgba32 {
 
 /// Decode a PNG byte buffer into 8-bit RGBA pixels via Pure safe-Rust `zenpng`.
 pub fn decode_png_rgba32(bytes: &[u8]) -> DecodedPngRgba32 {
-    let img = zenpng::PngDecodeConfig::default()
-        .decode_rgba8(bytes, &enough::Unstoppable)
-        .expect("zenpng::decode_rgba8");
-    let width = img.width();
-    let height = img.height();
-    let (buf, _, _) = img.into_contiguous_buf();
+    let img = zenpng::decode_rgba8(bytes).expect("zenpng::decode_rgba8");
+    let width = img.width() as usize;
+    let height = img.height() as usize;
+    let bytes = img.as_view().to_contiguous_bytes().expect("contiguous RGBA8 bytes");
+    let buf: Vec<rgb::RGBA8> = bytemuck::cast_slice(&bytes).to_vec();
     DecodedPngRgba32 { width, height, buffer: buf }
 }
 

@@ -1,18 +1,16 @@
 fn main() {
     let a_path = std::env::args().nth(1).unwrap();
     let b_path = std::env::args().nth(2).unwrap();
-    let ai = zenpng::PngDecodeConfig::default()
-        .decode_rgba8(&std::fs::read(&a_path).unwrap(), &enough::Unstoppable)
-        .unwrap();
-    let bi = zenpng::PngDecodeConfig::default()
-        .decode_rgba8(&std::fs::read(&b_path).unwrap(), &enough::Unstoppable)
-        .unwrap();
+    let ai = zenpng::decode_rgba8(&std::fs::read(&a_path).unwrap()).unwrap();
+    let bi = zenpng::decode_rgba8(&std::fs::read(&b_path).unwrap()).unwrap();
     assert_eq!((ai.width(), ai.height()), (bi.width(), bi.height()));
     let mut diff = 0usize;
     let mut hist = [0u32; 256];
     let (mut dr, mut dg, mut db, mut da) = (0i32, 0i32, 0i32, 0i32);
-    let (a_buf, _, _) = ai.into_contiguous_buf();
-    let (b_buf, _, _) = bi.into_contiguous_buf();
+    let a_bytes = ai.as_view().to_contiguous_bytes().unwrap();
+    let b_bytes = bi.as_view().to_contiguous_bytes().unwrap();
+    let a_buf: &[rgb::RGBA8] = bytemuck::cast_slice(&a_bytes);
+    let b_buf: &[rgb::RGBA8] = bytemuck::cast_slice(&b_bytes);
     for (p, q) in a_buf.iter().zip(b_buf.iter()) {
         let r = (p.r as i32 - q.r as i32).abs();
         let g = (p.g as i32 - q.g as i32).abs();

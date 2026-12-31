@@ -1411,7 +1411,6 @@ dependencies = [
  "zenjxl",
  "zenpixels",
  "zenpng",
- "zenquant",
  "zenresize",
  "zensim",
  "zensim-regress",
@@ -1892,8 +1891,7 @@ dependencies = [
 [[package]]
 name = "mozjpeg-rs"
 version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37548ad8f603d0517ad466bf3e66483cde68f8d4083f0d95f290944c88720f4e"
+source = "git+https://github.com/imazen/mozjpeg-rs.git?rev=f884a5ca214a2e072f87c9f34fce8a663f3baadf#f884a5ca214a2e072f87c9f34fce8a663f3baadf"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -1905,7 +1903,7 @@ dependencies = [
  "zencodec",
  "zenmeta",
  "zenpixels",
- "zenyuv",
+ "zenyuv 0.2.0",
 ]
 
 [[package]]
@@ -1928,16 +1926,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "target-features",
-]
-
-[[package]]
-name = "nasm-rs"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
-dependencies = [
- "jobserver",
- "log",
 ]
 
 [[package]]
@@ -2413,8 +2401,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "rav1d-disjoint-mut"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32d2a86864d04e74e0ac7b27e12cf3ebeaac67d3bd3222a59a62ddd7caa5c8eb"
+source = "git+https://github.com/imazen/rav1d-safe.git?rev=5e4a6bd825e08af20e1389ec515ba2010d292f04#5e4a6bd825e08af20e1389ec515ba2010d292f04"
 dependencies = [
  "aligned",
  "loom",
@@ -2425,20 +2412,17 @@ dependencies = [
 [[package]]
 name = "rav1d-safe"
 version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9463198dd61af31f187053fcfa398a6b064fa60113abe9063c054546f24b88"
+source = "git+https://github.com/imazen/rav1d-safe.git?rev=5e4a6bd825e08af20e1389ec515ba2010d292f04#5e4a6bd825e08af20e1389ec515ba2010d292f04"
 dependencies = [
  "aligned",
  "archmage",
  "assert_matches",
  "atomig",
  "bitflags",
- "cc",
  "cfg-if",
  "enough",
  "how-far",
  "likely_stable",
- "nasm-rs",
  "parking_lot",
  "pastey 0.2.4",
  "rav1d-disjoint-mut",
@@ -4118,8 +4102,7 @@ dependencies = [
 [[package]]
 name = "zenjpeg"
 version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8125357ed4192cfda7bd2bdc5ce17e034b6fb9812f6e134c3c8dbe2e83bdad4"
+source = "git+https://github.com/imazen/zenjpeg.git?rev=cec1680f84a63a0c4855525ef4959fa7b5d49107#cec1680f84a63a0c4855525ef4959fa7b5d49107"
 dependencies = [
  "aligned-vec",
  "archmage",
@@ -4141,7 +4124,8 @@ dependencies = [
  "zenmeta",
  "zenpixels",
  "zenpixels-convert",
- "zenyuv",
+ "zenpsy-api",
+ "zenyuv 0.3.0",
 ]
 
 [[package]]
@@ -4228,8 +4212,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f655a3e7017a7ea205a3cf821c94273d81b5297b41c7ebfb7541e29aa800f6e"
+source = "git+https://github.com/imazen/zenpixels.git?rev=087d519c89508437c1aed067240a7173d67f9cf1#087d519c89508437c1aed067240a7173d67f9cf1"
 dependencies = [
  "bytemuck",
  "imgref",
@@ -4240,9 +4223,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9826ecf998abea685c9a6a7d75eb25d23704bbc54ea6ca7745c7239569ece06f"
+version = "0.6.3"
+source = "git+https://github.com/imazen/zenpixels.git?rev=087d519c89508437c1aed067240a7173d67f9cf1#087d519c89508437c1aed067240a7173d67f9cf1"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -4263,8 +4245,7 @@ dependencies = [
 [[package]]
 name = "zenpng"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a66a89f513b3a5842bfa894226ccc7b9a96c317be0772c5c03eff822fbea8ab"
+source = "git+https://github.com/imazen/zenpng.git?rev=0c865f9165fc49a8d68d69ec3007049786c05c1e#0c865f9165fc49a8d68d69ec3007049786c05c1e"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -4303,8 +4284,7 @@ dependencies = [
 [[package]]
 name = "zenquant"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20b51e0fe97c7a7abd0da9ac26b0aaac8523a379ef45f89040bf3e732ce13f1b"
+source = "git+https://github.com/imazen/zenquant.git?rev=aa26a4f6b569ab977025e588d8608d569570c9d0#aa26a4f6b569ab977025e588d8608d569570c9d0"
 dependencies = [
  "archmage",
  "enough",
@@ -4421,8 +4401,7 @@ dependencies = [
 [[package]]
 name = "zenwebp"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d2b65ffd214739643b852a6857ff7022fb30bb3f5d60b55984f03a2b7aae0c7"
+source = "git+https://github.com/imazen/zenwebp.git?rev=9bcc62c1813db2f3232602d88b95f6ec2136617e#9bcc62c1813db2f3232602d88b95f6ec2136617e"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -4450,6 +4429,19 @@ name = "zenyuv"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d223db1feb17c16d643934dbfc920af37ba226778c1442f3e333a2424198502a"
+dependencies = [
+ "archmage",
+ "imgref",
+ "libm",
+ "magetypes",
+ "safe_unaligned_simd",
+ "whereat",
+]
+
+[[package]]
+name = "zenyuv"
+version = "0.3.0"
+source = "git+https://github.com/imazen/zenjpeg.git?rev=cec1680f84a63a0c4855525ef4959fa7b5d49107#cec1680f84a63a0c4855525ef4959fa7b5d49107"
 dependencies = [
  "archmage",
  "imgref",
