@@ -29,9 +29,18 @@ enum EncodeMode {
     /// chroma subsampling (matches C `mozjpeg` + `evalchroma` on sharp UI/text).
     #[cfg(feature = "zen-codecs")]
     MozjpegRs { quality: u8, progressive: bool },
-    /// Native zenjpeg streaming encoder (preserves exact output from old adapter)
+    /// Native zenjpeg streaming encoder with content-adaptive `evalchroma`
+    /// chroma subsampling (and optional classic Annex K mode for `LibjpegTurbo`).
     #[cfg(feature = "zen-codecs")]
-    NativeJpeg { config: zenjpeg::encoder::EncoderConfig },
+    NativeJpeg {
+        quality: zenjpeg::encoder::Quality,
+        evalchroma_quality: Option<f32>,
+        default_subsampling: zenjpeg::encoder::ChromaSubsampling,
+        classic_annex_k_quality: Option<u8>,
+        auto_optimize: bool,
+        optimize_huffman: Option<bool>,
+        progressive: bool,
+    },
     /// Lossy quantized PNG via zenquant + zenpng (replaces imagequant + lodepng)
     #[cfg(feature = "zen-codecs")]
     ZenPngQuantized {
@@ -112,24 +121,16 @@ impl ZenEncoder {
         // A quality_profile drives the native zenjpeg encoder in SSIMULACRA2 units
         // (Quality::ApproxSsim2, resolved through zenjpeg's ssim2->jpegli mapping);
         // explicit callers pass a libjpeg-turbo quality via `quality`.
-        // mozjpeg's evalchroma::adjust_sampling stays at 4:2:0 even at q=90 for
-        // typical content; only above ~90 (≈ ssim2 85) does it adopt 4:4:4. Match
-        // that boundary so default-quality JPEG output agrees byte-class with the
-        // c-codecs path.
-        let (q_setting, full_chroma) = if let Some(gq) = generic_quality {
-            (Quality::ApproxSsim2(gq), gq > 85.0)
+        // Subsampling is refined per-image via `evalchroma::adjust_sampling` in
+        // `write_frame` (falling back to `default_subsampling` for Gray8/unaligned).
+        let (q_setting, full_chroma, evalchroma_q) = if let Some(gq) = generic_quality {
+            (Quality::ApproxSsim2(gq), gq > 85.0, if gq > 85.0 { 95.0 } else { gq })
         } else {
             let q = quality.unwrap_or(75).min(100);
-            (Quality::ApproxMozjpeg(q), q > 90)
+            (Quality::ApproxMozjpeg(q), q > 90, f32::from(q))
         };
-        let subsampling =
+        let default_subsampling =
             if full_chroma { ChromaSubsampling::None } else { ChromaSubsampling::Quarter };
-
-        // Use the native EncoderConfig directly (not the zencodec JpegEncoderConfig wrapper)
-        // to preserve exact backward compatibility with the old ZenJpegEncoder adapter.
-        let config = zenjpeg::encoder::EncoderConfig::ycbcr(q_setting, subsampling)
-            .auto_optimize(true)
-            .progressive(progressive.unwrap_or(true));
 
         // JPEG doesn't support alpha — always apply matte (default white)
         let matte = Some(matte.unwrap_or(imageflow_types::Color::Srgb(
@@ -137,7 +138,15 @@ impl ZenEncoder {
         )));
 
         Ok(ZenEncoder {
-            mode: EncodeMode::NativeJpeg { config },
+            mode: EncodeMode::NativeJpeg {
+                quality: q_setting,
+                evalchroma_quality: Some(evalchroma_q),
+                default_subsampling,
+                classic_annex_k_quality: None,
+                auto_optimize: true,
+                optimize_huffman: None,
+                progressive: progressive.unwrap_or(true),
+            },
             io,
             matte,
             frame_enc: None,
@@ -153,16 +162,19 @@ impl ZenEncoder {
 
     /// Zen JPEG encoder configured for libjpeg-turbo-compatible semantics.
     ///
-    /// Differs from `create_jpeg` (the Mozjpeg-style default) in three ways:
-    /// - No adaptive quantization (`auto_optimize(false)`), matching classic libjpeg.
+    /// Matches legacy `MozjpegEncoder::create_classic` (`Defaults::LibJPEGv6`)
+    /// and upstream `libjpeg-turbo`:
+    /// - Default quality `75` when omitted.
+    /// - Classic JPEG Annex K quantization tables (`QuantTablePreset::JpegAnnexK`,
+    ///   clamped to baseline 8-bit values) with adaptive quantization, deringing,
+    ///   and trellis disabled (`aq_enabled(false)`, `deringing(false)`,
+    ///   `auto_optimize(false)`).
+    /// - Content-adaptive `evalchroma` chroma subsampling (preserving sharp
+    ///   chromatic edges/UI/text just like legacy `MozjpegEncoder::create_classic`).
     /// - Optional Huffman optimization — default off, matching libjpeg-turbo's
-    ///   single-pass Annex K behavior. mozjpeg-rs always optimizes, so we route
-    ///   `LibjpegTurbo { optimize_huffman_coding: Some(false) }` through zenjpeg
-    ///   specifically to honor the disable toggle.
+    ///   single-pass Annex K behavior. `mozjpeg-rs` always optimizes, so we route
+    ///   `LibjpegTurbo` through `zenjpeg` specifically to honor the toggle.
     /// - Baseline (non-progressive) default, matching libjpeg-turbo.
-    ///
-    /// Quality scale is `Quality::ApproxMozjpeg` since libjpeg-turbo and mozjpeg
-    /// share the same ~0–100 quality scale at the quantization-table level.
     #[cfg(feature = "zen-codecs")]
     pub(crate) fn create_jpeg_libjpeg_turbo_style(
         c: &Context,
@@ -179,21 +191,24 @@ impl ZenEncoder {
             ));
         }
         use zenjpeg::encoder::{ChromaSubsampling, Quality};
-        let q = quality.unwrap_or(100).clamp(0, 100) as u8;
-        let subsampling =
+        let q = quality.unwrap_or(75).clamp(0, 100) as u8;
+        let default_subsampling =
             if q >= 90 { ChromaSubsampling::None } else { ChromaSubsampling::Quarter };
-
-        let config = zenjpeg::encoder::EncoderConfig::ycbcr(Quality::ApproxMozjpeg(q), subsampling)
-            .auto_optimize(false)
-            .huffman(optimize_huffman_coding.unwrap_or(false))
-            .progressive(progressive.unwrap_or(false));
 
         let matte = Some(matte.unwrap_or(imageflow_types::Color::Srgb(
             imageflow_types::ColorSrgb::Hex("FFFFFFFF".to_owned()),
         )));
 
         Ok(ZenEncoder {
-            mode: EncodeMode::NativeJpeg { config },
+            mode: EncodeMode::NativeJpeg {
+                quality: Quality::ApproxMozjpeg(q),
+                evalchroma_quality: Some(f32::from(q)),
+                default_subsampling,
+                classic_annex_k_quality: Some(q.clamp(1, 100)),
+                auto_optimize: false,
+                optimize_huffman: Some(optimize_huffman_coding.unwrap_or(false)),
+                progressive: progressive.unwrap_or(false),
+            },
             io,
             matte,
             frame_enc: None,
@@ -656,25 +671,16 @@ fn prepare_encoder_pixels<'a>(
         let mut rgb = Vec::new();
         rgb.try_reserve_exact(rgb_total).map_err(|_| err_oom!())?;
         if apply_matte_now {
-            let matte_rgba = matte
-                .unwrap()
-                .to_color_32()
-                .map_err(|e| FlowError::from(e).at(here!()))?
-                .to_rgba8();
-            let row_bytes = w_usize * 4;
-            for y in 0..h_usize {
-                let row = &src[y * src_stride..y * src_stride + row_bytes];
-                for px in row.as_chunks::<4>().0 {
-                    let a = px[3] as u32;
-                    let inv = 255 - a;
-                    let r = ((px[0] as u32 * a + matte_rgba.r as u32 * inv + 127) / 255) as u8;
-                    let g = ((px[1] as u32 * a + matte_rgba.g as u32 * inv + 127) / 255) as u8;
-                    let b = ((px[2] as u32 * a + matte_rgba.b as u32 * inv + 127) / 255) as u8;
-                    rgb.push(r);
-                    rgb.push(g);
-                    rgb.push(b);
-                }
-            }
+            rgb.resize(rgb_total, 0);
+            crate::graphics::blend::apply_matte_rgba_to_rgb_strided(
+                src,
+                &mut rgb,
+                w_usize,
+                h_usize,
+                src_stride,
+                matte.unwrap().clone(),
+            )
+            .map_err(|e| e.at(here!()))?;
         } else {
             rgb.resize(rgb_total, 0);
             garb::bytes::rgba_to_rgb_strided(
@@ -736,15 +742,39 @@ impl Encoder for ZenEncoder {
         return_if_cancelled!(c);
 
         // Determine encoding path before borrowing any mutable state.
-        // Clone the JPEG / quantized PNG config (cheap) or use DynEncoder.
         #[cfg(feature = "zen-codecs")]
-        let jpeg_config = match &self.mode {
-            EncodeMode::NativeJpeg { config } => Some(config.clone()),
+        let native_jpeg = match &self.mode {
+            EncodeMode::NativeJpeg {
+                quality,
+                evalchroma_quality,
+                default_subsampling,
+                classic_annex_k_quality,
+                auto_optimize,
+                optimize_huffman,
+                progressive,
+            } => Some((
+                *quality,
+                *evalchroma_quality,
+                *default_subsampling,
+                *classic_annex_k_quality,
+                *auto_optimize,
+                *optimize_huffman,
+                *progressive,
+            )),
             _ => None,
         };
 
         #[cfg(feature = "zen-codecs")]
-        if let Some(mut config) = jpeg_config {
+        if let Some((
+            quality,
+            evalchroma_quality,
+            default_subsampling,
+            classic_annex_k_quality,
+            auto_optimize,
+            optimize_huffman,
+            progressive,
+        )) = native_jpeg
+        {
             // ── Native JPEG path ──
             let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
             let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
@@ -792,6 +822,73 @@ impl Encoder for ZenEncoder {
                 None
             };
 
+            let src_slice = window.get_slice();
+            let row_bytes = w * src_fmt.bytes();
+            let packed_ref = private_matted.as_deref();
+
+            let subsampling = if let Some(eval_q) = evalchroma_quality {
+                let eval_pixels = packed_ref.unwrap_or(src_slice);
+                let eval_stride = if packed_ref.is_some() { row_bytes } else { src_stride };
+                let max_s = evalchroma::PixelSize { cb: (2, 2), cr: (2, 2) };
+                let eval = match src_fmt {
+                    PixelFormat::Bgra32 | PixelFormat::Bgr32
+                        if eval_stride.is_multiple_of(4) && eval_pixels.len().is_multiple_of(4) =>
+                    {
+                        let px: &[rgb::RGBA8] = bytemuck::cast_slice(eval_pixels);
+                        Some(evalchroma::adjust_sampling(
+                            imgref::ImgRef::new_stride(px, w, h, eval_stride / 4),
+                            max_s,
+                            eval_q,
+                        ))
+                    }
+                    PixelFormat::Bgr24
+                        if eval_stride.is_multiple_of(3) && eval_pixels.len().is_multiple_of(3) =>
+                    {
+                        let px: &[rgb::RGB8] = bytemuck::cast_slice(eval_pixels);
+                        Some(evalchroma::adjust_sampling(
+                            imgref::ImgRef::new_stride(px, w, h, eval_stride / 3),
+                            max_s,
+                            eval_q,
+                        ))
+                    }
+                    _ => None,
+                };
+                if let Some(ev) = eval {
+                    let ch_h = ev.subsampling.cb.0.min(ev.subsampling.cr.0);
+                    let ch_v = ev.subsampling.cb.1.min(ev.subsampling.cr.1);
+                    match (ch_h, ch_v) {
+                        (1, 1) => zenjpeg::encoder::ChromaSubsampling::None,
+                        (2, 1) => zenjpeg::encoder::ChromaSubsampling::HalfHorizontal,
+                        (1, 2) => zenjpeg::encoder::ChromaSubsampling::HalfVertical,
+                        _ => zenjpeg::encoder::ChromaSubsampling::Quarter,
+                    }
+                } else {
+                    default_subsampling
+                }
+            } else {
+                default_subsampling
+            };
+
+            let mut config = zenjpeg::encoder::EncoderConfig::ycbcr(quality, subsampling);
+            if let Some(annex_k_q) = classic_annex_k_quality {
+                config = config
+                    .tables(zenjpeg::encoder::MozjpegTables::generate_ex(
+                        annex_k_q,
+                        zenjpeg::encoder::QuantTablePreset::JpegAnnexK,
+                        true,
+                    ))
+                    .aq_enabled(false)
+                    .deringing(false)
+                    .auto_optimize(false)
+                    .huffman(optimize_huffman.unwrap_or(false))
+                    .progressive(progressive);
+            } else {
+                config = config.auto_optimize(auto_optimize).progressive(progressive);
+                if let Some(h) = optimize_huffman {
+                    config = config.huffman(h);
+                }
+            }
+
             let pixel_layout = match src_fmt {
                 PixelFormat::Bgra32 => zenjpeg::encoder::PixelLayout::Rgba8Srgb,
                 PixelFormat::Bgr32 => zenjpeg::encoder::PixelLayout::Rgbx8Srgb,
@@ -817,9 +914,6 @@ impl Encoder for ZenEncoder {
 
             // Run both `push_packed` (where zenjpeg parallelizes trellis
             // quantization) and `finish()` inside one `max_threads`-sized pool.
-            let src_slice = window.get_slice();
-            let row_bytes = w * src_fmt.bytes();
-            let packed_ref = private_matted.as_deref();
             let stop = c.cancellation_token();
             let jpeg_bytes = run_pooled(c.current_security().max_threads, move || {
                 let mut encoder =
@@ -1933,8 +2027,130 @@ mod regression_tests {
                 .unwrap();
         assert_eq!(rgb_st, 12);
         assert_eq!(rgb_fmt, zenpixels::PixelFormat::RGB8_SRGB);
-        // Expected blended RGB: (c*128 + 255*127 + 127) / 255
-        assert_eq!(&rgb[0..3], &[227, 177, 127]);
+        // Must match linear-RGB `apply_matte_rgba_bytes` 0-LSB exact (not naive sRGB blend).
+        let mut expected = vec![200u8, 100, 0, 128];
+        crate::graphics::blend::apply_matte_rgba_bytes(&mut expected, white).unwrap();
+        assert_eq!(&rgb[0..3], &expected[0..3]);
+    }
+
+    #[test]
+    fn png24_with_matte_matches_png32_with_matte_linear_light_exact() {
+        let orange = s::Color::Srgb(s::ColorSrgb::Hex("FF8822FF".to_owned()));
+        let encode_with_depth = |depth: s::PngBitDepth| -> Vec<u8> {
+            let mut ctx = Context::create().unwrap();
+            ctx.add_output_buffer(1).unwrap();
+            ctx.execute_1(s::Execute001 {
+                graph_recording: Some(s::Build001GraphRecording::off()),
+                security: None,
+                job_options: None,
+                framewise: s::Framewise::Steps(vec![
+                    s::Node::CreateCanvas {
+                        w: 16,
+                        h: 16,
+                        format: s::PixelFormat::Bgra32,
+                        color: s::Color::Srgb(s::ColorSrgb::Hex("12788CDC".to_owned())),
+                    },
+                    s::Node::Encode {
+                        io_id: 1,
+                        preset: s::EncoderPreset::Libpng {
+                            depth: Some(depth),
+                            matte: Some(orange.clone()),
+                            zlib_compression: Some(1),
+                        },
+                    },
+                ]),
+            })
+            .unwrap();
+            ctx.take_output_buffer(1).unwrap()
+        };
+
+        let png24 = encode_with_depth(s::PngBitDepth::Png24);
+        let png32 = encode_with_depth(s::PngBitDepth::Png32);
+        let p24 = decode_first_pixel_rgba(&png24);
+        let p32 = decode_first_pixel_rgba(&png32);
+        assert_eq!((p24.0, p24.1, p24.2), (p32.0, p32.1, p32.2));
+        // Linear-RGB blend of (18, 120, 140, 220) over (255, 136, 34, 255) yields R~105 (not 51).
+        assert!(p24.0 > 95, "Png24 matte must blend in LinearRGB, got {p24:?}");
+    }
+
+    #[test]
+    fn libjpeg_turbo_default_quality_and_annex_k_evalchroma_parity() {
+        // Build a 64x64 sharp red-on-blue UI pattern that stresses chroma subsampling.
+        let mut rgba = vec![0u8; 64 * 64 * 4];
+        for y in 0..64usize {
+            for x in 0..64usize {
+                let px = if (x as isize - y as isize).abs() <= 1 || (y == 32 && x % 2 == 0) {
+                    [248u8, 30, 15, 255]
+                } else {
+                    [20, 60, 220, 255]
+                };
+                let o = (y * 64 + x) * 4;
+                rgba[o..o + 4].copy_from_slice(&px);
+            }
+        }
+        let src_png = zenpng::encode_rgba8(64, 64, &rgba).unwrap().into_vec();
+
+        let encode = |preset: s::EncoderPreset| -> Vec<u8> {
+            let mut ctx = Context::create().unwrap();
+            ctx.add_copied_input_buffer(0, &src_png).unwrap();
+            ctx.add_output_buffer(1).unwrap();
+            ctx.execute_1(s::Execute001 {
+                graph_recording: Some(s::Build001GraphRecording::off()),
+                security: None,
+                job_options: None,
+                framewise: s::Framewise::Steps(vec![
+                    s::Node::Decode { io_id: 0, commands: None },
+                    s::Node::Encode { io_id: 1, preset },
+                ]),
+            })
+            .unwrap();
+            ctx.take_output_buffer(1).unwrap()
+        };
+
+        // 1. Default quality is 75 (matching legacy LibJPEGv6 & libjpeg-turbo).
+        let q_none = encode(s::EncoderPreset::LibjpegTurbo {
+            quality: None,
+            progressive: None,
+            optimize_huffman_coding: None,
+            matte: None,
+        });
+        let q_75 = encode(s::EncoderPreset::LibjpegTurbo {
+            quality: Some(75),
+            progressive: Some(false),
+            optimize_huffman_coding: Some(false),
+            matte: None,
+        });
+        assert_eq!(q_none, q_75, "LibjpegTurbo default quality must match explicit q=75");
+
+        // 2. optimize_huffman_coding toggle still strictly reduces size.
+        let q80_nohuff = encode(s::EncoderPreset::LibjpegTurbo {
+            quality: Some(80),
+            progressive: Some(false),
+            optimize_huffman_coding: Some(false),
+            matte: None,
+        });
+        let q80_huff = encode(s::EncoderPreset::LibjpegTurbo {
+            quality: Some(80),
+            progressive: Some(false),
+            optimize_huffman_coding: Some(true),
+            matte: None,
+        });
+        assert!(
+            q80_huff.len() < q80_nohuff.len(),
+            "optimize_huffman=true ({}) must be smaller than false ({})",
+            q80_huff.len(),
+            q80_nohuff.len()
+        );
+
+        // 3. Sharp red diagonal at (32, 32) stays vivid red thanks to evalchroma 4:4:4 upgrade.
+        let dec = zenjpeg::decoder::Decoder::new().decode(&q80_huff, enough::Unstoppable).unwrap();
+        let rgb = dec.pixels_u8().unwrap();
+        let o = (32 * 64 + 32) * 3;
+        let (r, g, b) = (rgb[o], rgb[o + 1], rgb[o + 2]);
+        assert!(
+            r > 200 && g < 70 && b < 70,
+            "LibjpegTurbo q80 smeared sharp red edge (missing evalchroma?): rgb=({r},{g},{b})"
+        );
     }
 
     #[test]
