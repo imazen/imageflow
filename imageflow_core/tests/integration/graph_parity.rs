@@ -10,7 +10,7 @@
 //!
 //! Also verifies `CaptureBitmapKey` raw in-memory pixels match lossless PNG output 0-LSB,
 //! verifies 0-LSB algebraic equivalence between complex/nonsensical graphs and their canonical
-//! simplified equivalents, and locks canonical per-frame SHA-256 pixel hashes in
+//! simplified equivalents, and locks canonical per-frame XXH3-128 pixel hashes in
 //! `graph_parity.snapshots` (set `UPDATE_GRAPH_SNAPSHOTS=1` to intentionally regenerate snapshots).
 
 #![cfg(feature = "zen-codecs")]
@@ -151,7 +151,7 @@ fn write_snapshots(entries: &BTreeMap<String, String>) {
     let mut out = String::new();
     out.push_str("# Deterministic pixel-exact graph & compositing parity snapshots.\n");
     out.push_str(
-        "# Format: <case_name>[#<out_id>][@f<frame>] <WxH> <sha256_rgba_16> | ERR:<http>\n",
+        "# Format: <case_name>[#<out_id>][@f<frame>] <WxH> <xxh3_128_hex>[|<alt_tier_hex>...] | ERR:<http>\n",
     );
     out.push_str("# Regenerate intentionally with UPDATE_GRAPH_SNAPSHOTS=1.\n");
     for (k, v) in entries {
@@ -161,6 +161,123 @@ fn write_snapshots(entries: &BTreeMap<String, String>) {
         out.push('\n');
     }
     std::fs::write(&path, out).expect("write graph_parity.snapshots");
+}
+
+/// Checks whether an actual snapshot value (`<WxH> <hash>` or `ERR:<http>`) matches
+/// the expected entry, allowing `|`-separated SIMD-tier hashes for identical `<WxH>`.
+fn snapshot_value_matches(expected: &str, actual: &str) -> bool {
+    if expected == actual {
+        return true;
+    }
+    let Some((exp_dims, exp_hashes)) = expected.split_once(' ') else {
+        return false;
+    };
+    let Some((act_dims, act_hash)) = actual.split_once(' ') else {
+        return false;
+    };
+    exp_dims == act_dims && exp_hashes.split('|').any(|h| h == act_hash)
+}
+
+#[cfg(target_arch = "x86_64")]
+struct SimdTierReset;
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for SimdTierReset {
+    fn drop(&mut self) {
+        let _ = archmage::X64V2Token::dangerously_disable_token_process_wide(false);
+        let _ = archmage::X64V3Token::dangerously_disable_token_process_wide(false);
+    }
+}
+
+struct SnapshotPassResult {
+    entries: BTreeMap<String, String>,
+    frames: BTreeMap<String, DecodedFrame>,
+    failures: Vec<String>,
+    ok_count: usize,
+    err_count: usize,
+}
+
+fn run_snapshot_pass(
+    cases: &[GraphCase],
+    expected: Option<&BTreeMap<String, String>>,
+    keep_frames: bool,
+) -> SnapshotPassResult {
+    let mut entries: BTreeMap<String, String> = BTreeMap::new();
+    let mut frames_out: BTreeMap<String, DecodedFrame> = BTreeMap::new();
+    let mut failures: Vec<String> = Vec::new();
+    let mut ok_count = 0usize;
+    let mut err_count = 0usize;
+
+    for case in cases {
+        match run_case_via_core_json(case) {
+            Ok(outputs) => {
+                if case.category == CaseCategory::ExpectedError {
+                    failures.push(format!("{}: expected error, got HTTP 200", case.name));
+                    continue;
+                }
+                ok_count += 1;
+                for (out_id, bytes) in outputs {
+                    let frames = decode_any_frames(&bytes).unwrap_or_else(|e| {
+                        panic!("{}: failed to decode output io_id={out_id}: {e}", case.name)
+                    });
+                    assert!(
+                        !frames.is_empty(),
+                        "{}: output io_id={out_id} decoded 0 frames",
+                        case.name
+                    );
+                    let frame_count = frames.len();
+                    for (fi, frame) in frames.into_iter().enumerate() {
+                        let key = if case.output_ids.len() == 1 && frame_count == 1 {
+                            case.name.clone()
+                        } else if frame_count == 1 {
+                            format!("{}#{}", case.name, out_id)
+                        } else {
+                            format!("{}#{}@f{}", case.name, out_id, fi)
+                        };
+                        let val =
+                            format!("{}x{} {}", frame.w, frame.h, canonical_frame_hash(&frame));
+                        if let Some(exp_map) = expected {
+                            match exp_map.get(&key) {
+                                Some(exp) if snapshot_value_matches(exp, &val) => {}
+                                Some(exp) => failures.push(format!(
+                                    "{key}: pixel hash mismatch! expected `{exp}`, got `{val}`"
+                                )),
+                                None => failures.push(format!(
+                                    "{key}: missing snapshot entry (actual `{val}`)"
+                                )),
+                            }
+                        }
+                        if keep_frames {
+                            frames_out.insert(key.clone(), frame);
+                        }
+                        entries.insert(key, val);
+                    }
+                }
+            }
+            Err((status, body)) => {
+                if case.category != CaseCategory::ExpectedError {
+                    failures.push(format!("{}: unexpected HTTP {status}: {body}", case.name));
+                    continue;
+                }
+                err_count += 1;
+                let val = format!("ERR:{status}");
+                if let Some(exp_map) = expected {
+                    match exp_map.get(&case.name) {
+                        Some(exp) if exp == &val => {}
+                        Some(exp) => failures
+                            .push(format!("{}: expected error `{exp}`, got `{val}`", case.name)),
+                        None => failures.push(format!(
+                            "{}: missing error snapshot entry (actual `{val}`)",
+                            case.name
+                        )),
+                    }
+                }
+                entries.insert(case.name.clone(), val);
+            }
+        }
+    }
+
+    SnapshotPassResult { entries, frames: frames_out, failures, ok_count, err_count }
 }
 
 #[test]
@@ -178,86 +295,73 @@ fn test_graph_and_compositing_full_parity_snapshots() {
         );
     }
 
-    let mut actual: BTreeMap<String, String> = BTreeMap::new();
-    let mut failures: Vec<String> = Vec::new();
-    let mut ok_count = 0usize;
-    let mut err_count = 0usize;
-
-    for case in &cases {
-        match run_case_via_core_json(case) {
-            Ok(outputs) => {
-                if case.category == CaseCategory::ExpectedError {
-                    failures.push(format!("{}: expected error, got HTTP 200", case.name));
-                    continue;
-                }
-                ok_count += 1;
-                for (out_id, bytes) in outputs {
-                    let frames = decode_any_frames(&bytes).unwrap_or_else(|e| {
-                        panic!("{}: failed to decode output io_id={out_id}: {e}", case.name)
-                    });
-                    assert!(
-                        !frames.is_empty(),
-                        "{}: output io_id={out_id} decoded 0 frames",
-                        case.name
-                    );
-                    for (fi, frame) in frames.iter().enumerate() {
-                        let key = if case.output_ids.len() == 1 && frames.len() == 1 {
-                            case.name.clone()
-                        } else if frames.len() == 1 {
-                            format!("{}#{}", case.name, out_id)
-                        } else {
-                            format!("{}#{}@f{}", case.name, out_id, fi)
-                        };
-                        let val =
-                            format!("{}x{} {}", frame.w, frame.h, canonical_frame_hash(frame));
-                        if !update {
-                            match expected.get(&key) {
-                                Some(exp) if exp == &val => {}
-                                Some(exp) => failures.push(format!(
-                                    "{key}: pixel hash mismatch! expected `{exp}`, got `{val}`"
-                                )),
-                                None => failures.push(format!(
-                                    "{key}: missing snapshot entry (actual `{val}`)"
-                                )),
-                            }
-                        }
-                        actual.insert(key, val);
-                    }
-                }
-            }
-            Err((status, body)) => {
-                if case.category != CaseCategory::ExpectedError {
-                    failures.push(format!("{}: unexpected HTTP {status}: {body}", case.name));
-                    continue;
-                }
-                err_count += 1;
-                let val = format!("ERR:{status}");
-                if !update {
-                    match expected.get(&case.name) {
-                        Some(exp) if exp == &val => {}
-                        Some(exp) => failures
-                            .push(format!("{}: expected error `{exp}`, got `{val}`", case.name)),
-                        None => failures.push(format!(
-                            "{}: missing error snapshot entry (actual `{val}`)",
-                            case.name
-                        )),
-                    }
-                }
-                actual.insert(case.name.clone(), val);
-            }
-        }
-    }
+    let mut pass1 = run_snapshot_pass(&cases, if update { None } else { Some(&expected) }, update);
 
     if update {
         assert!(
-            failures.is_empty(),
+            pass1.failures.is_empty(),
             "Failures while generating snapshots:\n{}",
-            failures.join("\n")
+            pass1.failures.join("\n")
         );
-        write_snapshots(&actual);
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            let _reset_guard = SimdTierReset;
+            let mut merged_variants = 0usize;
+            for (tier_label, disable_v2) in [("no-avx2(X64V3)", false), ("sse2-only(X64V2)", true)]
+            {
+                let disable_ok = if disable_v2 {
+                    archmage::X64V2Token::dangerously_disable_token_process_wide(true).is_ok()
+                } else {
+                    archmage::X64V3Token::dangerously_disable_token_process_wide(true).is_ok()
+                };
+                if !disable_ok {
+                    eprintln!("Skipping {tier_label} snapshot pass: token is compile-time enabled");
+                    continue;
+                }
+                let alt_pass = run_snapshot_pass(&cases, None, true);
+                assert!(
+                    alt_pass.failures.is_empty(),
+                    "Failures in {tier_label} snapshot pass:\n{}",
+                    alt_pass.failures.join("\n")
+                );
+                for (key, alt_val) in &alt_pass.entries {
+                    let cur_val =
+                        pass1.entries.get_mut(key).expect("missing key from primary pass");
+                    if snapshot_value_matches(cur_val, alt_val) {
+                        continue;
+                    }
+                    let (cur_dims, _) = cur_val
+                        .split_once(' ')
+                        .unwrap_or_else(|| panic!("{key}: error entry diverged on {tier_label}"));
+                    let (alt_dims, alt_hash) = alt_val
+                        .split_once(' ')
+                        .unwrap_or_else(|| panic!("{key}: error entry diverged on {tier_label}"));
+                    assert_eq!(
+                        cur_dims, alt_dims,
+                        "{key}: dimension mismatch on {tier_label}: {cur_dims} vs {alt_dims}"
+                    );
+                    let base_frame = &pass1.frames[key];
+                    let alt_frame = &alt_pass.frames[key];
+                    let diff = compare_frames(base_frame, alt_frame);
+                    assert!(
+                        diff.dims_match && diff.max_vis_delta <= 1,
+                        "{key}: {tier_label} diverged beyond 1-LSB rounding vs full SIMD! diff={diff:?}"
+                    );
+                    cur_val.push('|');
+                    cur_val.push_str(alt_hash);
+                    merged_variants += 1;
+                }
+            }
+            eprintln!("Merged {merged_variants} cross-tier (<=1 LSB) alternate snapshot hashes");
+        }
+
+        write_snapshots(&pass1.entries);
         eprintln!(
-            "Wrote {} snapshot entries ({ok_count} ok cases, {err_count} expected-error cases) to {}",
-            actual.len(),
+            "Wrote {} snapshot entries ({} ok cases, {} expected-error cases) to {}",
+            pass1.entries.len(),
+            pass1.ok_count,
+            pass1.err_count,
             snapshot_path().display()
         );
         return;
@@ -265,22 +369,26 @@ fn test_graph_and_compositing_full_parity_snapshots() {
 
     // Check for stale entries removed from corpus
     for key in expected.keys() {
-        if !actual.contains_key(key) {
-            failures.push(format!("{key}: stale snapshot entry no longer produced by corpus"));
+        if !pass1.entries.contains_key(key) {
+            pass1
+                .failures
+                .push(format!("{key}: stale snapshot entry no longer produced by corpus"));
         }
     }
 
     assert!(
-        failures.is_empty(),
+        pass1.failures.is_empty(),
         "Graph parity snapshot failures ({} / {} entries):\n{}",
-        failures.len(),
-        actual.len(),
-        failures.into_iter().take(40).collect::<Vec<_>>().join("\n")
+        pass1.failures.len(),
+        pass1.entries.len(),
+        pass1.failures.into_iter().take(40).collect::<Vec<_>>().join("\n")
     );
     eprintln!(
-        "Graph parity snapshots: {}/{} entries matched 0-LSB exact ({ok_count} ok cases, {err_count} expected-error cases)",
-        actual.len(),
-        expected.len()
+        "Graph parity snapshots: {}/{} entries matched 0-LSB exact ({} ok cases, {} expected-error cases)",
+        pass1.entries.len(),
+        expected.len(),
+        pass1.ok_count,
+        pass1.err_count
     );
 }
 

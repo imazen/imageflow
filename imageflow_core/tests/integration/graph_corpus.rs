@@ -16,7 +16,6 @@ use imageflow_types::{
     RoundCornersMode, ScalingFloatspace, SharpenWhen, Watermark, WatermarkConstraintBox,
     WatermarkConstraintMode,
 };
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use zensim::{PixelFormat as ZPixelFormat, StridedBytes, Zensim, ZensimProfile};
@@ -470,25 +469,19 @@ pub fn decode_any_frames(bytes: &[u8]) -> Result<Vec<DecodedFrame>, String> {
     }
 }
 
-/// Canonical 16-hex-char SHA-256 prefix over `(w, h, rgba)` with RGB zeroed where `alpha == 0`.
+/// Canonical 32-hex-char XXH3-128 hash over `(w, h, rgba)` with RGB zeroed where `alpha == 0`.
 pub fn canonical_frame_hash(frame: &DecodedFrame) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(frame.w.to_le_bytes());
-    hasher.update(frame.h.to_le_bytes());
+    let mut buf = Vec::with_capacity(8 + frame.rgba.len());
+    buf.extend_from_slice(&frame.w.to_le_bytes());
+    buf.extend_from_slice(&frame.h.to_le_bytes());
     for px in frame.rgba.as_chunks::<4>().0 {
         if px[3] == 0 {
-            hasher.update([0u8, 0, 0, 0]);
+            buf.extend_from_slice(&[0u8, 0, 0, 0]);
         } else {
-            hasher.update(px);
+            buf.extend_from_slice(px);
         }
     }
-    let digest = hasher.finalize();
-    let mut s = String::with_capacity(16);
-    for b in &digest[..8] {
-        use std::fmt::Write as _;
-        let _ = write!(&mut s, "{b:02x}");
-    }
-    s
+    format!("{:032x}", zenhash::xxh3_128(&buf))
 }
 
 /// Compare two decoded frames (ignoring invisible RGB under `alpha == 0` when both are transparent).
@@ -2269,7 +2262,7 @@ impl SplitMix64 {
     }
 
     fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[(self.next_u64() as usize) % items.len()]
+        &items[(self.next_u64() % (items.len() as u64)) as usize]
     }
 
     fn coin(&mut self, num: u64, den: u64) -> bool {
