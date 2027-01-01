@@ -165,6 +165,13 @@ impl SourceProfile {
         matches!(self, SourceProfile::Srgb)
     }
 
+    /// Returns true if this profile uses an HDR transfer function (ITU-T H.273
+    /// transfer characteristics 16 = SMPTE ST 2084 PQ or 18 = ARIB STD-B67 HLG)
+    /// requiring HDR→SDR tone mapping when targeting SDR sRGB.
+    pub fn is_hdr(&self) -> bool {
+        matches!(self, SourceProfile::Cicp { transfer_characteristics: 16 | 18, .. })
+    }
+
     /// True for an embedded CMYK ICC profile on image data that is not CMYK.
     ///
     /// CMYK images use [`SourceProfile::CmykIcc`], so a CMYK profile in the RGB or gray

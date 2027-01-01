@@ -1116,9 +1116,12 @@ impl Decoder for ZenDecoder {
         }
         // Request RGBA8_SRGB — every zen codec's native 4bpp format — so the
         // codec writes directly into the imageflow RGBA bitmap with zero swizzle.
-        // (CMYK JPEGs with CmykHandling::Passthrough still emit CmykInverted and
-        // bypass this negotiation — handled as a special case downstream.)
-        let preferred = [zenpixels::PixelFormat::RGBA8_SRGB];
+        // For HDR PQ/HLG inputs, pass an empty preference slice so the codec
+        // delivers its native high-bit-depth (10/12/16-bit or f32) buffer for
+        // BT.2446A tone mapping without early 8-bit quantization.
+        let hdr_tone_map = source_profile.is_hdr();
+        let preferred_sdr = [zenpixels::PixelFormat::RGBA8_SRGB];
+        let preferred: &[zenpixels::PixelFormat] = if hdr_tone_map { &[] } else { &preferred_sdr };
 
         // Animation path: use persistent full-frame decoder
         let is_animated = matches!(info.sequence, zc::ImageSequence::Animation { .. });
@@ -1169,9 +1172,8 @@ impl Decoder for ZenDecoder {
                 if let Some(t) = target {
                     job.set_start_frame_index(t);
                 }
-                let frame_dec = job
-                    .into_animation_frame_decoder(Cow::Owned(data), &preferred)
-                    .map_err(|e| {
+                let frame_dec =
+                    job.into_animation_frame_decoder(Cow::Owned(data), preferred).map_err(|e| {
                         map_codec_error(
                             err_kind.clone(),
                             &format!("{} frame decoder", self.format.extension()),
@@ -1224,8 +1226,31 @@ impl Decoder for ZenDecoder {
             self.last_delay_ms = Some(frame.duration().ticks_at(1000).unwrap_or(0) as u32);
             self.frame_index += 1;
 
-            let bitmap = Bitmap::from_decoded_pixel_buf(frame.into_buffer(), info.has_alpha)
-                .map_err(|e| e.track())?;
+            let frame_buf = frame.into_buffer();
+            let (bitmap, cms_applied) = if hdr_tone_map {
+                let stop = c.cancellation_token();
+                let pulse = StopOnly::borrowed(&stop);
+                match cms::tone_map_hdr_buf_to_bitmap(
+                    frame_buf.clone(),
+                    &source_profile,
+                    info.has_alpha,
+                    Some(&pulse),
+                ) {
+                    Ok(bmp) => (bmp, true),
+                    Err(e) if self.ignore_color_profile_errors => (
+                        Bitmap::from_decoded_pixel_buf(frame_buf, info.has_alpha)
+                            .map_err(|e| e.track())?,
+                        true,
+                    ),
+                    Err(e) => return Err(e),
+                }
+            } else {
+                (
+                    Bitmap::from_decoded_pixel_buf(frame_buf, info.has_alpha)
+                        .map_err(|e| e.track())?,
+                    false,
+                )
+            };
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
             let bitmap_key = bitmaps.insert_bitmap(bitmap);
 
@@ -1234,7 +1259,7 @@ impl Decoder for ZenDecoder {
             // without this every frame would be encoded in its source color space
             // while tagged StandardRGB. (GIF reaches here too but carries no
             // profile, so source_profile is Srgb and this is a no-op.)
-            if !matches!(source_profile, SourceProfile::Srgb) {
+            if !cms_applied && !matches!(source_profile, SourceProfile::Srgb) {
                 let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
                 let result = cms::transform_to_srgb(&mut bitmap, &source_profile);
                 if let Err(e) = result
@@ -1307,12 +1332,14 @@ impl Decoder for ZenDecoder {
         let decode_policy = self.decode_policy_for(&info);
 
         // For formats that have a faster buffered decode (currently JPEG, with
-        // rayon-parallel output above ~2 MPx), skip push_decode and avoid
-        // pre-allocating a duplicate Bitmap — decode directly into a PixelBuf
-        // and adopt it zero-copy.
-        let (bitmaps, bitmap_key) = if prefers_buffered_decode(self.format) {
+        // rayon-parallel output above ~2 MPx), or HDR PQ/HLG inputs that need
+        // native high-bit-depth tone mapping before 8-bit conversion, skip
+        // 8-bit push_decode and decode directly into a PixelBuf.
+        let (bitmaps, bitmap_key, cms_applied) = if hdr_tone_map
+            || prefers_buffered_decode(self.format)
+        {
             let output =
-                self.decode_buffered(c, data, effective_limits, decode_policy, &preferred, None)?;
+                self.decode_buffered(c, data, effective_limits, decode_policy, preferred, None)?;
 
             let buf = output.into_buffer();
             if buf.width() != w || buf.height() != h {
@@ -1326,10 +1353,28 @@ impl Decoder for ZenDecoder {
                     h
                 ));
             }
-            let bitmap = Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.track())?;
+            let (bitmap, applied) = if hdr_tone_map {
+                let stop = c.cancellation_token();
+                let pulse = StopOnly::borrowed(&stop);
+                match cms::tone_map_hdr_buf_to_bitmap(
+                    buf.clone(),
+                    &source_profile,
+                    has_alpha,
+                    Some(&pulse),
+                ) {
+                    Ok(bmp) => (bmp, true),
+                    Err(e) if self.ignore_color_profile_errors => (
+                        Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.track())?,
+                        true,
+                    ),
+                    Err(e) => return Err(e),
+                }
+            } else {
+                (Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.track())?, false)
+            };
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
             let key = bitmaps.insert_bitmap(bitmap);
-            (bitmaps, key)
+            (bitmaps, key, applied)
         } else {
             // For PNG, pass an empty preference slice so zenpng streams its native
             // 8-bit layout (RGBA8/RGB8/Gray8/GrayA8) directly into BitmapRowSink
@@ -1338,7 +1383,7 @@ impl Decoder for ZenDecoder {
             // BitmapRowSink::begin() and fall back to decode_buffered.
             let push_preferred: &[zenpixels::PixelFormat] = match self.format {
                 zc::ImageFormat::Png => &[],
-                _ => &preferred,
+                _ => preferred,
             };
             let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
             let bitmap_key = bitmaps
@@ -1400,7 +1445,7 @@ impl Decoder for ZenDecoder {
                     data,
                     effective_limits,
                     decode_policy,
-                    &preferred,
+                    preferred,
                     Some(pe),
                 )?;
 
@@ -1420,14 +1465,14 @@ impl Decoder for ZenDecoder {
                     Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.track())?;
                 let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
                 let key = bitmaps.insert_bitmap(bitmap);
-                (bitmaps, key)
+                (bitmaps, key, false)
             } else {
-                (bitmaps, bitmap_key)
+                (bitmaps, bitmap_key, false)
             }
         };
 
         // Apply CMS transform if needed
-        if !matches!(source_profile, SourceProfile::Srgb) {
+        if !cms_applied && !matches!(source_profile, SourceProfile::Srgb) {
             let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
             let result = cms::transform_to_srgb(&mut bitmap, &source_profile);
             if let Err(e) = result

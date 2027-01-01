@@ -10,6 +10,8 @@ mod encoders;
 mod graph_corpus;
 #[cfg(feature = "zen-codecs")]
 mod graph_parity;
+#[cfg(feature = "zen-codecs")]
+mod hdr_tonemap;
 mod icc_mismatch;
 #[cfg(feature = "zen-codecs")]
 mod png_color_management;
