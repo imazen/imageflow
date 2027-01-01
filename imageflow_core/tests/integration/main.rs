@@ -22,3 +22,4 @@ mod small_stack;
 mod smart_crop;
 mod sync;
 mod visuals;
+mod zensr_tests;

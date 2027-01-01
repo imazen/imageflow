@@ -311,6 +311,13 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
             hints.and_then(|h| h.down_filter).unwrap_or(s::Filter::Robidoux)
         };
 
+        if !upscaling && picked_filter == s::Filter::SuperRes {
+            return Err(nerror!(
+                crate::ErrorKind::InvalidNodeParams,
+                "Filter::SuperRes ('sr') is only supported when upscaling (up.filter=sr), not downscaling"
+            ));
+        }
+
         let sharpen_percent_raw = hints.and_then(|h| h.sharpen_percent).unwrap_or(0f32);
 
         let sharpen_percent =
@@ -330,6 +337,22 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
 
         let compositing = canvas_bitmap.resolve_draw_compositing(compose);
 
+        if upscaling && picked_filter == s::Filter::SuperRes {
+            return render_with_super_resolution(
+                c,
+                &input_bitmap,
+                &mut canvas_bitmap,
+                compositing,
+                x,
+                y,
+                w,
+                h,
+                sharpen_percent,
+                floatspace,
+                orientation,
+            );
+        }
+
         let scale_and_render = ScaleAndRenderParams {
             x,
             y,
@@ -348,6 +371,252 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
         )
         .map_err(|e| e.track())?;
 
+        Ok(())
+    }
+}
+
+/// Default input megapixel cap for neural super-resolution (`up.filter=sr`).
+const DEFAULT_MAX_SR_INPUT_MEGAPIXELS: f32 = 2.0;
+
+#[allow(clippy::too_many_arguments)]
+fn render_with_super_resolution(
+    c: &Context,
+    input_bitmap: &crate::graphics::bitmaps::Bitmap,
+    canvas_bitmap: &mut crate::graphics::bitmaps::Bitmap,
+    compositing: crate::graphics::bitmaps::BitmapCompositing,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    sharpen_percent: f32,
+    floatspace: ScalingFloatspace,
+    orientation: Orientation,
+) -> Result<()> {
+    #[cfg(not(feature = "zensr"))]
+    {
+        let _ = (
+            c,
+            input_bitmap,
+            canvas_bitmap,
+            compositing,
+            x,
+            y,
+            w,
+            h,
+            sharpen_percent,
+            floatspace,
+            orientation,
+        );
+        return Err(nerror!(
+            crate::ErrorKind::CodecDisabledError,
+            "Neural super-resolution (up.filter=sr) requires the 'zensr' feature"
+        )
+        .with_reason("feature_disabled"));
+    }
+
+    #[cfg(feature = "zensr")]
+    {
+        use crate::graphics::bitmaps::{Bitmap, BitmapCompositing};
+        use imageflow_types::PixelLayout;
+        use std::num::NonZeroUsize;
+        use std::sync::OnceLock;
+
+        static UPSCALER_X4: OnceLock<zensr::Upscaler> = OnceLock::new();
+
+        let security = c.current_security();
+        let cap_mp = security.max_sr_input_megapixels.unwrap_or(DEFAULT_MAX_SR_INPUT_MEGAPIXELS);
+        let in_pixels = u64::from(input_bitmap.w()).saturating_mul(u64::from(input_bitmap.h()));
+        let max_pixels =
+            if cap_mp <= 0.0 { 0u64 } else { (f64::from(cap_mp) * 1_000_000.0).floor() as u64 };
+        if cap_mp <= 0.0 || in_pixels > max_pixels {
+            return Err(nerror!(
+                crate::ErrorKind::SizeLimitExceeded,
+                "Super-resolution input {}x{} ({} px) exceeds max_sr_input_megapixels ({} MP)",
+                input_bitmap.w(),
+                input_bitmap.h(),
+                in_pixels,
+                cap_mp
+            )
+            .with_reason("sr_input_pixels_exceeded"));
+        }
+
+        // Orient into upright RGBA8 so the neural SR model sees upright pixels.
+        let alpha_meaningful = input_bitmap.alpha_meaningful();
+        let oriented_owned: Option<Bitmap> = if orientation.is_identity() {
+            None
+        } else {
+            let (ow, oh) = orientation.output_dimensions(input_bitmap.w(), input_bitmap.h());
+            let mut dst = Bitmap::create_u8(
+                ow,
+                oh,
+                PixelLayout::RGBA,
+                alpha_meaningful,
+                BitmapCompositing::ReplaceSelf,
+            )
+            .map_err(|e| e.track())?;
+            zenpixels_convert::orient::apply_orientation_into(
+                &input_bitmap.as_pixel_view(),
+                orientation,
+                &mut dst.as_pixel_view_mut(),
+            )
+            .map_err(|e| {
+                nerror!(crate::ErrorKind::InternalError, "orient for super-resolution: {}", e)
+            })?;
+            Some(dst)
+        };
+        let src_bmp = oriented_owned.as_ref().unwrap_or(input_bitmap);
+        let (sw, sh) = (src_bmp.w(), src_bmp.h());
+
+        // Pack RGB channels into a contiguous RGB8 PixelBuf for zensr.
+        let mut rgb_buf =
+            zenpixels::PixelBuf::new_raw_zeroed(sw, sh, zenpixels::PixelFormat::RGB8_SRGB)
+                .map_err(|e| {
+                    nerror!(
+                        crate::ErrorKind::AllocationFailed,
+                        "allocate RGB8 buffer for super-resolution: {}",
+                        e
+                    )
+                })?;
+        {
+            let mut rgb_view = rgb_buf.as_view_mut();
+            for (src_row, dst_row) in src_bmp.rows().zip(rgb_view.rows_mut()) {
+                for (px, out) in
+                    src_row.as_chunks::<4>().0.iter().zip(dst_row.as_chunks_mut::<3>().0)
+                {
+                    *out = [px[0], px[1], px[2]];
+                }
+            }
+        }
+
+        let mut limits = zensr::Limits::new();
+        let parallelism = match security.max_threads {
+            Some(1) => {
+                limits = limits.with_max_threads(1);
+                zensr::Parallelism::Single
+            }
+            Some(n) if n > 1 => {
+                let nz = NonZeroUsize::new(n as usize).unwrap();
+                limits = limits.with_max_threads(n as usize);
+                zensr::Parallelism::Fixed(nz)
+            }
+            _ => zensr::Parallelism::Auto,
+        };
+        if let Some(ceiling) = security.mem_budget_policy.as_ref().and_then(|p| p.byte_ceiling()) {
+            limits = limits.with_max_bytes(ceiling);
+        }
+
+        let stop = c.cancellation_token();
+        let upscaler = UPSCALER_X4.get_or_init(zensr::Upscaler::x4);
+        let sr_rgb = upscaler
+            .upscale(&rgb_buf.as_view())
+            .parallelism(parallelism)
+            .limits(limits)
+            .stop(&stop)
+            .run()
+            .map_err(|err| match err.error() {
+                zensr::RestoreError::Stopped(zc::how_far::StopReason::TimedOut) => {
+                    nerror!(
+                        crate::ErrorKind::OperationTimedOut,
+                        "super-resolution timed out: {}",
+                        err
+                    )
+                }
+                zensr::RestoreError::Stopped(_) => {
+                    nerror!(
+                        crate::ErrorKind::OperationCancelled,
+                        "super-resolution cancelled: {}",
+                        err
+                    )
+                }
+                zensr::RestoreError::LimitExceeded { .. } => {
+                    nerror!(
+                        crate::ErrorKind::SizeLimitExceeded,
+                        "super-resolution limit exceeded: {}",
+                        err
+                    )
+                }
+                zensr::RestoreError::OutOfMemory { .. } => {
+                    nerror!(
+                        crate::ErrorKind::AllocationFailed,
+                        "super-resolution allocation failed: {}",
+                        err
+                    )
+                }
+                _ => nerror!(crate::ErrorKind::InternalError, "super-resolution failed: {}", err),
+            })?;
+
+        let (sr_w, sr_h) = (sr_rgb.width(), sr_rgb.height());
+        let mut sr_bitmap = Bitmap::create_u8(
+            sr_w,
+            sr_h,
+            PixelLayout::RGBA,
+            alpha_meaningful,
+            BitmapCompositing::ReplaceSelf,
+        )
+        .map_err(|e| e.track())?;
+
+        // If source has meaningful alpha, upscale RGBA 4x with Ginseng first to obtain
+        // a high-quality 4x alpha plane, then overwrite RGB with the SR RGB output.
+        if alpha_meaningful {
+            let alpha_params = ScaleAndRenderParams {
+                x: 0,
+                y: 0,
+                w: sr_w,
+                h: sr_h,
+                sharpen_percent_goal: 0.0,
+                interpolation_filter: s::Filter::Ginseng,
+                scale_in_colorspace: floatspace,
+                orientation: Orientation::Identity,
+            };
+            crate::graphics::scaling::scale_and_render(
+                src_bmp,
+                &mut sr_bitmap,
+                BitmapCompositing::ReplaceSelf,
+                &alpha_params,
+            )
+            .map_err(|e| e.track())?;
+        }
+
+        {
+            let sr_view = sr_rgb.as_view();
+            for (src_row, dst_row) in sr_view.rows().zip(sr_bitmap.rows_mut()) {
+                if alpha_meaningful {
+                    for (in_px, out_px) in
+                        src_row.as_chunks::<3>().0.iter().zip(dst_row.as_chunks_mut::<4>().0)
+                    {
+                        out_px[0] = in_px[0];
+                        out_px[1] = in_px[1];
+                        out_px[2] = in_px[2];
+                    }
+                } else {
+                    for (in_px, out_px) in
+                        src_row.as_chunks::<3>().0.iter().zip(dst_row.as_chunks_mut::<4>().0)
+                    {
+                        *out_px = [in_px[0], in_px[1], in_px[2], 255];
+                    }
+                }
+            }
+        }
+
+        let final_filter =
+            if w < sr_w || h < sr_h { s::Filter::Robidoux } else { s::Filter::Ginseng };
+        let final_params = ScaleAndRenderParams {
+            x,
+            y,
+            w,
+            h,
+            interpolation_filter: final_filter,
+            sharpen_percent_goal: sharpen_percent,
+            scale_in_colorspace: floatspace,
+            orientation: Orientation::Identity,
+        };
+        crate::graphics::scaling::scale_and_render(
+            &sr_bitmap,
+            canvas_bitmap,
+            compositing,
+            &final_params,
+        )
+        .map_err(|e| e.track())?;
         Ok(())
     }
 }

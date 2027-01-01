@@ -719,7 +719,7 @@ pub(super) fn validate_riapi_query_string(
             JpegEncoderHints, JpegEncoderStyle, PngEncoderHints, PngEncoderStyle, PngBitDepth,
             WebpEncoderHints, GifEncoderHints,
             GetImageInfo001,
-            TellDecoder001, DecoderCommand, JpegIDCTDownscaleHints, WebPDecoderHints,
+            TellDecoder001, DecoderCommand, JpegRestorationMode, JpegIDCTDownscaleHints, WebPDecoderHints,
             Execute001,
             ValidateQueryString,
             EmptyRequest,

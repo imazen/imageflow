@@ -202,6 +202,10 @@ pub enum Filter {
     NCubic = 29,
     #[serde(rename = "n_cubic_sharp")]
     NCubicSharp = 30,
+    /// Pure safe-Rust neural ×4 super-resolution (`zensr`), valid only for
+    /// upscaling (`up.filter=sr`).
+    #[serde(rename = "sr")]
+    SuperRes = 31,
 }
 //
 // impl FromStr for Filter {
@@ -1369,6 +1373,19 @@ pub struct ExecutionSecurity {
     /// `Some(false)` but can never widen a denied context back to `Some(true)`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_smart_crop: Option<bool>,
+    /// Whether neural JPEG artifact restoration (`DecoderCommand::RestoreJpeg`,
+    /// RIAPI `jpeg.restore=fast|smart`) is permitted.
+    ///
+    /// Allowed by default (`None`). Set to `Some(false)` to deny restoration
+    /// requests (strictly monotonic: an inline job policy can narrow to
+    /// `Some(false)` but can never widen a denied context back to `Some(true)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_jpeg_restoration: Option<bool>,
+    /// Maximum input image megapixels permitted for neural super-resolution
+    /// (`Filter::SuperRes` / `up.filter=sr`). Defaults to `2.0` MP in
+    /// `sane_defaults()`. Set to `Some(0.0)` to disable neural super-resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_sr_input_megapixels: Option<f32>,
 }
 
 impl ExecutionSecurity {
@@ -1387,6 +1404,8 @@ impl ExecutionSecurity {
             codec_restrictions: None,
             allow_io_filename: Some(false),
             allow_smart_crop: None,
+            allow_jpeg_restoration: None,
+            max_sr_input_megapixels: Some(2.0),
         }
     }
     pub fn unspecified() -> Self {
@@ -1402,6 +1421,8 @@ impl ExecutionSecurity {
             codec_restrictions: None,
             allow_io_filename: None,
             allow_smart_crop: None,
+            allow_jpeg_restoration: None,
+            max_sr_input_megapixels: None,
         }
     }
 }
@@ -2124,6 +2145,25 @@ pub struct WebPDecoderHints {
     pub height: i32,
 }
 
+/// Neural JPEG artifact restoration mode (`DecoderCommand::RestoreJpeg` /
+/// RIAPI `jpeg.restore=off|fast|smart`).
+#[non_exhaustive]
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+pub enum JpegRestorationMode {
+    /// No neural restoration (default).
+    #[serde(rename = "off")]
+    Off,
+    /// Realtime ×1 neural JPEG artifact removal with header/coefficient auto-routing
+    /// and DCT quantization-consistency projection (`zenjpeg::Restoration::fast`).
+    #[serde(rename = "fast")]
+    Fast,
+    /// Learned pixel + coefficient smart routing (`zenjpeg::Restoration::smart`).
+    #[serde(rename = "smart")]
+    Smart,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema-export", derive(ToSchema))]
@@ -2159,6 +2199,9 @@ pub enum DecoderCommand {
     /// Disable automatic EXIF / container orientation correction during decode.
     #[serde(rename = "ignore_exif_orientation")]
     IgnoreExifOrientation,
+    /// Opt-in neural JPEG artifact restoration during decode (no-op on non-JPEG inputs).
+    #[serde(rename = "restore_jpeg")]
+    RestoreJpeg(JpegRestorationMode),
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]

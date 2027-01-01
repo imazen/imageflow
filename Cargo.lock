@@ -1364,6 +1364,7 @@ dependencies = [
  "zensally-micro",
  "zensim",
  "zensim-regress",
+ "zensr",
  "zenwebp",
 ]
 
@@ -3755,6 +3756,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "zenanalyze"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea7ccbf31b3428e61bc48f3954b7073a2ab2d91ca75756178e57f9d883ad8b4d"
+dependencies = [
+ "archmage",
+ "garb",
+ "linear-srgb 0.7.1",
+ "magetypes",
+ "zenanalyze-api",
+ "zenpixels",
+ "zenpixels-convert",
+]
+
+[[package]]
+name = "zenanalyze-api"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a8e2d418b586173dbbe02d919f4c3d53a2300815f051aa0dc95dfb5eb1e694d5"
+
+[[package]]
 name = "zenav1-svt"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4022,11 +4044,13 @@ dependencies = [
  "thiserror 2.0.28",
  "tinyvec",
  "whereat",
+ "zenanalyze-api",
  "zencodec",
  "zenmeta",
  "zenpixels",
  "zenpixels-convert",
  "zenpsy-api",
+ "zensr",
  "zenyuv 0.3.0",
 ]
 
@@ -4329,6 +4353,22 @@ dependencies = [
  "seahash",
  "thiserror 2.0.28",
  "zensim",
+]
+
+[[package]]
+name = "zensr"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bf11d914f8eee6ef4d19636ff36d7b857ffd17bc6f53ff2ca69ff1f5dea9eeb"
+dependencies = [
+ "archmage",
+ "bytemuck",
+ "how-far",
+ "magetypes",
+ "whereat",
+ "zenanalyze",
+ "zenanalyze-api",
+ "zenpixels",
 ]
 
 [[package]]

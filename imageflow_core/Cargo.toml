@@ -81,6 +81,9 @@ mozjpeg-rs = { version = "0.10.0", optional = true, default-features = false, fe
 zensally = { version = "0.2.0", default-features = false, optional = true }
 zensally-micro = { version = "0.2.0", default-features = false, features = ["std", "analyzer_v2"], optional = true }
 
+# --- Pure safe-Rust neural super-resolution & JPEG artifact restoration (zensr) ---
+zensr = { version = "0.1.0", default-features = false, features = ["upscale-x4"], optional = true }
+
 [dev-dependencies]
 archmage = { version = "0.9.33", features = ["macros"] }
 zenpng = "0.2.1"
@@ -96,9 +99,11 @@ seahash = "4.1.0"
 zenbench = "0.1.12"
 
 [features]
-default = ["zen-codecs", "smart-crop"]
+default = ["zen-codecs", "smart-crop", "zensr"]
 # Pure safe-Rust neural smart cropping (saliency, person segmentation, YuNet faces, manual focus)
 smart-crop = ["dep:zensally", "dep:zensally-micro"]
+# Pure safe-Rust neural x4 super-resolution (`up.filter=sr`) and JPEG artifact restoration (`jpeg.restore=fast|smart`)
+zensr = ["dep:zensr", "zenjpeg?/fast-restoration", "zenjpeg?/smart-restoration"]
 # Pure safe-Rust BMP (DIB) decoding/encoding via zenbitmaps + the zencodec bridge.
 # On by default (issue #626): user-submitted "JPEG"s are sometimes bitmaps.
 bmp = ["dep:rayon", "dep:zenbitmaps"]

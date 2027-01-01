@@ -207,6 +207,17 @@ riapi_enum! {
         N_Cubic,
         NCubicSharp,
         N_Cubic_Sharp,
+        Sr,
+        SuperRes,
+        Zensr,
+    }
+}
+
+riapi_enum! {
+    pub enum JpegRestoreStrings {
+        Off,
+        Fast,
+        Smart,
     }
 }
 
@@ -238,7 +249,7 @@ riapi_enum! {
     }
 }
 #[rustfmt::skip]
-pub static IR4_KEYS: [&str;106] = [
+pub static IR4_KEYS: [&str;107] = [
     "mode", "anchor", "flip", "sflip", "sourceflip", "scale", "cache", "process",
     "quality", "jpeg.quality", "zoom", "crop", "cropxunits", "cropyunits",
     "w", "h", "width", "height", "maxwidth", "maxheight", "format", "thumbnail",
@@ -249,7 +260,7 @@ pub static IR4_KEYS: [&str;106] = [
     "jpeg_idct_downscale_linear", "watermark", "s.invert", "s.sepia", "s.grayscale", "s.alpha",
     "s.brightness", "s.contrast", "s.saturation",  "trim.threshold", "trim.percentpadding",
     "a.blur", "a.sharpen", "a.removenoise", "a.balancewhite", "dither","jpeg.progressive",
-    "jpeg.turbo", "encoder", "decoder", "builder", "s.roundcorners", "paddingwidth",
+    "jpeg.turbo", "jpeg.restore", "encoder", "decoder", "builder", "s.roundcorners", "paddingwidth",
     "paddingheight", "margin", "borderwidth", "decoder.min_precise_scaling_ratio",
     "png.quality","png.min_quality", "png.quantization_speed", "png.libpng", "png.max_deflate",
     "png.lossless", "up.filter", "down.filter", "fastscale", "dpr", "dppx", "up.colorspace", "srcset", "short","accept.webp",
@@ -394,6 +405,16 @@ impl Instructions {
         //.webp method (speed)
         add(&mut m, "jpeg.progressive", self.jpeg_progressive);
         add(&mut m, "jpeg.turbo", self.jpeg_turbo);
+        add(
+            &mut m,
+            "jpeg.restore",
+            self.jpeg_restore.map(|v| match v {
+                s::JpegRestorationMode::Off => "off",
+                s::JpegRestorationMode::Fast => "fast",
+                s::JpegRestorationMode::Smart => "smart",
+                _ => "off",
+            }),
+        );
         add(&mut m, "jpeg.quality", self.jpeg_quality);
         add(&mut m, "jpeg.li", self.jpeg_li);
         add(&mut m, "png.quality", self.png_quality);
@@ -612,6 +633,14 @@ impl Instructions {
         i.f_sharpen = p.parse_f32("f.sharpen");
         i.f_sharpen_when = p.parse_sharpen_when("f.sharpen_when");
         i.down_filter = p.parse_filter("down.filter");
+        if matches!(
+            i.down_filter,
+            Some(FilterStrings::Sr | FilterStrings::SuperRes | FilterStrings::Zensr)
+        ) {
+            let bad = format!("{:?}", i.down_filter.unwrap()).to_lowercase();
+            p.warn(ParseWarning::ValueInvalid(("down.filter", bad)));
+            i.down_filter = None;
+        }
         i.up_filter = p.parse_filter("up.filter");
         i.min_precise_scaling_ratio = p.parse_f32("decoder.min_precise_scaling_ratio");
         let _ = p.parse_test_pair("fastscale", "true");
@@ -629,6 +658,7 @@ impl Instructions {
         }
         i.jpeg_progressive = p.parse_bool("jpeg.progressive");
         i.jpeg_turbo = p.parse_bool("jpeg.turbo");
+        i.jpeg_restore = p.parse_jpeg_restore("jpeg.restore");
         i.jpeg_li = p.parse_bool("jpeg.li");
         i.webp_quality = p.parse_f32("webp.quality");
         i.webp_lossless = p.parse_bool_keep("webp.lossless");
@@ -1182,6 +1212,23 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_jpeg_restore(&mut self, key: &'static str) -> Option<s::JpegRestorationMode> {
+        self.parse(key, |value| {
+            for (k, v) in
+                JpegRestoreStrings::iter_variant_names().zip(JpegRestoreStrings::iter_variants())
+            {
+                if k.eq_ignore_ascii_case(value) {
+                    return Ok(match v {
+                        JpegRestoreStrings::Off => s::JpegRestorationMode::Off,
+                        JpegRestoreStrings::Fast => s::JpegRestorationMode::Fast,
+                        JpegRestoreStrings::Smart => s::JpegRestorationMode::Smart,
+                    });
+                }
+            }
+            Err(())
+        })
+    }
+
     fn parse_sharpen_when(&mut self, key: &'static str) -> Option<SharpenWhen> {
         self.parse(key, |value| {
             for (k, v) in SharpenWhen::iter_variant_names().zip(SharpenWhen::iter_variants()) {
@@ -1375,6 +1422,7 @@ impl FilterStrings {
             FilterStrings::Fastest => Filter::Fastest,
             FilterStrings::N_Cubic | FilterStrings::NCubic => Filter::NCubic,
             FilterStrings::N_Cubic_Sharp | FilterStrings::NCubicSharp => Filter::NCubicSharp,
+            FilterStrings::Sr | FilterStrings::SuperRes | FilterStrings::Zensr => Filter::SuperRes,
         }
     }
 }
@@ -1515,6 +1563,7 @@ pub struct Instructions {
     pub jpeg_subsampling: Option<i32>,
     pub jpeg_progressive: Option<bool>,
     pub jpeg_turbo: Option<bool>,
+    pub jpeg_restore: Option<s::JpegRestorationMode>,
     pub jpeg_li: Option<bool>, // TODO add to parsing/etc
     pub jpeg_quality: Option<i32>,
 
@@ -1822,7 +1871,14 @@ fn test_url_parsing() {
     t("up.colorspace=linear",  Instructions{up_colorspace: Some(ScalingColorspace::Linear), ..Default::default()}, vec![]);
     t("up.colorspace=srgb",  Instructions{up_colorspace: Some(ScalingColorspace::Srgb), ..Default::default()}, vec![]);
     t("up.filter=mitchell",  Instructions{up_filter: Some(FilterStrings::Mitchell), ..Default::default()}, vec![]);
+    t("up.filter=sr", Instructions{up_filter: Some(FilterStrings::Sr), ..Default::default()}, vec![]);
+    t("up.filter=superres", Instructions{up_filter: Some(FilterStrings::SuperRes), ..Default::default()}, vec![]);
+    t("up.filter=zensr", Instructions{up_filter: Some(FilterStrings::Zensr), ..Default::default()}, vec![]);
+    t("down.filter=sr", Instructions::default(), vec![ParseWarning::ValueInvalid(("down.filter", "sr".to_owned()))]);
     t("down.filter=lanczos",  Instructions{down_filter: Some(FilterStrings::Lanczos), ..Default::default()}, vec![]);
+    t("jpeg.restore=off", Instructions{jpeg_restore: Some(s::JpegRestorationMode::Off), ..Default::default()}, vec![]);
+    t("jpeg.restore=fast", Instructions{jpeg_restore: Some(s::JpegRestorationMode::Fast), ..Default::default()}, vec![]);
+    t("jpeg.restore=smart", Instructions{jpeg_restore: Some(s::JpegRestorationMode::Smart), ..Default::default()}, vec![]);
 
 
     t("c.gravity=89,101",  Instructions{c_gravity: Some([89.0,101.0]), ..Default::default()}, vec![]);
@@ -1980,6 +2036,9 @@ fn test_tostr(){
     t("png.max_deflate=true", Instructions { png_max_deflate: Some(true), ..Default::default() });
     t("png.lossless=true", Instructions { png_lossless: Some(BoolKeep::True), ..Default::default()});
     t("up.filter=mitchell",  Instructions{up_filter: Some(FilterStrings::Mitchell), ..Default::default()});
+    t("up.filter=sr", Instructions{up_filter: Some(FilterStrings::Sr), ..Default::default()});
+    t("jpeg.restore=fast", Instructions{jpeg_restore: Some(s::JpegRestorationMode::Fast), ..Default::default()});
+    t("jpeg.restore=smart", Instructions{jpeg_restore: Some(s::JpegRestorationMode::Smart), ..Default::default()});
     t("down.filter=lanczos",  Instructions{down_filter: Some(FilterStrings::Lanczos), ..Default::default()});
     t("anchor=bottomleft",  Instructions{anchor: Some((Anchor1D::Near, Anchor1D::Far)), ..Default::default()});
     t("ignoreicc=true", Instructions { ignoreicc: Some(true), ..Default::default() });
