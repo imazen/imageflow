@@ -61,7 +61,7 @@ impl Ir4Command {
                     .map_err(|_| sizing::LayoutError::InvalidQueryString)?;
                 parsing::parse_url(&parsed)
             }
-            Ir4Command::Instructions(ref i) => (**i, vec![]),
+            Ir4Command::Instructions(ref i) => ((**i).clone(), vec![]),
             Ir4Command::QueryString(ref s) => {
                 let url = ::url::Url::from_str(&format!("https://fakeurl/img.jpg?{}", s))
                     .map_err(|_| sizing::LayoutError::InvalidQueryString)?;
@@ -92,19 +92,46 @@ pub struct Ir4Result {
 
 impl Ir4Translate {
     pub fn get_decode_node_without_commands(&self) -> Option<s::Node> {
-        let commands = if self.i.parse().ok().is_some_and(|r| r.parsed.autorotate == Some(false)) {
-            Some(vec![s::DecoderCommand::IgnoreExifOrientation])
-        } else {
-            None
-        };
+        let commands = self.i.parse().ok().and_then(|r| {
+            let mut cmds = Vec::new();
+            if r.parsed.autorotate == Some(false) {
+                cmds.push(s::DecoderCommand::IgnoreExifOrientation);
+            }
+            if r.parsed.ignoreicc == Some(true) {
+                cmds.push(s::DecoderCommand::DiscardColorProfile);
+            }
+            if r.parsed.ignore_icc_errors == Some(true) {
+                cmds.push(s::DecoderCommand::IgnoreColorProfileErrors);
+            }
+            if let Some(frame) = r.parsed.frame {
+                cmds.push(s::DecoderCommand::SelectFrame(frame));
+            }
+            if cmds.is_empty() {
+                None
+            } else {
+                Some(cmds)
+            }
+        });
         self.decode_id.map(|id| s::Node::Decode { io_id: id, commands })
     }
 
     pub fn translate(&self) -> sizing::Result<Ir4Result> {
         let mut r = self.i.parse()?;
         let mut b = crate::ir4::layout::FramewiseBuilder::new();
-        //Expand decoder early if trimming
-        let delayed_id = if r.parsed.trim_whitespace_threshold.is_some() {
+
+        let target_w = r.parsed.w.or(r.parsed.legacy_max_width).filter(|&v| v > 0);
+        let target_h = r.parsed.h.or(r.parsed.legacy_max_height).filter(|&v| v > 0);
+        let has_smart_crop_request =
+            r.parsed.c_focus.is_some() || r.parsed.c_salient_areas.is_some();
+        let smart_crop_aspect = match (has_smart_crop_request, target_w, target_h) {
+            (true, Some(w), Some(h)) => Some((w as u32, h as u32)),
+            _ => None,
+        };
+
+        // Expand decoder early if trimming whitespace or running content-aware smart crop.
+        let needs_early_decode =
+            r.parsed.trim_whitespace_threshold.is_some() || smart_crop_aspect.is_some();
+        let delayed_id = if needs_early_decode {
             if let Some(n) = self.get_decode_node_without_commands() {
                 b.add(n);
             }
@@ -119,15 +146,72 @@ impl Ir4Translate {
                 percent_padding: r.parsed.trim_whitespace_padding_percent.unwrap_or(0f32),
             });
         }
+        // Add SmartCrop
+        if let Some((aspect_w, aspect_h)) = smart_crop_aspect {
+            let mut manual_focus = Vec::new();
+            let focus = match &r.parsed.c_focus {
+                Some(SmartCropFocusInstruction::Auto) => s::SmartCropFocus::Auto,
+                Some(SmartCropFocusInstruction::Faces) => s::SmartCropFocus::Faces,
+                Some(SmartCropFocusInstruction::Saliency) => s::SmartCropFocus::Saliency,
+                Some(SmartCropFocusInstruction::Rects(rects)) => {
+                    for &[x1, y1, x2, y2] in rects {
+                        manual_focus.push(s::FocusRegion {
+                            x1: x1 as f32,
+                            y1: y1 as f32,
+                            x2: x2 as f32,
+                            y2: y2 as f32,
+                            weight: None,
+                        });
+                    }
+                    s::SmartCropFocus::ManualOnly
+                }
+                None => s::SmartCropFocus::ManualOnly,
+            };
+            if let Some(areas) = &r.parsed.c_salient_areas {
+                for &[x1, y1, x2, y2, weight] in areas {
+                    manual_focus.push(s::FocusRegion {
+                        x1: x1 as f32,
+                        y1: y1 as f32,
+                        x2: x2 as f32,
+                        y2: y2 as f32,
+                        weight: Some(weight as f32),
+                    });
+                }
+            }
+            let mode = if r.parsed.c_zoom == Some(true) {
+                s::SmartCropMode::Maximal
+            } else {
+                s::SmartCropMode::Minimal
+            };
+            b.add(s::Node::SmartCrop { aspect_w, aspect_h, focus, mode, manual_focus });
+        }
 
-        //delete whitespace from instructions
-        let mut without_trimming: Instructions = r.parsed;
-        without_trimming.trim_whitespace_padding_percent = None;
-        without_trimming.trim_whitespace_threshold = None;
+        // Strip early-expanded instructions from the remaining CommandString.
+        let mut remaining: Instructions = r.parsed.clone();
+        remaining.trim_whitespace_padding_percent = None;
+        remaining.trim_whitespace_threshold = None;
+        if smart_crop_aspect.is_some() {
+            let final_mode = remaining.c_final_mode;
+            remaining.c_focus = None;
+            remaining.c_salient_areas = None;
+            remaining.c_zoom = None;
+            remaining.c_final_mode = None;
+            if let Some(fm) = final_mode {
+                remaining.mode = Some(fm);
+            } else if remaining.mode.is_none() {
+                remaining.mode = Some(FitMode::Crop);
+            }
+        } else {
+            // Strip unused smart-crop keys (e.g. without both w and h) so Ir4Expand doesn't fail.
+            remaining.c_focus = None;
+            remaining.c_salient_areas = None;
+            remaining.c_zoom = None;
+            remaining.c_final_mode = None;
+        }
 
         b.add(s::Node::CommandString {
             kind: s::CommandStringKind::ImageResizer4,
-            value: without_trimming.to_string(),
+            value: remaining.to_string(),
             decode: delayed_id,
             encode: self.encode_id,
             watermarks: self.watermarks.clone(),
@@ -228,11 +312,14 @@ impl Ir4Expand {
     }
 
     pub fn get_layout(&self, i: &Instructions) -> sizing::Result<Ir4Layout> {
-        if i.trim_whitespace_threshold.is_some() {
+        if i.trim_whitespace_threshold.is_some()
+            || i.c_focus.is_some()
+            || i.c_salient_areas.is_some()
+        {
             return Err(sizing::LayoutError::ContentDependent);
         }
         Ok(layout::Ir4Layout::new(
-            *i,
+            i.clone(),
             self.source.w,
             self.source.h,
             self.reference_width,

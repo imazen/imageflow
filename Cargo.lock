@@ -790,7 +790,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1351,7 +1351,7 @@ dependencies = [
  "zenbitmaps",
  "zenblend",
  "zencodec",
- "zenflate",
+ "zenflate 0.6.1",
  "zengif",
  "zenhash",
  "zenjpeg",
@@ -1360,6 +1360,8 @@ dependencies = [
  "zenpixels-convert",
  "zenpng",
  "zenresize",
+ "zensally",
+ "zensally-micro",
  "zensim",
  "zensim-regress",
  "zenwebp",
@@ -2890,7 +2892,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3388,7 +3390,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3949,6 +3951,15 @@ dependencies = [
 
 [[package]]
 name = "zenflate"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d4afc07ca9809bf5664e694fb84a49e1efecaeb5521e3ec148e952f7e4f010f"
+dependencies = [
+ "enough",
+]
+
+[[package]]
+name = "zenflate"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b278ba8a05527fde5f5c161777f2cfef172fc461b6840268558a447cb6df6168"
@@ -4154,7 +4165,7 @@ dependencies = [
  "thiserror 2.0.28",
  "whereat",
  "zencodec",
- "zenflate",
+ "zenflate 0.6.1",
  "zenmeta",
  "zenpixels",
  "zenpixels-convert",
@@ -4261,6 +4272,33 @@ dependencies = [
  "zenblend",
  "zenpixels",
  "zenpixels-convert",
+]
+
+[[package]]
+name = "zensally"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc3db80ad2c68012a34b285f895851ce8de2cf23e2963a1437a5cadde19eb352"
+dependencies = [
+ "archmage",
+ "magemath",
+ "magetypes",
+ "whereat",
+]
+
+[[package]]
+name = "zensally-micro"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9dd81e5a4b839804aa5007e50eac827dbd384a421ffc7c4f16bafd885cd14f76"
+dependencies = [
+ "archmage",
+ "enough",
+ "how-far",
+ "magetypes",
+ "whereat",
+ "zenflate 0.4.1",
+ "zensally",
 ]
 
 [[package]]

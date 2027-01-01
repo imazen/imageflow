@@ -238,7 +238,7 @@ riapi_enum! {
     }
 }
 #[rustfmt::skip]
-pub static IR4_KEYS: [&str;102] = [
+pub static IR4_KEYS: [&str;106] = [
     "mode", "anchor", "flip", "sflip", "sourceflip", "scale", "cache", "process",
     "quality", "jpeg.quality", "zoom", "crop", "cropxunits", "cropyunits",
     "w", "h", "width", "height", "maxwidth", "maxheight", "format", "thumbnail",
@@ -253,7 +253,9 @@ pub static IR4_KEYS: [&str;102] = [
     "paddingheight", "margin", "borderwidth", "decoder.min_precise_scaling_ratio",
     "png.quality","png.min_quality", "png.quantization_speed", "png.libpng", "png.max_deflate",
     "png.lossless", "up.filter", "down.filter", "fastscale", "dpr", "dppx", "up.colorspace", "srcset", "short","accept.webp",
-    "accept.avif","accept.jxl", "accept.color_profiles", "c", "c.gravity", "qp", "qp.dpr", "qp.dppx",
+    "accept.avif","accept.jxl", "accept.color_profiles", "c", "c.gravity",
+    "c.focus", "c.salientareas", "c.zoom", "c.finalmode",
+    "qp", "qp.dpr", "qp.dppx",
     "avif.speed", "avif.quality", "jxl.effort", "jxl.distance", "jxl.quality", "jxl.lossless", "jpeg.li", "lossless"];
 
 #[derive(PartialEq, Debug, Clone)]
@@ -332,7 +334,7 @@ pub(crate) fn iter_all_eq<T: PartialEq>(iter: impl IntoIterator<Item = T>) -> Op
 }
 
 impl Instructions {
-    fn to_string_internal(self) -> String {
+    fn to_string_internal(&self) -> String {
         let mut s = String::with_capacity(100);
         let mut vec = Vec::new();
         for (k, v) in self.to_map() {
@@ -454,6 +456,10 @@ impl Instructions {
 
         add(&mut m, "anchor", self.anchor_string());
         add(&mut m, "c.gravity", self.gravity_string());
+        add(&mut m, "c.focus", self.focus_string());
+        add(&mut m, "c.salientareas", self.salient_areas_string());
+        add(&mut m, "c.zoom", self.c_zoom);
+        add(&mut m, "c.finalmode", self.c_final_mode.map(|v| format!("{:?}", v).to_lowercase()));
         add(&mut m, "qp.dpr", self.qp_dpr);
         add(&mut m, "qp", self.qp);
 
@@ -549,6 +555,33 @@ impl Instructions {
         }
         // crop gravity
         i.c_gravity = p.parse_gravity("c.gravity");
+        // ImageResizer CropAround / Faces smart-crop keys
+        if let Some(parsed_focus) = p.parse_focus("c.focus") {
+            match parsed_focus {
+                ParsedFocus::Point([x, y]) => {
+                    if i.c_gravity.is_none() {
+                        i.c_gravity = Some([x, y]);
+                    }
+                }
+                ParsedFocus::Smart(focus) => {
+                    i.c_focus = Some(focus);
+                }
+            }
+        }
+        if let Some(parsed_salient) = p.parse_salient_areas("c.salientareas") {
+            match parsed_salient {
+                ParsedSalientAreas::Keyword(focus) => {
+                    if i.c_focus.is_none() {
+                        i.c_focus = Some(focus);
+                    }
+                }
+                ParsedSalientAreas::WeightedRects(rects) => {
+                    i.c_salient_areas = Some(rects);
+                }
+            }
+        }
+        i.c_zoom = p.parse_bool("c.zoom");
+        i.c_final_mode = p.parse_fit_mode("c.finalmode").and_then(|v| v.clean());
         // anchor for either crop or pad
         i.anchor = p.parse_anchor("anchor");
 
@@ -682,6 +715,34 @@ impl Instructions {
         } else {
             None
         }
+    }
+    fn focus_string(&self) -> Option<String> {
+        match &self.c_focus {
+            None => None,
+            Some(SmartCropFocusInstruction::Auto) => Some("auto".to_owned()),
+            Some(SmartCropFocusInstruction::Faces) => Some("faces".to_owned()),
+            Some(SmartCropFocusInstruction::Saliency) => Some("saliency".to_owned()),
+            Some(SmartCropFocusInstruction::Rects(rects)) => {
+                let mut parts = Vec::with_capacity(rects.len() * 4);
+                for r in rects {
+                    for v in r {
+                        parts.push(format!("{}", v));
+                    }
+                }
+                Some(parts.join(","))
+            }
+        }
+    }
+    fn salient_areas_string(&self) -> Option<String> {
+        self.c_salient_areas.as_ref().map(|rects| {
+            let mut parts = Vec::with_capacity(rects.len() * 5);
+            for r in rects {
+                for v in r {
+                    parts.push(format!("{}", v));
+                }
+            }
+            parts.join(",")
+        })
     }
 
     pub fn to_framewise(&self) -> s::Framewise {
@@ -911,6 +972,107 @@ impl<'a> Parser<'a> {
                 Ok(v) => Ok((v, None, true)),
                 Err(e) => Err(e),
             }
+        })
+    }
+
+    fn parse_focus(&mut self, key: &'static str) -> Option<ParsedFocus> {
+        self.warning_parse(key, |s| {
+            match s.to_ascii_lowercase().as_str() {
+                "auto" => {
+                    return Ok((ParsedFocus::Smart(SmartCropFocusInstruction::Auto), None, true))
+                }
+                "faces" | "face" => {
+                    return Ok((ParsedFocus::Smart(SmartCropFocusInstruction::Faces), None, true));
+                }
+                "saliency" | "energy" => {
+                    return Ok((
+                        ParsedFocus::Smart(SmartCropFocusInstruction::Saliency),
+                        None,
+                        true,
+                    ));
+                }
+                _ => {}
+            }
+            let mut nums = Vec::new();
+            for item in s.split(',').take(MAX_RIAPI_LIST_VALUES + 1) {
+                let v = item.trim().parse::<f64>().map_err(|_| ())?;
+                if !v.is_finite() {
+                    return Err(());
+                }
+                nums.push(v);
+            }
+            if nums.len() > MAX_RIAPI_LIST_VALUES {
+                return Err(());
+            }
+            if nums.len() == 2 {
+                return Ok((ParsedFocus::Point([nums[0], nums[1]]), None, true));
+            }
+            if nums.len() >= 4 && nums.len().is_multiple_of(4) {
+                let mut rects = Vec::with_capacity(nums.len() / 4);
+                for &chunk in nums.as_chunks::<4>().0 {
+                    if chunk[2] <= chunk[0] || chunk[3] <= chunk[1] {
+                        return Err(());
+                    }
+                    rects.push(chunk);
+                }
+                return Ok((
+                    ParsedFocus::Smart(SmartCropFocusInstruction::Rects(rects)),
+                    None,
+                    true,
+                ));
+            }
+            Err(())
+        })
+    }
+
+    fn parse_salient_areas(&mut self, key: &'static str) -> Option<ParsedSalientAreas> {
+        self.warning_parse(key, |s| {
+            match s.to_ascii_lowercase().as_str() {
+                "auto" => {
+                    return Ok((
+                        ParsedSalientAreas::Keyword(SmartCropFocusInstruction::Auto),
+                        None,
+                        true,
+                    ));
+                }
+                "faces" | "face" => {
+                    return Ok((
+                        ParsedSalientAreas::Keyword(SmartCropFocusInstruction::Faces),
+                        None,
+                        true,
+                    ));
+                }
+                "saliency" | "energy" => {
+                    return Ok((
+                        ParsedSalientAreas::Keyword(SmartCropFocusInstruction::Saliency),
+                        None,
+                        true,
+                    ));
+                }
+                _ => {}
+            }
+            let mut nums = Vec::new();
+            for item in s.split(',').take(MAX_RIAPI_LIST_VALUES + 1) {
+                let v = item.trim().parse::<f64>().map_err(|_| ())?;
+                if !v.is_finite() {
+                    return Err(());
+                }
+                nums.push(v);
+            }
+            if nums.len() > MAX_RIAPI_LIST_VALUES {
+                return Err(());
+            }
+            if nums.len() >= 5 && nums.len().is_multiple_of(5) {
+                let mut rects = Vec::with_capacity(nums.len() / 5);
+                for &chunk in nums.as_chunks::<5>().0 {
+                    if chunk[2] <= chunk[0] || chunk[3] <= chunk[1] || chunk[4] < 0.0 {
+                        return Err(());
+                    }
+                    rects.push(chunk);
+                }
+                return Ok((ParsedSalientAreas::WeightedRects(rects), None, true));
+            }
+            Err(())
         })
     }
 
@@ -1243,8 +1405,28 @@ pub enum FitMode {
     AspectCrop,
 }
 
+/// Smart-crop focus specification parsed from `c.focus` (or keyword `c.salientareas`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SmartCropFocusInstruction {
+    Auto,
+    Faces,
+    Saliency,
+    /// One or more `[x1, y1, x2, y2]` focus rectangles in percentage coordinates (`0..=100`).
+    Rects(Vec<[f64; 4]>),
+}
+
+enum ParsedFocus {
+    Point([f64; 2]),
+    Smart(SmartCropFocusInstruction),
+}
+
+enum ParsedSalientAreas {
+    Keyword(SmartCropFocusInstruction),
+    WeightedRects(Vec<[f64; 5]>),
+}
+
 //TODO, consider using f32 instead of f64 (26x) to halve the struct weight
-#[derive(Default, Debug, Clone, Copy, PartialEq)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct Instructions {
     pub w: Option<i32>,
     pub h: Option<i32>,
@@ -1260,6 +1442,13 @@ pub struct Instructions {
 
     pub anchor: Option<(Anchor1D, Anchor1D)>,
     pub c_gravity: Option<[f64; 2]>,
+    pub c_focus: Option<SmartCropFocusInstruction>,
+    /// Weighted salient rectangles `[x1, y1, x2, y2, weight]` from `c.salientareas`.
+    pub c_salient_areas: Option<Vec<[f64; 5]>>,
+    /// Smart-crop zoom tightness (`c.zoom=true` → maximal zoom, `false` → minimal removal).
+    pub c_zoom: Option<bool>,
+    /// Post-smart-crop fit mode (`c.finalmode=crop|pad|max|stretch`).
+    pub c_final_mode: Option<FitMode>,
     pub crop: Option<[f64; 4]>,
     pub s_round_corners: Option<[f64; 4]>,
     pub cropxunits: Option<f64>,
@@ -1637,6 +1826,15 @@ fn test_url_parsing() {
 
 
     t("c.gravity=89,101",  Instructions{c_gravity: Some([89.0,101.0]), ..Default::default()}, vec![]);
+    t("c.focus=auto", Instructions{c_focus: Some(SmartCropFocusInstruction::Auto), ..Default::default()}, vec![]);
+    t("c.focus=faces", Instructions{c_focus: Some(SmartCropFocusInstruction::Faces), ..Default::default()}, vec![]);
+    t("c.focus=saliency", Instructions{c_focus: Some(SmartCropFocusInstruction::Saliency), ..Default::default()}, vec![]);
+    t("c.focus=25,75", Instructions{c_gravity: Some([25.0, 75.0]), ..Default::default()}, vec![]);
+    t("c.focus=10,20,40,50", Instructions{c_focus: Some(SmartCropFocusInstruction::Rects(vec![[10.0, 20.0, 40.0, 50.0]])), ..Default::default()}, vec![]);
+    t("c.focus=10,20,40,50,60,10,90,40", Instructions{c_focus: Some(SmartCropFocusInstruction::Rects(vec![[10.0, 20.0, 40.0, 50.0], [60.0, 10.0, 90.0, 40.0]])), ..Default::default()}, vec![]);
+    t("c.salientareas=10,20,40,50,2.5", Instructions{c_salient_areas: Some(vec![[10.0, 20.0, 40.0, 50.0, 2.5]]), ..Default::default()}, vec![]);
+    t("c.salientareas=faces", Instructions{c_focus: Some(SmartCropFocusInstruction::Faces), ..Default::default()}, vec![]);
+    t("c.zoom=true&c.finalmode=pad", Instructions{c_zoom: Some(true), c_final_mode: Some(FitMode::Pad), ..Default::default()}, vec![]);
 
     t("watermark_red_dot=true",  Instructions{watermark_red_dot: Some(true), ..Default::default()}, vec![]);
 
@@ -1816,6 +2014,10 @@ fn test_tostr(){
     t("jxl.lossless=false", Instructions { jxl_lossless: Some(BoolKeep::False), ..Default::default() });
     t("avif.quality=85", Instructions { avif_quality: Some(85f32), ..Default::default() });
     t("avif.speed=2", Instructions { avif_speed: Some(2), ..Default::default() });
+    t("c.focus=auto", Instructions { c_focus: Some(SmartCropFocusInstruction::Auto), ..Default::default() });
+    t("c.focus=10,20,40,50", Instructions { c_focus: Some(SmartCropFocusInstruction::Rects(vec![[10.0, 20.0, 40.0, 50.0]])), ..Default::default() });
+    t("c.salientareas=10,20,40,50,2", Instructions { c_salient_areas: Some(vec![[10.0, 20.0, 40.0, 50.0, 2.0]]), ..Default::default() });
+    t("c.finalmode=pad&c.zoom=true", Instructions { c_zoom: Some(true), c_final_mode: Some(FitMode::Pad), ..Default::default() });
 
 
 }
@@ -1823,12 +2025,14 @@ fn test_tostr(){
 #[test]
 fn test_riapi_list_oom_dos_capped() {
     let huge_list = vec!["1"; 100_000].join(",");
-    for key in ["crop", "c", "s.roundcorners", "c.gravity"] {
+    for key in ["crop", "c", "s.roundcorners", "c.gravity", "c.focus", "c.salientareas"] {
         let url = Url::parse(&format!("http://localhost/image.jpg?{key}={huge_list}")).unwrap();
         let (inst, warns) = parse_url(&url);
         assert!(inst.crop.is_none());
         assert!(inst.s_round_corners.is_none());
         assert!(inst.c_gravity.is_none());
+        assert!(inst.c_focus.is_none());
+        assert!(inst.c_salient_areas.is_none());
         assert!(
             !warns.is_empty(),
             "overlong list for {} should emit a warning rather than allocate unboundedly",

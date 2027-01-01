@@ -105,6 +105,13 @@ fn intersect_security(
              Filename IO is denied"
         ));
     }
+    if lower.allow_smart_crop == Some(true) && upper.allow_smart_crop == Some(false) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Job security policy cannot enable allow_smart_crop on a Context where \
+             smart cropping is denied"
+        ));
+    }
     if lower.max_threads == Some(0) {
         return Err(nerror!(
             ErrorKind::InvalidArgument,
@@ -116,6 +123,11 @@ fn intersect_security(
         (Some(true), _) => Some(true),
         (None, None) => None,
         (None, Some(true)) => unreachable!("rejected above"),
+    };
+    let allow_smart_crop = match (upper.allow_smart_crop, lower.allow_smart_crop) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (None, None) => None,
     };
     let mut out = s::ExecutionSecurity::unspecified();
     out.max_decode_size =
@@ -139,6 +151,7 @@ fn intersect_security(
         lower.codec_restrictions.as_deref(),
     )?;
     out.allow_io_filename = allow_io_filename;
+    out.allow_smart_crop = allow_smart_crop;
     Ok(out)
 }
 
@@ -177,6 +190,13 @@ fn override_default_security(
              Filename IO is denied"
         ));
     }
+    if inline.allow_smart_crop == Some(true) && defaults.allow_smart_crop == Some(false) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Job security policy cannot enable allow_smart_crop on a Context where \
+             smart cropping is denied"
+        ));
+    }
     if inline.max_threads == Some(0) {
         return Err(nerror!(
             ErrorKind::InvalidArgument,
@@ -188,6 +208,11 @@ fn override_default_security(
         (Some(true), _) => Some(true),
         (None, None) => None,
         (None, Some(true)) => unreachable!("rejected above"),
+    };
+    let allow_smart_crop = match (defaults.allow_smart_crop, inline.allow_smart_crop) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (None, None) => None,
     };
     let mut out = s::ExecutionSecurity::unspecified();
     out.max_decode_size = validate_frame_limit(inline.max_decode_size, "max_decode_size")?
@@ -209,6 +234,7 @@ fn override_default_security(
         inline.codec_restrictions.as_deref(),
     )?;
     out.allow_io_filename = allow_io_filename;
+    out.allow_smart_crop = allow_smart_crop;
     Ok(out)
 }
 
@@ -1052,6 +1078,9 @@ impl Context {
         if s.allow_io_filename == Some(false) {
             self.security.allow_io_filename = Some(false);
         }
+        if s.allow_smart_crop == Some(false) {
+            self.security.allow_smart_crop = Some(false);
+        }
     }
 
     pub fn configure_security(&mut self, s: s::ExecutionSecurity) {
@@ -1096,6 +1125,9 @@ impl Context {
             }
             if s.allow_io_filename == Some(false) {
                 trusted.allow_io_filename = Some(false);
+            }
+            if s.allow_smart_crop == Some(false) {
+                trusted.allow_smart_crop = Some(false);
             }
         }
         self.apply_security_fields_to_default(s);

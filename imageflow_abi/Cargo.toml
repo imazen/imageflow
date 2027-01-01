@@ -31,8 +31,9 @@ doctest = false
 
 
 [features]
-default = ["zen-codecs"]
+default = ["zen-codecs", "smart-crop"]
 zen-codecs = ["imageflow_core/zen-codecs"]
+smart-crop = ["imageflow_core/smart-crop"]
 forbid-unsafe = ["imageflow_core/forbid-unsafe"]
 
 [dependencies]
