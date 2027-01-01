@@ -993,20 +993,6 @@ fn check_encode_stage_memory(
     }
 }
 
-/// True when every pixel's alpha byte in a strided 4bpp BGRA/RGBA buffer is
-/// already `0xFF`, allowing zero-copy borrowing without allocating a private
-/// copy to normalize unused alpha.
-fn all_alpha_opaque_strided(src: &[u8], w: usize, h: usize, src_stride: usize) -> bool {
-    let row_bytes = w * 4;
-    for y in 0..h {
-        let row = &src[y * src_stride..y * src_stride + row_bytes];
-        if row.as_chunks::<4>().0.iter().any(|px| px[3] != 0xFF) {
-            return false;
-        }
-    }
-    true
-}
-
 /// Predict the private copy bytes `prepare_encoder_pixels` / streaming row
 /// encode will allocate so the encode memory-budget gate can reject before
 /// allocating.
@@ -1139,7 +1125,11 @@ fn prepare_encoder_pixels<'a>(
     if !apply_matte_now
         && !force_rgb24
         && use_rgba
-        && (!needs_alpha_fill || all_alpha_opaque_strided(src, w as usize, h as usize, src_stride))
+        && (!needs_alpha_fill
+            || zenpixels::PixelView::new(src, w, h, src_stride, zenpixels::PixelFormat::RGBA8_SRGB)
+                .ok()
+                .map(|v| CompactionReport::measure(&v))
+                .is_some_and(|r| r.requires_alpha() == Some(false)))
     {
         return Ok((
             std::borrow::Cow::Borrowed(src),
@@ -2146,9 +2136,16 @@ impl Encoder for ZenEncoder {
                     && !self.force_rgb24
                     && use_rgba
                     && (!needs_alpha_fill
-                        || all_alpha_opaque_strided(
-                            src_slice, w as usize, h as usize, src_stride,
-                        ))));
+                        || zenpixels::PixelView::new(
+                            src_slice,
+                            w,
+                            h,
+                            src_stride,
+                            zenpixels::PixelFormat::RGBA8_SRGB,
+                        )
+                        .ok()
+                        .map(|v| CompactionReport::measure(&v))
+                        .is_some_and(|r| r.requires_alpha() == Some(false)))));
 
         // Stream directly through zpc RowPlan -> DynRowEncoder whenever:
         // - `prefer_streaming` is enabled (uncompressed PNG, large strip-capable PNGs, or tight budget),

@@ -1,7 +1,6 @@
 use super::internal_prelude::*;
 use crate::graphics::color::WorkingFloatspace;
 use crate::graphics::scaling::ScaleAndRenderParams;
-use crate::graphics::weights::Filter;
 use imageflow_types::ScalingFloatspace;
 use zenpixels::Orientation;
 
@@ -336,7 +335,7 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
             x,
             y,
             w,
-            interpolation_filter: Filter::from(picked_filter),
+            interpolation_filter: picked_filter,
             sharpen_percent_goal: sharpen_percent,
             scale_in_colorspace: match floatspace {
                 ScalingFloatspace::Srgb => WorkingFloatspace::StandardRGB,

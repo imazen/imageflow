@@ -1,7 +1,6 @@
 use super::internal_prelude::*;
 use imageflow_riapi::sizing::{AspectRatio, Layout, LayoutError};
 use imageflow_types::{ConstraintMode, ImageInfo};
-use itertools::Itertools;
 
 pub static COMMAND_STRING: CommandStringDef = CommandStringDef {};
 pub static COMMAND_STRING_POST_TRANSLATE: CommandStringPostTranslateDef =
@@ -249,7 +248,7 @@ impl NodeDef for CommandStringDef {
                     }
                     other => Node::from(other),
                 })
-                .collect_vec();
+                .collect::<Vec<_>>();
 
             ctx.replace_node(ix, translation_nodes);
 

@@ -18,7 +18,6 @@ use crate::codecs::CodecInstanceContainer;
 use crate::codecs::EnabledCodecs;
 use crate::graphics::bitmaps::{Bitmap, BitmapKey, BitmapsContainer};
 use imageflow_types::ImageInfo;
-use itertools::Itertools;
 
 /// Boxed security policy state for per-context trusted policy and per-job active
 /// security scoping. Kept behind `Option<Box<...>>` on [`Context`] so default
@@ -776,7 +775,7 @@ impl Context {
     pub fn get_image_decodes(&mut self) -> Vec<s::DecodeResult> {
         let io_ids = self.io_id_list.borrow().to_vec();
 
-        io_ids
+        let mut results: Vec<_> = io_ids
             .iter()
             .filter_map(|io_id| {
                 if let Ok(info) = self.get_unscaled_rotated_image_info(*io_id) {
@@ -791,8 +790,9 @@ impl Context {
                     None
                 }
             })
-            .sorted_by_key(|r| r.io_id)
-            .collect_vec()
+            .collect();
+        results.sort_by_key(|r| r.io_id);
+        results
     }
 
     pub fn get_scaled_unrotated_image_info(&mut self, io_id: i32) -> Result<s::ImageInfo> {

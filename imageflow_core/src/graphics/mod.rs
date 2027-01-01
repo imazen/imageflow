@@ -4,12 +4,10 @@ pub(crate) mod blend;
 pub mod color;
 pub(crate) mod color_matrix;
 pub(crate) mod copy_rect;
-pub mod flip;
 pub(crate) mod histogram;
 pub mod lut;
 pub(crate) mod rounded_corners;
 pub mod scaling;
-pub mod weights;
 pub mod whitespace;
 
 #[doc(hidden)]
