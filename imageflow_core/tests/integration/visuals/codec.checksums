@@ -37,7 +37,8 @@ tolerance max-delta:1 zensim:99 (dissim 0.01) pixels-changed:1.0%
 ## test_matte_transparent_png shirt_300x300_white_matte
 tolerance zensim:99 (dissim 0.01)
 x rapid-olive-5907234423:sea  x86_64-avx512  @8ca16e2d  superseded
-= jazzy-colt-7f92eef430:sea  x86_64-avx512  @813f25f2  human-verified zen-codecs vs moist-vine-0e11b5f294:sea (zensim:97.5, max-delta:[1,2,1])
+x jazzy-colt-7f92eef430:sea  x86_64-avx512  @813f25f2  superseded
+= near-bee-11d78de9ab:sea  x86_64-avx512  @421252ac  human-verified (zpc exact IEEE sRGB matte vs truncating 16K LUT)
 ~ moist-vine-0e11b5f294:sea  x86_64-avx512  @b2fa14d8  c-codecs human-verified vs rapid-olive-5907234423:sea (zensim:97.9, max-delta:[1,1,1])
 
 ## test_transparent_png_to_jpeg_constrain 300x300_mozjpeg

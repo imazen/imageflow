@@ -1190,6 +1190,10 @@ fn test_abi_side_by_side_vs_v2_3_1_rc01() {
     //   `l2_cmd_watermark_stacked_image_and_canvas_on_pad`,
     //   `l2_cmd_watermark_canvas_pct_distort_and_min_skip`,
     //   `l4_rand_dag_003`, `l4_rand_dag_083`, `l4_rand_dag_161`.
+    // - `l6_libpng_png24_matte_orange_alpha`: 1-LSB rounding accuracy improvement
+    //   (`max_ch=[0,1,1,0]`, 66/6144 px = 1.07%, `ssim2=98.28`) from exact IEC 61966-2-1 sRGB
+    //   transfer + round-to-nearest in `zenpixels-convert::RowPlan` vs `v2.3.1-rc01`'s truncating
+    //   16K `linear_to_srgb_lut`.
     let policy = dyn_abi::ParityPolicy {
         strict_zero_lsb: false,
         expected_baseline_failures: &["l2_cmd_animated_gif_with_watermark"],
@@ -1209,6 +1213,7 @@ fn test_abi_side_by_side_vs_v2_3_1_rc01() {
             "l4_rand_dag_161",
             "l4_rand_dag_171",
             "l4_rand_cmd_136",
+            "l6_libpng_png24_matte_orange_alpha",
         ],
         max_allowed_vis_delta: 20,
         allow_head_only_formats: true,

@@ -5,7 +5,8 @@
 
 ## encoder_matrix l6_auto_good_jpeg_only_alpha_matte
 tolerance off-by-one
-= petty-arc-fb6b964a90:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 950B enc:bbb7172f012bee1e) vs src:enc_alpha (s2:-288.32 zs:-115.18 d:255)
+x petty-arc-fb6b964a90:xxh3  x86_64-avx512  @ff289211  superseded
+= high-mouse-698d3c0903:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 951B enc:f73f2dd90b82a5c6) vs src:enc_alpha (s2:-288.35 zs:-115.15 d:255)
 
 ## encoder_matrix l6_auto_good_modern_dpr2_photo
 tolerance off-by-one
@@ -130,7 +131,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_format_avif_matte_alpha
 tolerance off-by-one
-= acid-jar-dd29c46541:xxh3  x86_64-avx512  @ff289211  human-verified (avif 652B enc:758203191fb66daa) vs src:enc_alpha (s2:-73.71 zs:-289.06 d:255)
+x acid-jar-dd29c46541:xxh3  x86_64-avx512  @ff289211  superseded
+= final-rust-5b29ae4898:xxh3  x86_64-avx512  @421252ac  human-verified (avif 651B enc:ff9795df273e3209) vs src:enc_alpha (s2:-73.88 zs:-288.97 d:255)
 
 ## encoder_matrix l6_format_avif_qp_good_alpha
 tolerance off-by-one
@@ -194,7 +196,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_format_jpeg_qp_high_alpha_matte
 tolerance off-by-one
-= lofty-spire-bb304d01dc:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1248B enc:040f2a95d07acec0) vs src:enc_alpha (s2:-65.13 zs:-264.71 d:255)
+x lofty-spire-bb304d01dc:xxh3  x86_64-avx512  @ff289211  superseded
+= slim-jade-0e21a7a974:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1247B enc:097fc3ec252d39a3) vs src:enc_alpha (s2:-65.15 zs:-264.75 d:255)
 
 ## encoder_matrix l6_format_jpeg_qp_low_photo
 tolerance off-by-one
@@ -359,7 +362,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_libjpeg_turbo_default_alpha
 tolerance off-by-one
-= grown-gem-f2922dcc57:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1173B enc:bb2c463425128332) vs src:enc_alpha (s2:-331.46 zs:-143.08 d:255)
+x grown-gem-f2922dcc57:xxh3  x86_64-avx512  @ff289211  superseded
+= chief-gem-9d1cfaa1ee:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1171B enc:75e004cf7623ae7a) vs src:enc_alpha (s2:-331.46 zs:-143.07 d:255)
 
 ## encoder_matrix l6_libjpeg_turbo_default_photo
 tolerance off-by-one
@@ -371,7 +375,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_libjpeg_turbo_q100_base_huff_alpha
 tolerance off-by-one
-= fizzy-flow-d7c4cfba8d:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2511B enc:bf98ebd74c790e80) vs src:enc_alpha (s2:-328.58 zs:-142.54 d:255)
+x fizzy-flow-d7c4cfba8d:xxh3  x86_64-avx512  @ff289211  superseded
+= husky-jar-72b42e9813:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 2508B enc:c167c03d86ee2313) vs src:enc_alpha (s2:-328.60 zs:-142.52 d:255)
 
 ## encoder_matrix l6_libjpeg_turbo_q100_base_huff_photo
 tolerance off-by-one
@@ -395,7 +400,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_libjpeg_turbo_q75_base_huff_alpha
 tolerance off-by-one
-= grown-gem-f2922dcc57:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 801B enc:9b376fd7dcbff8a0) vs src:enc_alpha (s2:-331.46 zs:-143.08 d:255)
+x grown-gem-f2922dcc57:xxh3  x86_64-avx512  @ff289211  superseded
+= chief-gem-9d1cfaa1ee:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 798B enc:5b0a1af391bd71b4) vs src:enc_alpha (s2:-331.46 zs:-143.07 d:255)
 
 ## encoder_matrix l6_libjpeg_turbo_q75_base_huff_photo
 tolerance off-by-one
@@ -407,7 +413,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_libjpeg_turbo_q85_matte_magenta_alpha
 tolerance off-by-one
-= easy-shore-9cb326fab9:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1440B enc:986bcd1cecfdf31c) vs src:enc_alpha (s2:-91.58 zs:-153.69 d:255)
+x easy-shore-9cb326fab9:xxh3  x86_64-avx512  @ff289211  superseded
+= fit-slate-2437030b2c:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1440B enc:6451b1343ca88ead) vs src:enc_alpha (s2:-91.57 zs:-153.76 d:255)
 
 ## encoder_matrix l6_libjpeg_turbo_q85_matte_magenta_photo
 tolerance off-by-one
@@ -419,7 +426,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_libjpeg_turbo_q90_prog_huff_alpha
 tolerance off-by-one
-= ivory-oak-784b3d6d34:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1300B enc:5c52d3224359c106) vs src:enc_alpha (s2:-329.98 zs:-142.57 d:255)
+x ivory-oak-784b3d6d34:xxh3  x86_64-avx512  @ff289211  superseded
+= cute-slate-d492a2346e:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1298B enc:85deabda27fd4a1a) vs src:enc_alpha (s2:-329.97 zs:-142.56 d:255)
 
 ## encoder_matrix l6_libjpeg_turbo_q90_prog_huff_gray
 tolerance off-by-one
@@ -447,7 +455,8 @@ tolerance identical
 
 ## encoder_matrix l6_libpng_png24_matte_orange_alpha
 tolerance identical
-= neat-cod-36cb19f151:xxh3  x86_64-avx512  @ff289211  human-verified (png 1649B enc:e280031a2b5b6220) vs src:enc_alpha (s2:-128.24 zs:-95.80 d:255)
+x neat-cod-36cb19f151:xxh3  x86_64-avx512  @ff289211  superseded
+= brute-hoof-4065108ba4:xxh3  x86_64-avx512  @421252ac  human-verified (png 1644B enc:cbb5228145d1672c) vs src:enc_alpha (s2:-128.23 zs:-95.81 d:255)
 
 ## encoder_matrix l6_libpng_png24_matte_orange_photo
 tolerance identical
@@ -559,7 +568,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_mozjpeg_q40_base_alpha
 tolerance off-by-one
-= pale-onyx-589c17e015:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 672B enc:eca175b325a44a15) vs src:enc_alpha (s2:-333.52 zs:-144.77 d:255)
+x pale-onyx-589c17e015:xxh3  x86_64-avx512  @ff289211  superseded
+= ionic-hull-79477bc65e:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 673B enc:bc6912b7d33f579b) vs src:enc_alpha (s2:-333.52 zs:-144.75 d:255)
 
 ## encoder_matrix l6_mozjpeg_q40_base_photo
 tolerance off-by-one
@@ -571,7 +581,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_mozjpeg_q80_prog_alpha
 tolerance off-by-one
-= silly-moss-c224ef3426:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1047B enc:2c86b9301f5a3cfb) vs src:enc_alpha (s2:-330.99 zs:-142.80 d:255)
+x silly-moss-c224ef3426:xxh3  x86_64-avx512  @ff289211  superseded
+= fiery-vine-6c6a5ac489:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1048B enc:a040436dff4f4f3c) vs src:enc_alpha (s2:-330.99 zs:-142.79 d:255)
 
 ## encoder_matrix l6_mozjpeg_q80_prog_gray
 tolerance off-by-one
@@ -587,7 +598,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_mozjpeg_q85_matte_navy_alpha
 tolerance off-by-one
-= rapid-ape-d5c776bc54:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1152B enc:af77bd0171148b37) vs src:enc_alpha (s2:-93.11 zs:-309.38 d:255)
+x rapid-ape-d5c776bc54:xxh3  x86_64-avx512  @ff289211  superseded
+= fizzy-arc-c075e21c74:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1152B enc:cbc1c3a5896cfb3f) vs src:enc_alpha (s2:-93.11 zs:-309.30 d:255)
 
 ## encoder_matrix l6_mozjpeg_q85_matte_navy_photo
 tolerance off-by-one
@@ -599,7 +611,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_mozjpeg_q95_prog_alpha
 tolerance off-by-one
-= early-owl-f8412ef10a:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1532B enc:391931253d7ac6e4) vs src:enc_alpha (s2:-329.62 zs:-142.57 d:255)
+x early-owl-f8412ef10a:xxh3  x86_64-avx512  @ff289211  superseded
+= near-trout-673a6ad7ca:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 1530B enc:4b656349878dbd6d) vs src:enc_alpha (s2:-329.62 zs:-142.58 d:255)
 
 ## encoder_matrix l6_mozjpeg_q95_prog_photo
 tolerance off-by-one
