@@ -74,7 +74,11 @@ zenpixels = { version = "0.6.0", default-features = false }
 zenpixels-convert = { version = "0.6.3", default-features = false, features = ["std", "fast-transpose", "fast", "cms-lcms", "hdr-transfers", "bt2446a"] }
 zenpng = { version = "0.2.1", optional = true }
 zenjxl = { version = "0.3.0", features = ["zencodec"], optional = true }
-zenbitmaps = { version = "0.2.0", features = ["bmp", "zencodec"], optional = true }
+# Temporary pin to imazen/zenbitmaps#108 (`0.3.0` ICO support with `ico = ["dib-png"]`).
+zenbitmaps = { git = "https://github.com/imazen/zenbitmaps.git", rev = "74bbd10bde8d2707afcbc04c0e8d308cc8bb7a21", default-features = false, features = ["std", "bmp", "convert"], optional = true }
+# JPEG-in-TIFF (`jpeg` feature) waits for `zenjpeg 0.10.0` + `imazen/zentiff#30`.
+zentiff = { git = "https://github.com/imazen/zentiff.git", rev = "8dbf117acbfdc8a9f05c3cdde5feb65f11009343", default-features = false, features = ["deflate", "lzw", "fax", "zencodec", "collections", "_palette"], optional = true }
+zenraw = { version = "0.4.0", default-features = false, features = ["std", "deflate", "zencodec"], optional = true }
 mozjpeg-rs = { version = "0.10.0", optional = true, default-features = false, features = ["fast-yuv", "simd", "zencodec"] }
 
 # --- Pure safe-Rust neural smart cropping (zensally + zensally-micro) ---
@@ -109,6 +113,12 @@ zensr = ["dep:zensr", "zenjpeg?/fast-restoration", "zenjpeg?/smart-restoration"]
 bmp = ["dep:rayon", "dep:zenbitmaps"]
 # Pure safe-Rust GIF decoding/encoding via zengif + the zencodec bridge.
 gif = ["dep:rayon", "dep:zengif"]
+# Opt-in Pure safe-Rust TIFF (incl. multi-page & BigTIFF) decoding via zentiff.
+tiff = ["dep:rayon", "dep:zentiff"]
+# Opt-in Pure safe-Rust ICO decoding via zenbitmaps.
+ico = ["dep:rayon", "dep:zenbitmaps", "zenbitmaps?/ico"]
+# Opt-in Pure safe-Rust DNG & Camera RAW (CR2, NEF, ARW, ORF, RAF, RW2, PEF, RWL, MOS) decoding via zenraw.
+raw = ["dep:rayon", "dep:zenraw"]
 # Pure safe-Rust codecs: zenjpeg, zenpng+zenquant, zenwebp, zengif, zenavif, zenjxl, mozjpeg-rs (no C deps)
 zen-codecs = [
     "bmp",

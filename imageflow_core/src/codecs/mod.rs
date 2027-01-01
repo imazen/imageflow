@@ -49,8 +49,8 @@ pub(crate) mod cms;
 pub(crate) mod source_profile;
 
 // Zen codec adapters (zencodec dyn dispatch). The decoder bridge is also
-// needed by `bmp` and `gif` (both implied by `zen-codecs`).
-#[cfg(any(feature = "bmp", feature = "gif"))]
+// needed by `bmp`, `gif`, `tiff`, `ico`, and `raw`.
+#[cfg(any(feature = "bmp", feature = "gif", feature = "tiff", feature = "ico", feature = "raw"))]
 pub(crate) mod zen_decoder;
 #[cfg(any(feature = "zen-codecs", feature = "gif"))]
 pub(crate) mod zen_encoder;
@@ -114,6 +114,17 @@ pub const RECOMMENDED_PEEK_BYTES: usize = zc::ImageFormat::RECOMMENDED_PROBE_BYT
 /// compatible brands; DNG before RAW before TIFF via overflow-checked IFD0
 /// scanning).
 pub fn detect_format(bytes: &[u8]) -> Option<zc::ImageFormat> {
+    if capabilities::is_bigtiff_header(bytes) {
+        return Some(zc::ImageFormat::Tiff);
+    }
+    if bytes.len() >= 4
+        && bytes[0] == b'I'
+        && bytes[1] == b'I'
+        && bytes[2] == b'R'
+        && bytes[3] == b'S'
+    {
+        return Some(zc::ImageFormat::Raw);
+    }
     zc::ImageFormatRegistry::common().detect(bytes)
 }
 
@@ -185,7 +196,22 @@ pub enum NamedDecoders {
     ZenJxlDecoder,
     #[cfg(feature = "bmp")]
     ZenBmpDecoder,
-    #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+    #[cfg(feature = "tiff")]
+    ZenTiffDecoder,
+    #[cfg(feature = "ico")]
+    ZenIcoDecoder,
+    #[cfg(feature = "raw")]
+    ZenDngDecoder,
+    #[cfg(feature = "raw")]
+    ZenRawDecoder,
+    #[cfg(not(any(
+        feature = "zen-codecs",
+        feature = "bmp",
+        feature = "gif",
+        feature = "tiff",
+        feature = "ico",
+        feature = "raw"
+    )))]
     #[doc(hidden)]
     None,
 }
@@ -205,7 +231,44 @@ impl Default for NamedDecoders {
         {
             NamedDecoders::ZenBmpDecoder
         }
-        #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            not(feature = "gif"),
+            not(feature = "bmp"),
+            feature = "tiff"
+        ))]
+        {
+            NamedDecoders::ZenTiffDecoder
+        }
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            not(feature = "gif"),
+            not(feature = "bmp"),
+            not(feature = "tiff"),
+            feature = "ico"
+        ))]
+        {
+            NamedDecoders::ZenIcoDecoder
+        }
+        #[cfg(all(
+            not(feature = "zen-codecs"),
+            not(feature = "gif"),
+            not(feature = "bmp"),
+            not(feature = "tiff"),
+            not(feature = "ico"),
+            feature = "raw"
+        ))]
+        {
+            NamedDecoders::ZenDngDecoder
+        }
+        #[cfg(not(any(
+            feature = "zen-codecs",
+            feature = "bmp",
+            feature = "gif",
+            feature = "tiff",
+            feature = "ico",
+            feature = "raw"
+        )))]
         {
             NamedDecoders::None
         }
@@ -230,7 +293,22 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => zc::ImageFormat::Jxl,
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => zc::ImageFormat::Bmp,
-            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+            #[cfg(feature = "tiff")]
+            NamedDecoders::ZenTiffDecoder => zc::ImageFormat::Tiff,
+            #[cfg(feature = "ico")]
+            NamedDecoders::ZenIcoDecoder => zc::ImageFormat::Ico,
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenDngDecoder => zc::ImageFormat::Dng,
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenRawDecoder => zc::ImageFormat::Raw,
+            #[cfg(not(any(
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif",
+                feature = "tiff",
+                feature = "ico",
+                feature = "raw"
+            )))]
             NamedDecoders::None => zc::ImageFormat::Unknown,
         }
     }
@@ -257,7 +335,22 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => "jxl",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "bmp",
-            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+            #[cfg(feature = "tiff")]
+            NamedDecoders::ZenTiffDecoder => "tiff",
+            #[cfg(feature = "ico")]
+            NamedDecoders::ZenIcoDecoder => "ico",
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenDngDecoder => "dng",
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenRawDecoder => "raw",
+            #[cfg(not(any(
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif",
+                feature = "tiff",
+                feature = "ico",
+                feature = "raw"
+            )))]
             NamedDecoders::None => "none",
         }
     }
@@ -279,7 +372,20 @@ impl NamedDecoders {
             NamedDecoders::ZenJxlDecoder => "zenjxl",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zenbitmaps",
-            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+            #[cfg(feature = "tiff")]
+            NamedDecoders::ZenTiffDecoder => "zentiff",
+            #[cfg(feature = "ico")]
+            NamedDecoders::ZenIcoDecoder => "zenbitmaps",
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenDngDecoder | NamedDecoders::ZenRawDecoder => "zenraw",
+            #[cfg(not(any(
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif",
+                feature = "tiff",
+                feature = "ico",
+                feature = "raw"
+            )))]
             NamedDecoders::None => "none",
         }
     }
@@ -297,7 +403,20 @@ impl NamedDecoders {
             NamedDecoders::ZenGifDecoder => "zen",
             #[cfg(feature = "bmp")]
             NamedDecoders::ZenBmpDecoder => "zen",
-            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+            #[cfg(feature = "tiff")]
+            NamedDecoders::ZenTiffDecoder => "zen",
+            #[cfg(feature = "ico")]
+            NamedDecoders::ZenIcoDecoder => "zen",
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenDngDecoder | NamedDecoders::ZenRawDecoder => "zen",
+            #[cfg(not(any(
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif",
+                feature = "tiff",
+                feature = "ico",
+                feature = "raw"
+            )))]
             NamedDecoders::None => "none",
         }
     }
@@ -333,7 +452,30 @@ impl NamedDecoders {
             NamedDecoders::ZenBmpDecoder => {
                 Ok(Box::new(zen_decoder::ZenDecoder::create_bmp(c, io, io_id)?))
             }
-            #[cfg(not(any(feature = "zen-codecs", feature = "bmp", feature = "gif")))]
+            #[cfg(feature = "tiff")]
+            NamedDecoders::ZenTiffDecoder => {
+                Ok(Box::new(zen_decoder::ZenDecoder::create_tiff(c, io, io_id)?))
+            }
+            #[cfg(feature = "ico")]
+            NamedDecoders::ZenIcoDecoder => {
+                Ok(Box::new(zen_decoder::ZenDecoder::create_ico(c, io, io_id)?))
+            }
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenDngDecoder => {
+                Ok(Box::new(zen_decoder::ZenDecoder::create_dng(c, io, io_id)?))
+            }
+            #[cfg(feature = "raw")]
+            NamedDecoders::ZenRawDecoder => {
+                Ok(Box::new(zen_decoder::ZenDecoder::create_raw(c, io, io_id)?))
+            }
+            #[cfg(not(any(
+                feature = "zen-codecs",
+                feature = "bmp",
+                feature = "gif",
+                feature = "tiff",
+                feature = "ico",
+                feature = "raw"
+            )))]
             NamedDecoders::None => {
                 let _ = (io, io_id);
                 Err(nerror!(ErrorKind::NoEnabledDecoderFound, "No decoders compiled in"))
@@ -642,6 +784,14 @@ impl Default for EnabledCodecs {
                 NamedDecoders::ZenJxlDecoder,
                 #[cfg(feature = "bmp")]
                 NamedDecoders::ZenBmpDecoder,
+                #[cfg(feature = "tiff")]
+                NamedDecoders::ZenTiffDecoder,
+                #[cfg(feature = "ico")]
+                NamedDecoders::ZenIcoDecoder,
+                #[cfg(feature = "raw")]
+                NamedDecoders::ZenDngDecoder,
+                #[cfg(feature = "raw")]
+                NamedDecoders::ZenRawDecoder,
             ]
             .into_iter()
             .collect(),
@@ -901,7 +1051,19 @@ impl CodecInstanceContainer {
             let chosen = if let Some(all) = io.try_peek_all() {
                 let fast = &all[..all.len().min(FAST_PEEK_BYTES)];
                 match capabilities::sniff_format_tiered(fast, disambiguate, allow_svg, allow_tga) {
-                    capabilities::SniffOutcome::Detected(fmt) => {
+                    capabilities::SniffOutcome::Detected(mut fmt) => {
+                        if disambiguate
+                            && fmt == zc::ImageFormat::Tiff
+                            && let Some((be, off)) = capabilities::tiff_ifd0_offset(fast)
+                            && off >= fast.len() as u64
+                            && let Ok(off_usize) = usize::try_from(off)
+                            && off_usize < all.len()
+                        {
+                            let end = off_usize
+                                .saturating_add(capabilities::DEEP_TIFF_SNIFF_BYTES)
+                                .min(all.len());
+                            fmt = capabilities::sniff_tiff_ifd0_entries(be, &all[off_usize..end]);
+                        }
                         effective_codecs.find_decoder_for_format(fmt, restrictions)
                     }
                     capabilities::SniffOutcome::NeedsMoreBytes { recommended_bytes, .. } => {
@@ -925,7 +1087,25 @@ impl CodecInstanceContainer {
                             allow_tga,
                         );
                         let res = match outcome {
-                            capabilities::SniffOutcome::Detected(fmt) => {
+                            capabilities::SniffOutcome::Detected(mut fmt) => {
+                                if disambiguate
+                                    && fmt == zc::ImageFormat::Tiff
+                                    && let Some((be, off)) =
+                                        capabilities::tiff_ifd0_offset(&fast_buf[..n])
+                                    && off >= n as u64
+                                    && io.seek(io::SeekFrom::Start(off)).is_ok()
+                                {
+                                    let mut ifd_buf =
+                                        vec![0u8; capabilities::DEEP_TIFF_SNIFF_BYTES];
+                                    if let Ok(m) = io.read_maximally(&mut ifd_buf)
+                                        && m >= 2
+                                    {
+                                        fmt = capabilities::sniff_tiff_ifd0_entries(
+                                            be,
+                                            &ifd_buf[..m],
+                                        );
+                                    }
+                                }
                                 effective_codecs.find_decoder_for_format(fmt, restrictions)
                             }
                             capabilities::SniffOutcome::NeedsMoreBytes {
@@ -1427,6 +1607,36 @@ mod enabled_codecs_size_tests {
         assert_eq!(detect_format(&[0xFF, 0x0A]), Some(zc::ImageFormat::Jxl));
         assert_eq!(detect_format(b"RIFF\x00\x00\x00\x00WEB"), None);
         assert_eq!(detect_format(b"RIFF\x00\x00\x00\x00WEBP"), Some(zc::ImageFormat::WebP));
+    }
+
+    #[cfg(all(feature = "tiff", feature = "raw"))]
+    #[test]
+    fn tiff_and_raw_enable_two_tier_disambiguation_and_route_distinctly() {
+        let codecs = EnabledCodecs::default();
+        assert!(codecs.needs_tiff_variant_disambiguation());
+        let make_ifd0 = |tags: &[u16]| {
+            let mut buf = vec![0u8; 8 + 2 + tags.len() * 12 + 4];
+            buf[0..4].copy_from_slice(&[b'I', b'I', 42, 0]);
+            buf[4..8].copy_from_slice(&8u32.to_le_bytes());
+            buf[8..10].copy_from_slice(&(tags.len() as u16).to_le_bytes());
+            for (i, &tag) in tags.iter().enumerate() {
+                let e = 10 + i * 12;
+                buf[e..e + 2].copy_from_slice(&tag.to_le_bytes());
+            }
+            buf
+        };
+        assert_eq!(
+            codecs.find_decoder_for_magic_bytes(&make_ifd0(&[0x0100, 0x0101])).unwrap(),
+            NamedDecoders::ZenTiffDecoder
+        );
+        assert_eq!(
+            codecs.find_decoder_for_magic_bytes(&make_ifd0(&[0x0100, 0x014A, 0xC612])).unwrap(),
+            NamedDecoders::ZenDngDecoder
+        );
+        assert_eq!(
+            codecs.find_decoder_for_magic_bytes(&make_ifd0(&[0x0100, 0x014A])).unwrap(),
+            NamedDecoders::ZenRawDecoder
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod c_zen_parity;
 mod cms_diagnostic;
 mod color_conversion;
 mod encoders;
+mod extra_formats;
 #[cfg(feature = "zen-codecs")]
 mod graph_corpus;
 #[cfg(feature = "zen-codecs")]

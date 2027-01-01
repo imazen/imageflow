@@ -100,11 +100,11 @@ You also may find that `imageflow_tool` is quite fast enough for your needs.
 
 ### Key capabilities (ABI 3.3 / Pure safe-Rust)
 
-* **Pure safe-Rust codec stack (zero C/C++ dependencies):** JPEG (`zenjpeg` + `mozjpeg-rs`), PNG (`zenpng` + `zenquant`), WebP (`zenwebp`), GIF (`zengif`), AVIF (`zenavif`), JPEG XL (`zenjxl`), and BMP (`zenbitmaps`). Build with `--no-default-features --features zen-codecs,smart-crop,zensr,forbid-unsafe` to keep `#![forbid(unsafe_code)]` active across every non-FFI workspace crate.
+* **Pure safe-Rust codec stack (zero C/C++ dependencies):** JPEG (`zenjpeg` + `mozjpeg-rs`), PNG (`zenpng` + `zenquant`), WebP (`zenwebp`), GIF (`zengif`), AVIF (`zenavif`), JPEG XL (`zenjxl`), and BMP (`zenbitmaps`). Optional opt-in (default-off) Pure safe-Rust Zen decoders add TIFF/BigTIFF (`tiff` via `zentiff`, including multi-page `page=`/`frame=`; JPEG-compressed TIFF awaits `zenjpeg 0.10.0`), ICO (`ico` via `zenbitmaps`), and DNG/Camera RAW (`raw` via `zenraw`; HEIC is excluded). Build with `--no-default-features --features zen-codecs,smart-crop,zensr,forbid-unsafe` (plus optional `tiff,ico,raw`) to keep `#![forbid(unsafe_code)]` active across every non-FFI workspace crate.
 * **HDR CICP tone mapping:** 10/12/16-bit and float PQ (CICP transfer 16) and HLG (transfer 18) inputs (PNG, AVIF, JXL) decode at native precision and tone-map to SDR sRGB via ITU-R BT.2446A and OKLch soft gamut compression (`zenpixels-convert`).
 * **Smart cropping (`smart-crop` feature, default on):** Pure safe-Rust saliency, person segmentation, YuNet face detection, and manual focus regions via `zensally` + `zensally-micro`, exposed through `Node::SmartCrop` and ImageResizer `CropAround`/`Faces` querystring keys (`c.focus`, `c.salientareas`, `c.zoom`, `c.finalmode`).
 * **Neural ×4 super-resolution & JPEG artifact restoration (`zensr` feature, default on):** Pure safe-Rust CPU ×4 super-resolution via `up.filter=sr` (`Filter::SuperRes`, gated by `max_sr_input_megapixels`, default 2.0 MP) and opt-in JPEG artifact removal via `jpeg.restore=fast|smart` (`DecoderCommand::RestoreJpeg`).
-* **Cargo features:** `zen-codecs` (default), `smart-crop` (default), `zensr` (default), `moxcms` (optional alternative pure-Rust CMS backend alongside default `lcms`), `forbid-unsafe`, `schema-export`, `json-schema`.
+* **Cargo features:** `zen-codecs` (default), `smart-crop` (default), `zensr` (default), opt-in decoders `tiff`, `ico`, and `raw` (all default off), `moxcms` (optional alternative pure-Rust CMS backend alongside default `lcms`), `forbid-unsafe`, `schema-export`, `json-schema`.
 
 # Building from Source
 

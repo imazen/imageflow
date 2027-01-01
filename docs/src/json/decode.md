@@ -97,7 +97,15 @@ Requires the default-on `zensr` feature and respects `ExecutionSecurity.allow_jp
 }
 ```
 
-### Orientation & Animation Frame Selection
+### Orientation & Multi-Frame / Multi-Page Selection
 
-* `"ignore_exif_orientation"` — disable automatic EXIF/container orientation correction during decode.
-* `{ "select_frame": 2 }` — decode a specific 0-based frame from an animated input.
+* `"ignore_exif_orientation"` — disable automatic EXIF/container orientation correction during decode (applies to JPEG, PNG, WebP, AVIF, JXL, and opt-in TIFF/DNG/RAW).
+* `{ "select_frame": 2 }` — decode a specific 0-based frame from an animated input (GIF, animated WebP/AVIF), a specific 0-based page from a multi-page TIFF (when compiled with `tiff`), or a specific 0-based icon entry from a multi-size ICO (when compiled with `ico`; default picks the largest area / highest bit depth). Out-of-range indices fail with HTTP 400 (`InvalidArgument`).
+
+### Opt-in Decode Formats (`tiff`, `ico`, `raw`)
+
+When enabled at compile time (all default off):
+
+* **`tiff` (`zentiff`):** Single-page and multi-page TIFF plus BigTIFF (uncompressed, LZW, Deflate, PackBits, Fax, palette, 8/12/16-bit and float; JPEG-compressed TIFF awaits `zenjpeg 0.10.0`).
+* **`ico` (`zenbitmaps`):** `.ico` containers containing PNG or 1/4/8/16/24/32-bpp DIB entries with 1-bpp AND-mask alpha compositing.
+* **`raw` (`zenraw`):** Adobe DNG and Camera RAW formats (CR2, NEF, ARW, ORF, RAF, RW2, PEF, RWL, MOS), exposed as separate `"dng"` and `"raw"` formats for independent policy control.

@@ -96,7 +96,14 @@ static FALLBACK_CMYK_PROFILE: &[u8] = include_bytes!("cmyk.icc");
 fn has_exif_orientation(fmt: ZenFormat) -> bool {
     matches!(
         fmt,
-        ZenFormat::Jpeg | ZenFormat::Jxl | ZenFormat::WebP | ZenFormat::Png | ZenFormat::Avif
+        ZenFormat::Jpeg
+            | ZenFormat::Jxl
+            | ZenFormat::WebP
+            | ZenFormat::Png
+            | ZenFormat::Avif
+            | ZenFormat::Tiff
+            | ZenFormat::Dng
+            | ZenFormat::Raw
     )
 }
 
@@ -132,7 +139,10 @@ fn always_use_frame_decoder(fmt: ZenFormat) -> bool {
 /// TODO: investigate push_decoder_direct failures and switch JPEG to
 /// push_decode for zero-copy bitmap writes.
 fn prefers_buffered_decode(fmt: ZenFormat) -> bool {
-    matches!(fmt, ZenFormat::Jpeg)
+    matches!(
+        fmt,
+        ZenFormat::Jpeg | ZenFormat::Tiff | ZenFormat::Ico | ZenFormat::Dng | ZenFormat::Raw
+    )
 }
 
 /// Unified decoder for all zen codec formats.
@@ -178,6 +188,14 @@ pub struct ZenDecoder {
 
 /// Map imageflow `ExecutionSecurity` decode caps → zencodec `ResourceLimits`
 /// for decode jobs. Returns `None` when no decode-relevant limit is configured.
+///
+/// Dimension/megapixel caps (`max_decode_size` / `max_frame_size`) set
+/// `max_pixels`, `max_width`, and `max_height` only — NOT `max_memory_bytes`.
+/// Codec working-set RAM caps come from `MemBudgetPolicy::byte_ceiling()`
+/// (applied in `ZenDecoder::read_frame`) and each codec's own safe default
+/// (`zenraw`'s 1 GiB default, `zentiff`'s `DEFAULT_MAX_MEMORY`), so
+/// high-working-set decoders (f32 RAW development, 16-bit/f32 TIFF, HDR) are
+/// not falsely rejected at 4 B/px.
 pub(crate) fn decode_limits_from_security(
     security: &imageflow_types::ExecutionSecurity,
 ) -> Option<zc::ResourceLimits> {
@@ -194,7 +212,6 @@ pub(crate) fn decode_limits_from_security(
     if let Some(f) = frame {
         let max_pixels = (f.megapixels as f64 * 1_000_000.0) as u64;
         limits.max_pixels = Some(max_pixels);
-        limits.max_memory_bytes = Some(max_pixels.saturating_mul(4));
         limits.max_width = Some(f.w);
         limits.max_height = Some(f.h);
     }
@@ -420,6 +437,34 @@ impl ZenDecoder {
         Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Bmp))
     }
 
+    #[cfg(feature = "ico")]
+    pub fn create_ico(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
+        let config = zenbitmaps::IcoDecoderConfig::new();
+        Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Ico))
+    }
+
+    #[cfg(feature = "tiff")]
+    pub fn create_tiff(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
+        let config = zentiff::codec::TiffDecoderCodecConfig::new();
+        Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Tiff))
+    }
+
+    #[cfg(feature = "raw")]
+    pub fn create_dng(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
+        let config = zenraw::RawDecoderConfig::from_config(
+            zenraw::RawDecodeConfig::new().with_output(zenraw::OutputMode::DevelopU8),
+        );
+        Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Dng))
+    }
+
+    #[cfg(feature = "raw")]
+    pub fn create_raw(c: &Context, io: IoProxy, _io_id: i32) -> Result<Self> {
+        let config = zenraw::RawDecoderConfig::from_config(
+            zenraw::RawDecodeConfig::new().with_output(zenraw::OutputMode::DevelopU8),
+        );
+        Ok(Self::new_zencodec(c, Box::new(config), io, ZenFormat::Raw))
+    }
+
     fn decode_error_kind(&self) -> ErrorKind {
         match self.format {
             ZenFormat::Gif => ErrorKind::GifDecodingError,
@@ -590,6 +635,32 @@ impl ZenDecoder {
         return_if_cancelled!(c);
         self.ensure_data_available(c)?;
         if self.cached_info.is_none() {
+            #[cfg(feature = "tiff")]
+            if self.format == ZenFormat::Tiff
+                && let Some(target) = self.target_frame
+            {
+                let data = self.data_slice();
+                let info = probe_tiff_page_info(data, target, c)?;
+                self.cached_info = Some(info);
+                return Ok(());
+            }
+            #[cfg(feature = "ico")]
+            if self.format == ZenFormat::Ico
+                && let Some(target) = self.target_frame
+            {
+                let data = self.data_slice();
+                let ico = zenbitmaps::ico::Ico::parse(data)
+                    .map_err(|e| map_codec_error(ErrorKind::ImageDecodingError, "ico parse", &e))?;
+                let count = u32::from(ico.entry_count());
+                if target >= count {
+                    return Err(nerror!(
+                        ErrorKind::InvalidArgument,
+                        "Requested frame {} out of range (image has {} frames)",
+                        target,
+                        count
+                    ));
+                }
+            }
             let data = self.data_slice();
             let mut job = self.config.dyn_job();
             if let Some(limits) = decode_limits_from_security(c.current_security()) {
@@ -1032,6 +1103,10 @@ impl ZenDecoder {
             ZenFormat::Png => true,
             #[cfg(feature = "bmp")]
             ZenFormat::Bmp => true,
+            #[cfg(feature = "ico")]
+            ZenFormat::Ico => true,
+            #[cfg(feature = "tiff")]
+            ZenFormat::Tiff => true,
             #[cfg(feature = "zen-codecs")]
             ZenFormat::WebP => webp_is_lossless(self.data_slice()),
             _ => false,
@@ -1111,7 +1186,26 @@ impl Decoder for ZenDecoder {
                 self.ignore_exif_orientation = true;
             }
             s::DecoderCommand::SelectFrame(frame) => {
-                self.target_frame = Some(frame.max(0) as u32);
+                let next = Some(frame.max(0) as u32);
+                if self.target_frame != next {
+                    self.target_frame = next;
+                    #[cfg(feature = "tiff")]
+                    if self.format == ZenFormat::Tiff {
+                        self.cached_info = None;
+                    }
+                    #[cfg(feature = "ico")]
+                    if self.format == ZenFormat::Ico {
+                        self.cached_info = None;
+                        if let Some(target) = next
+                            && let Ok(idx) = u16::try_from(target)
+                        {
+                            self.config = Box::new(
+                                zenbitmaps::IcoDecoderConfig::new()
+                                    .with_selection(zenbitmaps::IcoEntrySelection::Index(idx)),
+                            );
+                        }
+                    }
+                }
             }
             s::DecoderCommand::RestoreJpeg(mode) => {
                 self.jpeg_restoration = Some(mode);
@@ -1181,7 +1275,10 @@ impl Decoder for ZenDecoder {
         let is_animated = matches!(info.sequence, zc::ImageSequence::Animation { .. });
         if let Some(t) = self.target_frame {
             match info.sequence {
-                zc::ImageSequence::Animation { frame_count: Some(fc), .. } if t >= fc => {
+                zc::ImageSequence::Animation { frame_count: Some(fc), .. }
+                | zc::ImageSequence::Multi { image_count: Some(fc), .. }
+                    if t >= fc =>
+                {
                     return Err(nerror!(
                         ErrorKind::InvalidArgument,
                         "Requested frame {} out of range (image has {} frames)",
@@ -1198,6 +1295,43 @@ impl Decoder for ZenDecoder {
                 }
                 _ => {}
             }
+        }
+
+        // Multi-page TIFF selection path: use zentiff::collection::TiffCollectionFactory
+        // when SelectFrame was requested so any IFD page can be decoded cleanly.
+        #[cfg(feature = "tiff")]
+        if self.format == ZenFormat::Tiff
+            && let Some(target) = self.target_frame
+        {
+            let w = info.width;
+            let h = info.height;
+            let frame_px = u64::from(w).saturating_mul(u64::from(h));
+            if let Some(limit) = c.current_security().max_total_file_pixels
+                && frame_px > limit
+            {
+                return Err(nerror!(
+                    ErrorKind::SizeLimitExceeded,
+                    "Frame pixel count ({}) exceeds max_total_file_pixels ({})",
+                    frame_px,
+                    limit
+                ));
+            }
+            let data = self.data_slice();
+            let (bitmap, page_profile) =
+                decode_tiff_page(data, target, c, effective_limits, self.ignore_color_profile)?;
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
+            let bitmap_key = bitmaps.insert_bitmap(bitmap);
+            if !matches!(page_profile, SourceProfile::Srgb) {
+                let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
+                let result = cms::transform_to_srgb(&mut bm, &page_profile);
+                if let Err(e) = result
+                    && !self.ignore_color_profile_errors
+                {
+                    return Err(e);
+                }
+            }
+            self.has_more = Some(false);
+            return Ok(bitmap_key);
         }
         if always_use_frame_decoder(self.format) || is_animated || self.frame_dec.is_some() {
             self.refresh_thread_pool(c.current_security().max_threads);
@@ -1546,5 +1680,206 @@ impl Decoder for ZenDecoder {
 
     fn as_any(&self) -> &dyn Any {
         self as &dyn Any
+    }
+}
+
+#[cfg(feature = "tiff")]
+fn map_tiff_collection_err(context: &str, err: &(dyn std::error::Error + 'static)) -> FlowError {
+    if let Some(te) = zc::find_cause::<zentiff::TiffError>(err) {
+        match te {
+            zentiff::TiffError::Stopped(enough::StopReason::TimedOut) => {
+                return FlowError::from_dyn_codec_error(ErrorKind::OperationTimedOut, context, err);
+            }
+            zentiff::TiffError::Stopped(_) => {
+                return FlowError::from_dyn_codec_error(
+                    ErrorKind::OperationCancelled,
+                    context,
+                    err,
+                );
+            }
+            zentiff::TiffError::LimitExceeded(_) => {
+                return FlowError::from_dyn_codec_error(ErrorKind::SizeLimitExceeded, context, err);
+            }
+            _ => {}
+        }
+    }
+    if zc::find_cause::<zc::LimitExceeded>(err).is_some() {
+        return FlowError::from_dyn_codec_error(ErrorKind::SizeLimitExceeded, context, err);
+    }
+    map_codec_error(ErrorKind::ImageDecodingError, context, err)
+}
+
+#[cfg(feature = "tiff")]
+fn probe_tiff_page_info(data: &[u8], target: u32, c: &Context) -> Result<ZenImageInfo> {
+    use zc::collection::{
+        Collection as _, CollectionFactory as _, CollectionOpenContext, Composition,
+    };
+    use zc::source::{ReadAtShim, SliceReadAt};
+
+    let mut source = ReadAtShim(SliceReadAt::new(data));
+    let mut open_ctx = CollectionOpenContext::new(
+        ZenFormat::Tiff,
+        Composition::Composited,
+        SharedPulse::new(StopOnly::new(c.cancellation_token())),
+    );
+    open_ctx.limits = decode_limits_from_security(c.current_security());
+
+    let mut collection = zentiff::collection::TiffCollectionFactory::new()
+        .open_with(&mut source, open_ctx)
+        .map_err(|e| map_tiff_collection_err("tiff collection open", e.as_ref()))?;
+
+    let mut cursor =
+        collection.images().map_err(|e| map_tiff_collection_err("tiff collection images", &e))?;
+    let mut pages = Vec::new();
+    while let Some(id) = collection
+        .next(&mut cursor)
+        .map_err(|e| map_tiff_collection_err("tiff collection next", &e))?
+    {
+        pages.push(id);
+    }
+
+    let Some(page_id) = pages.get(target as usize) else {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Requested frame {} out of range (image has {} frames)",
+            target,
+            pages.len()
+        ));
+    };
+
+    let desc = collection
+        .describe(page_id)
+        .map_err(|e| map_tiff_collection_err("tiff page describe", &e))?;
+    let (w, h) = desc.stored_size;
+    let orientation = desc.stored_orientation.unwrap_or_default();
+
+    let mut info = ZenImageInfo::new(w, h, ZenFormat::Tiff)
+        .with_orientation(orientation)
+        .with_source_encoding_details(zentiff::codec::TiffSourceEncoding);
+    if pages.len() > 1 {
+        info = info.with_sequence(zc::ImageSequence::Multi {
+            image_count: Some(pages.len() as u32),
+            random_access: true,
+        });
+    }
+    if target == 0 {
+        let tiff_cfg = zentiff::codec::TiffDecoderCodecConfig::new();
+        let mut job = tiff_cfg.dyn_job();
+        if let Some(limits) = decode_limits_from_security(c.current_security()) {
+            job.set_limits(limits);
+        }
+        job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
+        if let Ok(p0) = job.probe(data)
+            && p0.width == w
+            && p0.height == h
+        {
+            info = info.with_alpha(p0.has_alpha);
+        }
+    }
+    Ok(info)
+}
+
+#[cfg(feature = "tiff")]
+fn decode_tiff_page(
+    data: &[u8],
+    target: u32,
+    c: &Context,
+    limits: Option<zc::ResourceLimits>,
+    ignore_color_profile: bool,
+) -> Result<(Bitmap, SourceProfile)> {
+    use zc::collection::{
+        Collection as _, CollectionFactory as _, CollectionOpenContext, Composition, ImageRequest,
+    };
+    use zc::source::{ReadAtShim, SliceReadAt};
+
+    let mut source = ReadAtShim(SliceReadAt::new(data));
+    let mut open_ctx = CollectionOpenContext::new(
+        ZenFormat::Tiff,
+        Composition::Composited,
+        SharedPulse::new(StopOnly::new(c.cancellation_token())),
+    );
+    open_ctx.limits = limits;
+
+    let mut collection = zentiff::collection::TiffCollectionFactory::new()
+        .open_with(&mut source, open_ctx)
+        .map_err(|e| map_tiff_collection_err("tiff collection open", e.as_ref()))?;
+
+    let mut cursor =
+        collection.images().map_err(|e| map_tiff_collection_err("tiff collection images", &e))?;
+    let mut pages = Vec::new();
+    while let Some(id) = collection
+        .next(&mut cursor)
+        .map_err(|e| map_tiff_collection_err("tiff collection next", &e))?
+    {
+        pages.push(id);
+    }
+
+    let Some(page_id) = pages.get(target as usize) else {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Requested frame {} out of range (image has {} frames)",
+            target,
+            pages.len()
+        ));
+    };
+
+    let output = collection
+        .decode(page_id, &ImageRequest::new())
+        .map_err(|e| map_tiff_collection_err("tiff page decode", &e))?;
+
+    let tiff_info = output.interpretation().source_details.get::<zentiff::TiffInfo>();
+    let (has_alpha, profile) = if let Some(tiff) = tiff_info {
+        let has_alpha = matches!(tiff.extra_samples(), [1 | 2])
+            || matches!(
+                tiff.color_type,
+                zentiff::TiffColorType::RGBA(_) | zentiff::TiffColorType::CMYKA(_)
+            );
+        let profile = if ignore_color_profile {
+            SourceProfile::Srgb
+        } else if let Some(ref icc) = tiff.icc_profile {
+            let is_gray = match zenpixels::IccColorSpace::from_icc(icc) {
+                Some(zenpixels::IccColorSpace::Gray) => true,
+                Some(_) => false,
+                None => tiff.channels == 1,
+            };
+            if is_gray {
+                if tiff.channels >= 3 {
+                    SourceProfile::Srgb
+                } else {
+                    SourceProfile::IccProfileGray(icc.clone())
+                }
+            } else {
+                SourceProfile::IccProfile(icc.clone())
+            }
+        } else {
+            SourceProfile::Srgb
+        };
+        (has_alpha, profile)
+    } else {
+        (false, SourceProfile::Srgb)
+    };
+
+    let bitmap = output
+        .with_pixels(|view| Bitmap::from_decoded_pixel_view(&view, has_alpha))
+        .map_err(|e| map_tiff_collection_err("tiff page map", &e))??;
+
+    Ok((bitmap, profile))
+}
+
+#[cfg(test)]
+mod decode_limit_tests {
+    use super::*;
+
+    #[test]
+    fn decode_limits_from_security_does_not_clamp_working_set_to_4_bpp() {
+        let sec = imageflow_types::ExecutionSecurity::sane_defaults();
+        let limits = decode_limits_from_security(&sec).expect("default security yields limits");
+        assert_eq!(limits.max_width, Some(12_000));
+        assert_eq!(limits.max_height, Some(12_000));
+        assert_eq!(limits.max_pixels, Some(100_000_000));
+        assert_eq!(
+            limits.max_memory_bytes, None,
+            "dimension limits must not clamp codec working-set max_memory_bytes to 4 B/px"
+        );
     }
 }

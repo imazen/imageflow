@@ -50,6 +50,8 @@ const KNOWN_CODECS: &[&str] = &[
     "zenavif",
     "zenjxl",
     "zenbitmaps",
+    "zentiff",
+    "zenraw",
     "mozjpeg-rs",
     "lodepng",
     "mozjpeg",
@@ -79,6 +81,84 @@ fn is_tiff_header(data: &[u8]) -> bool {
     data.len() >= 4
         && ((data[0] == b'I' && data[1] == b'I' && data[2] == 42 && data[3] == 0)
             || (data[0] == b'M' && data[1] == b'M' && data[2] == 0 && data[3] == 42))
+}
+
+/// BigTIFF header (`II\x2B\x00\x08\x00\x00\x00` or `MM\x00\x2B\x00\x08\x00\x00`).
+pub(crate) fn is_bigtiff_header(data: &[u8]) -> bool {
+    data.len() >= 8
+        && ((data[0] == b'I'
+            && data[1] == b'I'
+            && data[2] == 43
+            && data[3] == 0
+            && data[4] == 8
+            && data[5] == 0
+            && data[6] == 0
+            && data[7] == 0)
+            || (data[0] == b'M'
+                && data[1] == b'M'
+                && data[2] == 0
+                && data[3] == 43
+                && data[4] == 0
+                && data[5] == 8
+                && data[6] == 0
+                && data[7] == 0))
+}
+
+/// If `header` starts with a classic 32-bit TIFF header (`II*\0` or `MM\0*`),
+/// return `(big_endian, ifd0_offset)`.
+pub(crate) fn tiff_ifd0_offset(header: &[u8]) -> Option<(bool, u64)> {
+    if header.len() < 8 || !is_tiff_header(header) {
+        return None;
+    }
+    let big_endian = header[0] == b'M';
+    let offset = if big_endian {
+        u32::from_be_bytes([header[4], header[5], header[6], header[7]])
+    } else {
+        u32::from_le_bytes([header[4], header[5], header[6], header[7]])
+    };
+    Some((big_endian, u64::from(offset)))
+}
+
+/// Classify a classic TIFF container from a slice beginning at IFD0 (used when
+/// IFD0 sits past the initial 4 KiB sniff prefix, e.g. trailer-IFD Sony ARW or
+/// DNG files). Scans at most 256 directory entries.
+pub(crate) fn sniff_tiff_ifd0_entries(big_endian: bool, ifd_bytes: &[u8]) -> zc::ImageFormat {
+    if ifd_bytes.len() < 2 {
+        return zc::ImageFormat::Tiff;
+    }
+    let entry_count = if big_endian {
+        u16::from_be_bytes([ifd_bytes[0], ifd_bytes[1]]) as usize
+    } else {
+        u16::from_le_bytes([ifd_bytes[0], ifd_bytes[1]]) as usize
+    };
+    let mut has_subifd = false;
+    for i in 0..entry_count.min(256) {
+        let Some(off) = i.checked_mul(12).and_then(|d| 2usize.checked_add(d)) else {
+            break;
+        };
+        let Some(end) = off.checked_add(2) else {
+            break;
+        };
+        let Some(tag_bytes) = ifd_bytes.get(off..end) else {
+            break;
+        };
+        let tag = if big_endian {
+            u16::from_be_bytes([tag_bytes[0], tag_bytes[1]])
+        } else {
+            u16::from_le_bytes([tag_bytes[0], tag_bytes[1]])
+        };
+        if tag == 0xC612 {
+            return zc::ImageFormat::Dng;
+        }
+        if tag == 0x014A {
+            has_subifd = true;
+        }
+    }
+    if has_subifd {
+        zc::ImageFormat::Raw
+    } else {
+        zc::ImageFormat::Tiff
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,12 +375,12 @@ pub fn sniff_format_tiered(
         return SniffOutcome::Detected(zc::ImageFormat::Bmp);
     }
 
-    // 4. Non-TIFF Camera RAW fixed magics (Olympus ORF, Fuji RAF, Panasonic RW2).
+    // 4. Non-TIFF Camera RAW fixed magics (Olympus ORF IIRO/IIRS, Fuji RAF, Panasonic RW2).
     if (bytes.len() >= 4
         && bytes[0] == b'I'
         && bytes[1] == b'I'
         && bytes[2] == 0x52
-        && bytes[3] == 0x4F)
+        && (bytes[3] == 0x4F || bytes[3] == 0x53))
         || (bytes.len() >= 8 && &bytes[..8] == b"FUJIFILM")
         || (bytes.len() >= 4
             && bytes[0] == b'I'
@@ -311,7 +391,10 @@ pub fn sniff_format_tiered(
         return SniffOutcome::Detected(zc::ImageFormat::Raw);
     }
 
-    // 5. TIFF / DNG / TIFF-based RAW family.
+    // 5. TIFF / BigTIFF / DNG / TIFF-based RAW family.
+    if is_bigtiff_header(bytes) {
+        return SniffOutcome::Detected(zc::ImageFormat::Tiff);
+    }
     if is_tiff_header(bytes) {
         if !disambiguate_variants {
             return SniffOutcome::Detected(zc::ImageFormat::Tiff);
@@ -1190,6 +1273,34 @@ mod tests {
             sniff_format_tiered(&overflow, true, false, false),
             SniffOutcome::Detected(zc::ImageFormat::Tiff)
         );
+
+        // BigTIFF (LE and BE) resolves immediately to Tiff in both fast and deep modes.
+        let bigtiff_le = [b'I', b'I', 43, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let bigtiff_be = [b'M', b'M', 0, 43, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for hdr in [&bigtiff_le[..], &bigtiff_be[..]] {
+            assert_eq!(
+                sniff_format_tiered(hdr, false, false, false),
+                SniffOutcome::Detected(zc::ImageFormat::Tiff)
+            );
+            assert_eq!(
+                sniff_format_tiered(hdr, true, false, false),
+                SniffOutcome::Detected(zc::ImageFormat::Tiff)
+            );
+        }
+
+        // Trailer-IFD0 helpers identify DNG/RAW/TIFF placed past 4 KiB without panicking on short slices.
+        let trailer_dng = make_tiff_with_ifd0_at(8192, &[0x0100, 0x014A, 0xC612]);
+        let (be, off) = tiff_ifd0_offset(&trailer_dng[..64]).unwrap();
+        assert!(!be && off == 8192);
+        assert_eq!(sniff_tiff_ifd0_entries(be, &trailer_dng[off as usize..]), zc::ImageFormat::Dng);
+
+        let trailer_raw = make_tiff_with_ifd0_at(8192, &[0x0100, 0x014A]);
+        assert_eq!(sniff_tiff_ifd0_entries(false, &trailer_raw[8192..]), zc::ImageFormat::Raw);
+
+        let trailer_tiff = make_tiff_with_ifd0_at(8192, &[0x0100, 0x0101]);
+        assert_eq!(sniff_tiff_ifd0_entries(false, &trailer_tiff[8192..]), zc::ImageFormat::Tiff);
+        assert_eq!(sniff_tiff_ifd0_entries(false, &[]), zc::ImageFormat::Tiff);
+        assert_eq!(sniff_tiff_ifd0_entries(false, &[0xFF, 0xFF]), zc::ImageFormat::Tiff);
     }
 
     #[test]
@@ -1308,6 +1419,9 @@ mod tests {
             assert!(bmp.encoders.is_empty());
         }
         if let Some(zb) = static_ans.data.codecs.get("zenbitmaps") {
+            #[cfg(feature = "ico")]
+            assert_eq!(zb.decode_formats, vec!["bmp".to_owned(), "ico".to_owned()]);
+            #[cfg(not(feature = "ico"))]
             assert_eq!(zb.decode_formats, vec!["bmp".to_owned()]);
             assert!(zb.encode_formats.is_empty());
         }

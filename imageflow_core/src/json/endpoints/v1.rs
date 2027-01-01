@@ -401,7 +401,13 @@ pub(super) fn estimate(context: &mut Context, data: EstimateEncode001) -> Result
         let w = info.image_width.max(0) as u32;
         let h = info.image_height.max(0) as u32;
         let buffer = (w as u64).saturating_mul(h as u64).saturating_mul(4);
-        #[cfg(any(feature = "bmp", feature = "gif"))]
+        #[cfg(any(
+            feature = "bmp",
+            feature = "gif",
+            feature = "tiff",
+            feature = "ico",
+            feature = "raw"
+        ))]
         let (codec_avg, codec_max): (u64, u64) = {
             if let Ok(mut codec) = ctx.get_codec(io_id)
                 && let Ok(decoder) = codec.ensure_decoder(ctx)
@@ -419,7 +425,13 @@ pub(super) fn estimate(context: &mut Context, data: EstimateEncode001) -> Result
                 (0, 0)
             }
         };
-        #[cfg(not(any(feature = "bmp", feature = "gif")))]
+        #[cfg(not(any(
+            feature = "bmp",
+            feature = "gif",
+            feature = "tiff",
+            feature = "ico",
+            feature = "raw"
+        )))]
         let (codec_avg, codec_max): (u64, u64) = (0, 0);
         let _ = &format;
         Ok(EncodeEstimate {
