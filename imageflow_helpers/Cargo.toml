@@ -21,12 +21,8 @@ exclude = [
 ]
 
 [dependencies]
-# time
-chrono = "0.4.46"
-
-# fast hashes, crypto hashes
-zenhash = { version = "0.1.0", default-features = false, features = ["xxh64"] }
-blake2-rfc = "0.2"
+# time (only needed by opt-in `process-testing`)
+chrono = { version = "0.4.46", optional = true }
 
 # regex
 regex-lite = "0.1.6"
@@ -41,6 +37,7 @@ mimalloc = { version = "3", features = ["secure"], optional = true }
 [features]
 mimalloc = ["dep:mimalloc"]
 forbid-unsafe = []
+process-testing = ["dep:chrono"]
 
 
 [lints]

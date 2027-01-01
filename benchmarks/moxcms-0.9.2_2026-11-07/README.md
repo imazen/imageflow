@@ -25,7 +25,7 @@ from a mean error of 2.00 to 2.33 levels.
 
 **Stack.** Same as the pin: 16 KiB or less to build and run every transform in release, 48-64 KiB
 in debug; no function reserves 16 KiB or more in any optimized build of 0.9.2
-(`../issue-737-iis-repro_2026-11-03/moxcms-stack-probe/results/*_2026-11-07.*`).
+(archived in git history under `benchmarks/issue-737-iis-repro_2026-11-03/moxcms-stack-probe/results/*_2026-11-07.*`).
 
 Data and commands: `results_2026-11-07.txt`. Tools: `fetch.sh`, `run.sh`, `dump.rs`, `pxcmp.py`,
 `manifest_cmp.py`.

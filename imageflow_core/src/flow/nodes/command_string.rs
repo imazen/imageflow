@@ -26,8 +26,7 @@ fn get_expand(ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<::imageflow_riapi::ir
 
     let mut image_info: Option<ImageInfo> = None;
     if let Some((io_id, decoder_ix)) = ctx.get_decoder_io_ids_and_indexes(ix).first() {
-        image_info =
-            Some(ctx.c.get_unscaled_rotated_image_info(*io_id).map_err(|e| e.at(here!()))?);
+        image_info = Some(ctx.c.get_unscaled_rotated_image_info(*io_id).map_err(|e| e.track())?);
     }
 
     let params = &ctx.weight(ix).params;
@@ -79,7 +78,7 @@ impl NodeDef for CommandStringPostDecodeDef {
         if old_estimate == FrameEstimate::InvalidateGraph {
             Ok(FrameEstimate::Impossible)
         } else {
-            let expand = get_expand(ctx, ix).map_err(|e| e.at(here!()))?;
+            let expand = get_expand(ctx, ix).map_err(|e| e.track())?;
 
             let decode_commands_result = expand.get_decode_commands();
 
@@ -89,14 +88,12 @@ impl NodeDef for CommandStringPostDecodeDef {
                     for command in commands {
                         //Send command to codec
                         for (io_id, decoder_ix) in ctx.get_decoder_io_ids_and_indexes(ix) {
-                            ctx.c
-                                .tell_decoder(io_id, command.clone())
-                                .map_err(|e| e.at(here!()))?;
+                            ctx.c.tell_decoder(io_id, command.clone()).map_err(|e| e.track())?;
                         }
                     }
                 }
                 Err(e) => {
-                    return Err(FlowError::from_layout_for(e, &expand.i).at(here!()));
+                    return Err(FlowError::from_layout_for(e, &expand.i).track());
                 }
             }
 
@@ -108,12 +105,9 @@ impl NodeDef for CommandStringPostDecodeDef {
     }
 
     fn expand(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<()> {
-        let expand = get_expand(ctx, ix).map_err(|e| e.at(here!()))?;
+        let expand = get_expand(ctx, ix).map_err(|e| e.track())?;
 
-        match expand
-            .expand_steps()
-            .map_err(|e| FlowError::from_layout_for(e, &expand.i).at(here!()))
-        {
+        match expand.expand_steps().map_err(|e| FlowError::from_layout_for(e, &expand.i).track()) {
             Ok(r) => {
                 for w in r.parse_warnings {
                     ctx.push_warning(w.to_query_string_validation_issue());
@@ -235,7 +229,7 @@ impl NodeDef for CommandStringDef {
                 watermarks,
             }
             .translate()
-            .map_err(|e| FlowError::from_layout_for(e, &value).at(here!()))?;
+            .map_err(|e| FlowError::from_layout_for(e, &value).track())?;
 
             for w in translation_result.parse_warnings {
                 ctx.push_warning(w.to_query_string_validation_issue());

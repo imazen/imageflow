@@ -77,18 +77,18 @@ impl LibClient {
         context: &mut Context,
         bytes: &[u8],
     ) -> std::result::Result<s::ImageInfo, FlowError> {
-        context.add_copied_input_buffer(0, bytes).map_err(|e| e.at(here!()))?;
-        context.get_unscaled_rotated_image_info(0).map_err(|e| e.at(here!()))
+        context.add_copied_input_buffer(0, bytes).map_err(|e| e.track())?;
+        context.get_unscaled_rotated_image_info(0).map_err(|e| e.track())
     }
     pub fn get_image_info(
         &mut self,
         bytes: &[u8],
     ) -> std::result::Result<s::ImageInfo, BuildFailure> {
-        let mut context = Context::create().map_err(|e| e.at(here!()))?;
+        let mut context = Context::create().map_err(|e| e.track())?;
 
         let result = catch_unwind(AssertUnwindSafe(|| {
             LibClient::get_image_info_inner(&mut context, bytes)
-                .map_err(|e| BuildFailure::from(e.at(here!())))
+                .map_err(|e| BuildFailure::from(e.track()))
         }));
 
         let result = match result {
@@ -109,16 +109,16 @@ impl LibClient {
         task: BuildRequest,
     ) -> std::result::Result<BuildSuccess, FlowError> {
         for input in task.inputs {
-            context.add_copied_input_buffer(input.io_id, input.bytes).map_err(|e| e.at(here!()))?;
+            context.add_copied_input_buffer(input.io_id, input.bytes).map_err(|e| e.track())?;
         }
 
         // Assume output ids only come from nodes
         for node in task.framewise.clone_nodes() {
             if let s::Node::Encode { ref io_id, .. } = *node {
-                context.add_output_buffer(*io_id).map_err(|e| e.at(here!()))?;
+                context.add_output_buffer(*io_id).map_err(|e| e.track())?;
             }
             if let s::Node::CommandString { encode: Some(io_id), .. } = *node {
-                context.add_output_buffer(io_id).map_err(|e| e.at(here!()))?;
+                context.add_output_buffer(io_id).map_err(|e| e.track())?;
             }
         }
 
@@ -131,7 +131,7 @@ impl LibClient {
                 .map(|_| s::Build001GraphRecording::debug_defaults()),
         };
 
-        let payload = context.execute_1(send_execute).map_err(|e| e.at(here!()))?;
+        let payload = context.execute_1(send_execute).map_err(|e| e.track())?;
 
         let (decodes, encodes, perf): (
             Vec<s::DecodeResult>,
@@ -149,7 +149,7 @@ impl LibClient {
         let mut outputs = Vec::new();
         for encode in encodes {
             outputs.push(BuildOutput {
-                bytes: context.take_output_buffer(encode.io_id).map_err(|e| e.at(here!()))?,
+                bytes: context.take_output_buffer(encode.io_id).map_err(|e| e.track())?,
                 io_id: encode.io_id,
                 mime_type: encode.preferred_mime_type,
                 file_ext: encode.preferred_extension,
@@ -161,11 +161,10 @@ impl LibClient {
         Ok(BuildSuccess { outputs, performance: perf })
     }
     pub fn build(&mut self, task: BuildRequest) -> std::result::Result<BuildSuccess, BuildFailure> {
-        let mut context = Context::create().map_err(|e| e.at(here!()))?;
+        let mut context = Context::create().map_err(|e| e.track())?;
 
         let result = catch_unwind(AssertUnwindSafe(|| {
-            LibClient::build_inner(&mut context, task)
-                .map_err(|e| BuildFailure::from(e.at(here!())))
+            LibClient::build_inner(&mut context, task).map_err(|e| BuildFailure::from(e.track()))
         }));
 
         let result = match result {

@@ -349,7 +349,7 @@ pub struct GetJsonSchemasV1Response {
     )
 ))]
 pub(super) fn build(context: &mut Context, parsed: Build001) -> Result<BuildV1Response> {
-    let job_result = context.build_inner(parsed).map_err(|e| e.at(here!()))?;
+    let job_result = context.build_inner(parsed).map_err(|e| e.track())?;
     Ok(BuildV1Response { job_result })
 }
 
@@ -372,7 +372,7 @@ pub(super) fn get_image_info(
     let io_id = data.io_id;
     let image_info = context
         .with_job_security(data.security, move |ctx| ctx.get_unscaled_rotated_image_info(io_id))
-        .map_err(|e| e.at(here!()))?;
+        .map_err(|e| e.track())?;
     Ok(GetImageInfoV1Response { image_info })
 }
 
@@ -397,7 +397,7 @@ pub(super) fn estimate(context: &mut Context, data: EstimateEncode001) -> Result
     let io_id = data.io_id;
     let format = data.format;
     context.with_job_security(data.security, move |ctx| {
-        let info = ctx.get_unscaled_rotated_image_info(io_id).map_err(|e| e.at(here!()))?;
+        let info = ctx.get_unscaled_rotated_image_info(io_id).map_err(|e| e.track())?;
         let w = info.image_width.max(0) as u32;
         let h = info.image_height.max(0) as u32;
         let buffer = (w as u64).saturating_mul(h as u64).saturating_mul(4);
@@ -450,7 +450,7 @@ pub(super) fn get_scaled_image_info(
     let io_id = data.io_id;
     let image_info = context
         .with_job_security(data.security, move |ctx| ctx.get_scaled_rotated_image_info(io_id))
-        .map_err(|e| e.at(here!()))?;
+        .map_err(|e| e.track())?;
     Ok(GetScaledImageInfoV1Response { image_info })
 }
 
@@ -470,7 +470,7 @@ pub(super) fn tell_decoder(
     context: &mut Context,
     data: TellDecoder001,
 ) -> Result<TellDecoderV1Response> {
-    context.tell_decoder(data.io_id, data.command).map_err(|e| e.at(here!()))?;
+    context.tell_decoder(data.io_id, data.command).map_err(|e| e.track())?;
     Ok(TellDecoderV1Response {})
 }
 
@@ -487,7 +487,7 @@ pub(super) fn tell_decoder(
     )
 ))]
 pub(super) fn execute(context: &mut Context, parsed: Execute001) -> Result<ExecuteV1Response> {
-    let job_result = context.execute_inner(parsed).map_err(|e| e.at(here!()))?;
+    let job_result = context.execute_inner(parsed).map_err(|e| e.track())?;
     Ok(ExecuteV1Response { job_result })
 }
 
@@ -501,7 +501,7 @@ pub(super) fn execute(context: &mut Context, parsed: Execute001) -> Result<Execu
     )
 ))]
 pub(super) fn get_version_info() -> Result<GetVersionInfoV1Response> {
-    let version_info = Context::get_version_info_static().map_err(|e| e.at(here!()))?;
+    let version_info = Context::get_version_info_static().map_err(|e| e.track())?;
     Ok(GetVersionInfoV1Response { version_info })
 }
 
@@ -615,7 +615,7 @@ pub(super) fn restrict_security(
         .as_deref()
         .map(crate::codecs::capabilities::collect_unrecognized_deny_tokens)
         .unwrap_or_default();
-    context.set_trusted_policy(data.security).map_err(|e| e.at(here!()))?;
+    context.set_trusted_policy(data.security).map_err(|e| e.track())?;
     Ok(json_messages::RestrictSecurityV1Response {
         effective_security: context.current_security().clone(),
         unrecognized_deny,

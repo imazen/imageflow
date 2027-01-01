@@ -205,13 +205,13 @@ pub trait NodeDef: ::std::fmt::Debug {
 
     fn validate_params(&self, p: &NodeParams) -> Result<()> {
         if let Some(n) = self.as_one_input_one_canvas() {
-            n.validate_params(p).map_err(|e| e.at(here!()))
+            n.validate_params(p).map_err(|e| e.track())
         } else if let Some(n) = self.as_one_mutate_bitmap() {
-            n.validate_params(p).map_err(|e| e.at(here!()))
+            n.validate_params(p).map_err(|e| e.track())
         } else if let Some(n) = self.as_one_input_one_canvas_expand() {
-            n.validate_params(p).map_err(|e| e.at(here!()))
+            n.validate_params(p).map_err(|e| e.track())
         } else if let Some(n) = self.as_one_input_expand() {
-            n.validate_params(p).map_err(|e| e.at(here!()))
+            n.validate_params(p).map_err(|e| e.track())
         } else {
             Err(unimpl!())
         }
@@ -219,15 +219,15 @@ pub trait NodeDef: ::std::fmt::Debug {
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
         if let Some(n) = self.as_one_input_expand() {
-            let input = ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))?;
+            let input = ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.track())?;
             let params = &ctx.weight(ix).params;
-            n.estimate(params, input).map_err(|e| e.at(here!()))
+            n.estimate(params, input).map_err(|e| e.track())
         } else if self.as_one_input_one_canvas().is_some()
             || self.as_one_input_one_canvas_expand().is_some()
         {
-            ctx.frame_est_from(ix, EdgeKind::Canvas).map_err(|e| e.at(here!()))
+            ctx.frame_est_from(ix, EdgeKind::Canvas).map_err(|e| e.track())
         } else if self.as_one_mutate_bitmap().is_some() {
-            ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))
+            ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.track())
         } else {
             Err(unimpl!())
         }
@@ -241,12 +241,12 @@ pub trait NodeDef: ::std::fmt::Debug {
         if let Some(n) = self.as_one_input_expand() {
             let parent = ctx.frame_info_from(ix, EdgeKind::Input)?;
             let params = ctx.weight(ix).params.clone();
-            n.expand(ctx, ix, params, parent).map_err(|e| e.at(here!()))
+            n.expand(ctx, ix, params, parent).map_err(|e| e.track())
         } else if let Some(n) = self.as_one_input_one_canvas_expand() {
             let input = ctx.frame_info_from(ix, EdgeKind::Input)?;
             let canvas = ctx.frame_info_from(ix, EdgeKind::Canvas)?;
             let params = ctx.weight(ix).params.clone();
-            n.expand(ctx, ix, params, input, canvas).map_err(|e| e.at(here!()))
+            n.expand(ctx, ix, params, input, canvas).map_err(|e| e.track())
         } else {
             Err(unimpl!())
         }
@@ -258,22 +258,22 @@ pub trait NodeDef: ::std::fmt::Debug {
 
     fn execute(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<NodeResult> {
         if let Some(n) = self.as_one_input_one_canvas() {
-            let input = ctx.bitmap_key_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))?;
-            let canvas = ctx.bitmap_key_from(ix, EdgeKind::Canvas).map_err(|e| e.at(here!()))?;
+            let input = ctx.bitmap_key_from(ix, EdgeKind::Input).map_err(|e| e.track())?;
+            let canvas = ctx.bitmap_key_from(ix, EdgeKind::Canvas).map_err(|e| e.track())?;
 
             ctx.consume_parent_result(ix, EdgeKind::Canvas)?;
 
             n.render(ctx.c, canvas, input, &ctx.weight(ix).params)
-                .map_err(|e| e.at(here!()).with_ctx_mut(ctx, ix))?;
+                .map_err(|e| e.track().with_ctx_mut(ctx, ix))?;
 
             Ok(NodeResult::Frame(canvas))
         } else if let Some(n) = self.as_one_mutate_bitmap() {
             let input = ctx
                 .bitmap_key_from(ix, EdgeKind::Input)
-                .map_err(|e| e.at(here!()).with_ctx_mut(ctx, ix))?;
+                .map_err(|e| e.track().with_ctx_mut(ctx, ix))?;
             ctx.consume_parent_result(ix, EdgeKind::Input)?;
 
-            n.mutate(ctx.c, input, &ctx.weight(ix).params).map_err(|e| e.at(here!()))?;
+            n.mutate(ctx.c, input, &ctx.weight(ix).params).map_err(|e| e.track())?;
 
             Ok(NodeResult::Frame(input))
         } else {
@@ -310,11 +310,11 @@ where
         Some(self)
     }
     fn validate_params(&self, p: &NodeParams) -> Result<()> {
-        self.node.validate_params(p).map_err(|e| e.at(here!()))
+        self.node.validate_params(p).map_err(|e| e.track())
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-        self.node.estimate(ctx, ix).map_err(|e| e.at(here!()))
+        self.node.estimate(ctx, ix).map_err(|e| e.track())
     }
 }
 

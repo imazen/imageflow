@@ -571,7 +571,7 @@ impl ZenEncoder {
             io.swap_output_vec(bytes);
             Ok(())
         } else {
-            io.write_all(&bytes).map_err(|e| FlowError::from_encoder(e).at(here!()))
+            io.write_all(&bytes).map_err(|e| FlowError::from_encoder(e).track())
         }
     }
 }
@@ -661,8 +661,8 @@ impl Encoder for ZenEncoder {
         }
 
         // ── Zencodec path (WebP, GIF, JXL, AVIF, PNG, BMP) ──
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
         let src_alpha_meaningful = bitmap.alpha_meaningful();
 
         let (w, h) = (bitmap.w(), bitmap.h());

@@ -71,8 +71,8 @@ impl NodeDefMutateBitmap for EnableTransparencyMutDef {
         "imazen.enable_transparency_mut"
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
 
         if bitmap_bitmap.alpha_meaningful() {
             Err(nerror!(

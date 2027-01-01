@@ -310,12 +310,12 @@ impl<'a> Engine<'a> {
 
             let result_value = {
                 let ctx = self.op_ctx_mut();
-                result.map_err(|e| e.at(here!()).with_ctx_mut(&ctx, NodeIndex::new(index)))?
+                result.map_err(|e| e.track().with_ctx_mut(&ctx, NodeIndex::new(index)))?
             };
 
             if let Some((io_id, commands)) = result_value {
                 for c in commands {
-                    self.c.tell_decoder(io_id, c.to_owned()).map_err(|e| e.at(here!()))?;
+                    self.c.tell_decoder(io_id, c.to_owned()).map_err(|e| e.track())?;
                 }
             }
         }
@@ -447,7 +447,7 @@ impl<'a> Engine<'a> {
             }
             other => other,
         }
-        .map_err(|e| e.at(here!()).with_ctx_mut(&ctx, node_id));
+        .map_err(|e| e.track().with_ctx_mut(&ctx, node_id));
 
         if let Ok(v) = result {
             ctx.weight_mut(node_id).frame_est = v;
@@ -591,7 +591,7 @@ impl<'a> Engine<'a> {
                 };
 
                 // Ensure both parent and orientation node have concrete FrameEstimate::Some.
-                let _ = self.estimate_node_recursive(o_ix, 100).map_err(|e| e.at(here!()))?;
+                let _ = self.estimate_node_recursive(o_ix, 100).map_err(|e| e.track())?;
                 let FrameEstimate::Some(parent_info) =
                     self.g.node_weight(parent_ix).unwrap().frame_est
                 else {
@@ -619,7 +619,7 @@ impl<'a> Engine<'a> {
                         let mut ctx = self.op_ctx_mut();
                         child_def
                             .expand(&mut ctx, child_ix)
-                            .map_err(|e| e.with_ctx_mut(&ctx, child_ix).at(here!()))?;
+                            .map_err(|e| e.with_ctx_mut(&ctx, child_ix).track())?;
                         ctx.more_frames.get()
                     };
                     self.more_frames = self.more_frames || more_frames;
@@ -819,8 +819,7 @@ impl<'a> Engine<'a> {
                     if let FrameEstimate::Some(_) = self.g.node_weight(nix).unwrap().frame_est {
                     } else {
                         //Try estimation one last time if it didn't happen yet
-                        let _ =
-                            self.estimate_node_recursive(nix, 100).map_err(|e| e.at(here!()))?;
+                        let _ = self.estimate_node_recursive(nix, 100).map_err(|e| e.track())?;
                     }
                     next = Some((nix, def));
                     break;
@@ -833,7 +832,7 @@ impl<'a> Engine<'a> {
                     let more_frames = {
                         let mut ctx = self.op_ctx_mut();
                         def.expand(&mut ctx, next_ix)
-                            .map_err(|e| e.with_ctx_mut(&ctx, next_ix).at(here!()))?;
+                            .map_err(|e| e.with_ctx_mut(&ctx, next_ix).track())?;
                         ctx.more_frames.get()
                     };
                     self.more_frames = self.more_frames || more_frames;
@@ -866,9 +865,8 @@ impl<'a> Engine<'a> {
                         && self.parents_complete(index)
                     {
                         if self.g.node_weight(index).unwrap().frame_est.is_none() {
-                            let _ = self
-                                .estimate_node_recursive(index, 100)
-                                .map_err(|e| e.at(here!()))?;
+                            let _ =
+                                self.estimate_node_recursive(index, 100).map_err(|e| e.track())?;
                         }
                         next = Some((index, def));
                         break;
@@ -890,7 +888,7 @@ impl<'a> Engine<'a> {
                         let mut ctx = self.op_ctx_mut();
                         let result = def
                             .execute(&mut ctx, next_ix)
-                            .map_err(|e| e.with_ctx_mut(&ctx, next_ix).at(here!()))?;
+                            .map_err(|e| e.with_ctx_mut(&ctx, next_ix).track())?;
 
                         if result == NodeResult::None {
                             return Err(nerror!(
@@ -905,9 +903,9 @@ impl<'a> Engine<'a> {
                                 let bitmap_frame_info = ctx
                                     .c
                                     .borrow_bitmaps()
-                                    .map_err(|e| e.at(here!()))?
+                                    .map_err(|e| e.track())?
                                     .try_borrow_mut(bitmap_key)
-                                    .map_err(|e| e.at(here!()))?
+                                    .map_err(|e| e.track())?
                                     .frame_info();
 
                                 ctx.weight_mut(next_ix).frame_est =
@@ -934,10 +932,10 @@ impl<'a> Engine<'a> {
                         );
                         let _ = std::fs::create_dir("node_frames");
 
-                        let bitmaps = self.c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-                        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+                        let bitmaps = self.c.borrow_bitmaps().map_err(|e| e.track())?;
+                        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
 
-                        crate::codecs::write_png(&path, &bitmap).map_err(|e| e.at(here!()))?;
+                        crate::codecs::write_png(&path, &bitmap).map_err(|e| e.track())?;
                     }
 
                     self.free_dead_bitmaps();
@@ -1015,7 +1013,7 @@ pub(crate) fn augment_encode_results(
                 let bytes = match obj.io {
                     s::IoEnum::Filename(ref str) => s::ResultBytes::PhysicalFile(str.to_owned()),
                     s::IoEnum::OutputBase64 => {
-                        let bytes = c.take_output_buffer(r.io_id).map_err(|e| e.at(here!()))?;
+                        let bytes = c.take_output_buffer(r.io_id).map_err(|e| e.track())?;
                         use base64::Engine;
                         let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
                         s::ResultBytes::Base64(b64)

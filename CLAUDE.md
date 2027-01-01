@@ -58,8 +58,8 @@ fixes, now gone: from 8a2ebd2e to 66ef5612 the three `create_transform_8bit` sit
 from 96ac239b to 34ed0482 the workspace pinned moxcms main in `[patch.crates-io]`. Regression tests: `small_stack.rs`
 (whole jobs on 256 KB threads; on 0.8.1 without the thread, 3 of those 4 tests abort) and
 `cmyk_transform_builds_on_a_small_stack`. Output: the pin changed 3 of 143 visual outputs, all CMYK JPEGs, by 1 level on
-1 to 35 pixels (`benchmarks/issue-737-iis-repro_2026-11-03/moxcms-0.8.1-vs-main/`); 0.9.2 changes more (visual checksum
-entry below). Repro harness, symbolization and results: `benchmarks/issue-737-iis-repro_2026-11-03/`.
+1 to 35 pixels; 0.9.2 changes more (visual checksum
+entry below). Historical repro harness, symbolization and results are preserved in git history (`benchmarks/issue-737-iis-repro_2026-11-03/`).
 
 ### FIXED on main, unreleased (2026-11-04) — #737: JPEG with a CMYK ICC profile on YCbCr data failed to decode
 The two images attached to #737 are 3-component JPEGs embedding the CMYK profile "U.S. Web Coated

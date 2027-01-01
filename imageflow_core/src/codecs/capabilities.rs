@@ -956,7 +956,7 @@ fn build_formats_and_codecs(
 pub(crate) fn build_library_capabilities() -> Result<CapabilitiesV1Response> {
     let library_codecs = EnabledCodecs::default();
     let (formats, codecs) = build_formats_and_codecs(&library_codecs);
-    let runtime_version = Context::get_version_info_static().map_err(|e| e.at(here!()))?;
+    let runtime_version = Context::get_version_info_static().map_err(|e| e.track())?;
     let querystring_keys = imageflow_riapi::ir4::get_query_string_keys_by_backend();
 
     Ok(CapabilitiesV1Response::new(
@@ -976,7 +976,7 @@ pub(crate) fn build_context_capabilities(
 ) -> Result<ContextCapabilitiesV1Response> {
     let active_codecs = context.effective_codecs();
     let (formats, codecs) = build_formats_and_codecs(&active_codecs);
-    let runtime_version = Context::get_version_info_static().map_err(|e| e.at(here!()))?;
+    let runtime_version = Context::get_version_info_static().map_err(|e| e.track())?;
     let querystring_keys = imageflow_riapi::ir4::get_query_string_keys_by_backend();
 
     Ok(ContextCapabilitiesV1Response::new(

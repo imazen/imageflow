@@ -65,9 +65,8 @@ impl NodeDefMutateBitmap for RoundImageCornersMut {
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
         if let NodeParams::Json(s::Node::RoundImageCorners { background_color, radius }) = p {
-            let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-            let mut bitmap_bitmap =
-                bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+            let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
 
             bitmap_bitmap
                 .set_compositing(crate::graphics::bitmaps::BitmapCompositing::BlendWithSelf);
@@ -77,7 +76,7 @@ impl NodeDefMutateBitmap for RoundImageCornersMut {
                 *radius,
                 background_color.to_owned(),
             )
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
 
             Ok(())
         } else {

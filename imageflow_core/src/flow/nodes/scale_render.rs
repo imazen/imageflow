@@ -263,10 +263,10 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
             }
         };
 
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut canvas_bitmap = bitmaps.try_borrow_mut(canvas_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let mut canvas_bitmap = bitmaps.try_borrow_mut(canvas_key).map_err(|e| e.track())?;
 
-        let input_bitmap = bitmaps.try_borrow(input_key).map_err(|e| e.at(here!()))?;
+        let input_bitmap = bitmaps.try_borrow(input_key).map_err(|e| e.track())?;
 
         if x + w > canvas_bitmap.w() || y + h > canvas_bitmap.h() {
             return Err(nerror!(
@@ -346,7 +346,7 @@ impl NodeDefOneInputOneCanvas for DrawImageDef {
             compositing,
             &scale_and_render,
         )
-        .map_err(|e| e.at(here!()))?;
+        .map_err(|e| e.track())?;
 
         Ok(())
     }

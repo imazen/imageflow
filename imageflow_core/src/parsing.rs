@@ -99,7 +99,7 @@ impl IoTranslator {
     ) -> Result<()> {
         match io_enum {
             s::IoEnum::ByteArray(vec) => {
-                c.add_copied_input_buffer(io_id, &vec).map_err(|e| e.at(here!()))
+                c.add_copied_input_buffer(io_id, &vec).map_err(|e| e.track())
             }
             s::IoEnum::Base64(b64_string) => {
                 //TODO: test and disable slow methods
@@ -107,12 +107,12 @@ impl IoTranslator {
                 let decoded_vec = base64::engine::general_purpose::STANDARD
                     .decode(&b64_string)
                     .map_err(|e| nerror!(ErrorKind::InvalidArgument, "base64: {}", e))?;
-                c.add_copied_input_buffer(io_id, &decoded_vec).map_err(|e| e.at(here!()))
+                c.add_copied_input_buffer(io_id, &decoded_vec).map_err(|e| e.track())
             }
             s::IoEnum::BytesHex(hex_string) => {
                 let bytes = hex::decode(hex_string.as_str())
                     .map_err(|e| nerror!(ErrorKind::InvalidArgument, "hex: {}", e))?;
-                c.add_copied_input_buffer(io_id, &bytes).map_err(|e| e.at(here!()))
+                c.add_copied_input_buffer(io_id, &bytes).map_err(|e| e.track())
             }
             // SECURITY: Filename opens any path the process can read or write,
             // with no path-traversal protection. Denied by default (`Some(false)`
@@ -131,7 +131,7 @@ impl IoTranslator {
             }
 
             s::IoEnum::OutputBuffer | s::IoEnum::OutputBase64 => {
-                c.add_output_buffer(io_id).map_err(|e| e.at(here!()))
+                c.add_output_buffer(io_id).map_err(|e| e.track())
             }
             s::IoEnum::Placeholder => Err(nerror!(
                 ErrorKind::GraphInvalid,

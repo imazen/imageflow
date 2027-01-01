@@ -1225,8 +1225,8 @@ impl Decoder for ZenDecoder {
             self.frame_index += 1;
 
             let bitmap = Bitmap::from_decoded_pixel_buf(frame.into_buffer(), info.has_alpha)
-                .map_err(|e| e.at(here!()))?;
-            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+                .map_err(|e| e.track())?;
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
             let bitmap_key = bitmaps.insert_bitmap(bitmap);
 
             // Apply CMS transform if needed — mirror the single-frame path below.
@@ -1235,7 +1235,7 @@ impl Decoder for ZenDecoder {
             // while tagged StandardRGB. (GIF reaches here too but carries no
             // profile, so source_profile is Srgb and this is a no-op.)
             if !matches!(source_profile, SourceProfile::Srgb) {
-                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
                 let result = cms::transform_to_srgb(&mut bitmap, &source_profile);
                 if let Err(e) = result
                     && !self.ignore_color_profile_errors
@@ -1326,9 +1326,8 @@ impl Decoder for ZenDecoder {
                     h
                 ));
             }
-            let bitmap =
-                Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.at(here!()))?;
-            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+            let bitmap = Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.track())?;
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
             let key = bitmaps.insert_bitmap(bitmap);
             (bitmaps, key)
         } else {
@@ -1341,7 +1340,7 @@ impl Decoder for ZenDecoder {
                 zc::ImageFormat::Png => &[],
                 _ => &preferred,
             };
-            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+            let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
             let bitmap_key = bitmaps
                 .create_bitmap_u8(
                     w,
@@ -1350,10 +1349,10 @@ impl Decoder for ZenDecoder {
                     has_alpha,
                     BitmapCompositing::ReplaceSelf,
                 )
-                .map_err(|e| e.at(here!()))?;
+                .map_err(|e| e.track())?;
 
             let push_err = {
-                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
                 let (dst, dst_stride) = bitmap.as_strided_mut();
 
                 let mut sink = BitmapRowSink::new(dst, dst_stride);
@@ -1418,8 +1417,8 @@ impl Decoder for ZenDecoder {
                     ));
                 }
                 let bitmap =
-                    Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.at(here!()))?;
-                let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.at(here!()))?;
+                    Bitmap::from_decoded_pixel_buf(buf, has_alpha).map_err(|e| e.track())?;
+                let mut bitmaps = c.borrow_bitmaps_mut().map_err(|e| e.track())?;
                 let key = bitmaps.insert_bitmap(bitmap);
                 (bitmaps, key)
             } else {
@@ -1429,7 +1428,7 @@ impl Decoder for ZenDecoder {
 
         // Apply CMS transform if needed
         if !matches!(source_profile, SourceProfile::Srgb) {
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
             let result = cms::transform_to_srgb(&mut bitmap, &source_profile);
             if let Err(e) = result
                 && !self.ignore_color_profile_errors

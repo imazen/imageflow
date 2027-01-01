@@ -34,7 +34,6 @@ zenhash = { version = "0.1.0", features = ["xxh3"] }
 petgraph = "0.8.1"
 daggy = "0.9"
 
-tinyvec = { version = "1.13", features = ["alloc"] }
 imgref = "1.12.3"
 slotmap = "1"
 base64 = "0.23"
@@ -124,6 +123,8 @@ forbid-unsafe = [
 # Forward `mimalloc` so workspace `--features=mimalloc` builds (e.g. Linux musl CI)
 # can coordinate `#[global_allocator]` with `imageflow_helpers`.
 mimalloc = ["imageflow_helpers/mimalloc"]
+# Opt-in process-testing helpers (used by `imageflow_tool` self-test).
+process-testing = ["imageflow_helpers/process-testing"]
 # Optional alternative pure-Rust CMS backend (`CmsBackend::Moxcms` and `CmsBackend::Both` comparison).
 moxcms = ["zenpixels-convert/cms-moxcms"]
 # Feature to enable OpenAPI schema generation capabilities
