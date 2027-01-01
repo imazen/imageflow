@@ -19,15 +19,14 @@ impl NodeDefMutateBitmap for ColorMatrixSrgbMutDef {
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
         if let NodeParams::Json(s::Node::ColorMatrixSrgb { ref matrix }) = *p {
-            let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-            let mut bitmap_bitmap =
-                bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+            let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
 
             crate::graphics::color_matrix::bitmap_rgba32_apply_color_matrix(
                 &mut bitmap_bitmap,
                 matrix,
             )
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
             bitmap_bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
 
             Ok(())

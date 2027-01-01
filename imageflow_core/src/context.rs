@@ -657,8 +657,8 @@ impl Context {
     }
 
     fn add_io(&mut self, io: IoProxy, io_id: i32, direction: IoDirection) -> Result<()> {
-        let codec_value = CodecInstanceContainer::create(self, io, io_id, direction)
-            .map_err(|e| e.at(here!()))?;
+        let codec_value =
+            CodecInstanceContainer::create(self, io, io_id, direction).map_err(|e| e.track())?;
         self.io_id_list.borrow_mut().push(io_id);
         self.codecs.push(Box::new(RefCell::new(codec_value)));
         Ok(())
@@ -667,8 +667,8 @@ impl Context {
     /// Move the output buffer out as an owned `Vec<u8>`, avoiding any copy.
     /// After this call, the buffer is consumed — further access will error.
     pub fn take_output_buffer(&mut self, io_id: i32) -> Result<Vec<u8>> {
-        let mut codec = self.get_codec(io_id).map_err(|e| e.at(here!()))?;
-        codec.take_output_buffer().map_err(|e| e.at(here!()))
+        let mut codec = self.get_codec(io_id).map_err(|e| e.track())?;
+        codec.take_output_buffer().map_err(|e| e.track())
     }
 
     /// Return raw pointer + length to the output buffer for C ABI use.
@@ -678,8 +678,8 @@ impl Context {
     /// `take_output_buffer` is not called for this `io_id`.
     /// Dereferencing the pointer is the caller's responsibility (unsafe at use site).
     pub fn get_output_buffer_ptr(&mut self, io_id: i32) -> Result<(*const u8, usize)> {
-        let mut codec = self.get_codec(io_id).map_err(|e| e.at(here!()))?;
-        codec.output_buffer_raw_parts().map_err(|e| e.at(here!()))
+        let mut codec = self.get_codec(io_id).map_err(|e| e.track())?;
+        codec.output_buffer_raw_parts().map_err(|e| e.track())
     }
 
     /// Retrieve a BitmapKey captured by a CaptureBitmapKey node during execution.
@@ -701,20 +701,19 @@ impl Context {
     }
 
     pub fn add_file(&mut self, io_id: i32, direction: IoDirection, path: &str) -> Result<()> {
-        let io =
-            IoProxy::file_with_mode(self, io_id, path, direction).map_err(|e| e.at(here!()))?;
-        self.add_io(io, io_id, direction).map_err(|e| e.at(here!()))
+        let io = IoProxy::file_with_mode(self, io_id, path, direction).map_err(|e| e.track())?;
+        self.add_io(io, io_id, direction).map_err(|e| e.track())
     }
 
     pub fn add_copied_input_buffer(&mut self, io_id: i32, bytes: &[u8]) -> Result<()> {
-        let io = IoProxy::copy_slice(self, io_id, bytes).map_err(|e| e.at(here!()))?;
+        let io = IoProxy::copy_slice(self, io_id, bytes).map_err(|e| e.track())?;
 
-        self.add_io(io, io_id, IoDirection::In).map_err(|e| e.at(here!()))
+        self.add_io(io, io_id, IoDirection::In).map_err(|e| e.track())
     }
     pub fn add_input_vector(&mut self, io_id: i32, bytes: Vec<u8>) -> Result<()> {
-        let io = IoProxy::read_vec(self, io_id, bytes).map_err(|e| e.at(here!()))?;
+        let io = IoProxy::read_vec(self, io_id, bytes).map_err(|e| e.track())?;
 
-        self.add_io(io, io_id, IoDirection::In).map_err(|e| e.at(here!()))
+        self.add_io(io, io_id, IoDirection::In).map_err(|e| e.track())
     }
 
     /// Zero-copy: borrows `bytes` without copying.
@@ -727,25 +726,25 @@ impl Context {
     /// The `'static` lifetime means callers must guarantee the data outlives the Context.
     /// In practice, the ABI layer (imageflow_abi) uses transmute to erase the real lifetime.
     pub fn add_input_buffer(&mut self, io_id: i32, bytes: &'static [u8]) -> Result<()> {
-        let io = IoProxy::read_slice(self, io_id, bytes).map_err(|e| e.at(here!()))?;
+        let io = IoProxy::read_slice(self, io_id, bytes).map_err(|e| e.track())?;
 
-        self.add_io(io, io_id, IoDirection::In).map_err(|e| e.at(here!()))
+        self.add_io(io, io_id, IoDirection::In).map_err(|e| e.track())
     }
 
     pub fn add_output_buffer(&mut self, io_id: i32) -> Result<()> {
-        let io = IoProxy::create_output_buffer(self, io_id).map_err(|e| e.at(here!()))?;
+        let io = IoProxy::create_output_buffer(self, io_id).map_err(|e| e.track())?;
 
-        self.add_io(io, io_id, IoDirection::Out).map_err(|e| e.at(here!()))
+        self.add_io(io, io_id, IoDirection::Out).map_err(|e| e.track())
     }
 
     fn swap_dimensions_by_exif(&mut self, io_id: i32, image_info: &mut ImageInfo) -> Result<()> {
         let exif_maybe = self
             .get_codec(io_id)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .ensure_decoder(self)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .get_exif_rotation_flag(self)
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
 
         if let Some(exif_flag) = exif_maybe
             && (5..=8).contains(&exif_flag)
@@ -757,16 +756,16 @@ impl Context {
 
     pub fn get_unscaled_unrotated_image_info(&self, io_id: i32) -> Result<s::ImageInfo> {
         self.get_codec(io_id)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .ensure_decoder(self)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .get_unscaled_image_info(self)
-            .map_err(|e| e.at(here!()))
+            .map_err(|e| e.track())
     }
 
     pub fn get_unscaled_rotated_image_info(&mut self, io_id: i32) -> Result<s::ImageInfo> {
         let mut image_info =
-            self.get_unscaled_unrotated_image_info(io_id).map_err(|e| e.at(here!()))?;
+            self.get_unscaled_unrotated_image_info(io_id).map_err(|e| e.track())?;
 
         self.swap_dimensions_by_exif(io_id, &mut image_info)?;
         Ok(image_info)
@@ -797,16 +796,15 @@ impl Context {
 
     pub fn get_scaled_unrotated_image_info(&mut self, io_id: i32) -> Result<s::ImageInfo> {
         self.get_codec(io_id)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .ensure_decoder(self)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .get_scaled_image_info(self)
-            .map_err(|e| e.at(here!()))
+            .map_err(|e| e.track())
     }
 
     pub fn get_scaled_rotated_image_info(&mut self, io_id: i32) -> Result<s::ImageInfo> {
-        let mut image_info =
-            self.get_scaled_unrotated_image_info(io_id).map_err(|e| e.at(here!()))?;
+        let mut image_info = self.get_scaled_unrotated_image_info(io_id).map_err(|e| e.track())?;
 
         self.swap_dimensions_by_exif(io_id, &mut image_info)?;
         Ok(image_info)
@@ -814,20 +812,20 @@ impl Context {
 
     pub fn tell_decoder(&mut self, io_id: i32, tell: s::DecoderCommand) -> Result<()> {
         self.get_codec(io_id)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .ensure_decoder(self)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .tell_decoder(self, tell)
-            .map_err(|e| e.at(here!()))
+            .map_err(|e| e.track())
     }
 
     pub fn get_exif_rotation_flag(&mut self, io_id: i32) -> Result<Option<i32>> {
         self.get_codec(io_id)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .ensure_decoder(self)
-            .map_err(|e| e.at(here!()))?
+            .map_err(|e| e.track())?
             .get_exif_rotation_flag(self)
-            .map_err(|e| e.at(here!()))
+            .map_err(|e| e.track())
     }
 
     pub fn get_codec(&self, io_id: i32) -> Result<RefMut<'_, CodecInstanceContainer>> {
@@ -870,14 +868,14 @@ impl Context {
             // Context; reading or writing those specific io_ids still returns
             // their preserved failure/state via `finalize_encoder()`.
             if container.has_active_encoder() {
-                container.finalize_encoder().map_err(|e| e.at(here!()))?;
+                container.finalize_encoder().map_err(|e| e.track())?;
             }
         }
         Ok(())
     }
 
     pub fn build_1(&mut self, parsed: s::Build001) -> Result<s::ResponsePayload> {
-        let job_result = self.build_inner(parsed).map_err(|e| e.at(here!()))?;
+        let job_result = self.build_inner(parsed).map_err(|e| e.track())?;
         Ok(s::ResponsePayload::BuildResult(job_result))
     }
 
@@ -885,7 +883,7 @@ impl Context {
     pub(crate) fn build_inner(&mut self, parsed: s::Build001) -> Result<s::JobResult> {
         let g = crate::parsing::GraphTranslator::new()
             .translate_framewise(parsed.framewise)
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
 
         let inline_security = if let Some(s::Build001Config { graph_recording, security, .. }) =
             parsed.builder_config
@@ -906,15 +904,15 @@ impl Context {
 
             let (perf, raw_encodes, warnings) = {
                 let mut engine = crate::flow::execution_engine::Engine::create(ctx, g);
-                let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
+                let perf = engine.execute_many().map_err(|e| e.track())?;
                 let raw_encodes = engine.collect_encode_results();
                 let warnings = engine.take_warnings();
                 (perf, raw_encodes, warnings)
             };
-            ctx.finalize_all_encoders().map_err(|e| e.at(here!()))?;
+            ctx.finalize_all_encoders().map_err(|e| e.track())?;
             let encodes =
                 crate::flow::execution_engine::augment_encode_results(ctx, raw_encodes, &io)
-                    .map_err(|e| e.at(here!()))?;
+                    .map_err(|e| e.track())?;
 
             Ok(s::JobResult { decodes, encodes, performance: Some(perf), warnings })
         })
@@ -956,7 +954,7 @@ impl Context {
             .as_ref()
             .and_then(|s| s.trusted_policy.as_ref())
             .unwrap_or(&self.security);
-        let merged = intersect_security(upper, &policy).map_err(|e| e.at(here!()))?;
+        let merged = intersect_security(upper, &policy).map_err(|e| e.track())?;
         let state =
             self.policy_state.get_or_insert_with(|| Box::new(SecurityPolicyState::default()));
         state.trusted_policy = Some(merged);
@@ -1004,7 +1002,7 @@ impl Context {
             if tighten.allow_io_filename == Some(true) {
                 tighten.allow_io_filename = None;
             }
-            *trusted = intersect_security(trusted, &tighten).map_err(|e| e.at(here!()))?;
+            *trusted = intersect_security(trusted, &tighten).map_err(|e| e.track())?;
         }
         self.apply_security_fields_to_default(s);
         Ok(())
@@ -1118,9 +1116,9 @@ impl Context {
     ) -> Result<s::ExecutionSecurity> {
         if let Some(trusted) = self.policy_state.as_ref().and_then(|st| st.trusted_policy.as_ref())
         {
-            intersect_security(trusted, &inline).map_err(|e| e.at(here!()))
+            intersect_security(trusted, &inline).map_err(|e| e.track())
         } else {
-            override_default_security(&self.security, &inline).map_err(|e| e.at(here!()))
+            override_default_security(&self.security, &inline).map_err(|e| e.track())
         }
     }
 
@@ -1150,7 +1148,7 @@ impl Context {
         let filtered_codecs = match restrictions_ref {
             Some(r) => Some(
                 crate::codecs::capabilities::filter_enabled_codecs(&self.enabled_codecs, r)
-                    .map_err(|e| e.at(here!()))?,
+                    .map_err(|e| e.track())?,
             ),
             None => None,
         };
@@ -1196,13 +1194,13 @@ impl Context {
 
     /// For executing an operation graph (assumes you have already configured the context with IO sources/destinations as needed)
     pub fn execute_1(&mut self, what: s::Execute001) -> Result<s::ResponsePayload> {
-        let job_result = self.execute_inner(what).map_err(|e| e.at(here!()))?;
+        let job_result = self.execute_inner(what).map_err(|e| e.track())?;
         Ok(s::ResponsePayload::JobResult(job_result))
     }
     pub(crate) fn execute_inner(&mut self, what: s::Execute001) -> Result<s::JobResult> {
         let g = crate::parsing::GraphTranslator::new()
             .translate_framewise(what.framewise)
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
         if let Some(r) = what.graph_recording {
             self.configure_graph_recording(r);
         }
@@ -1212,12 +1210,12 @@ impl Context {
 
             let (perf, encodes, warnings) = {
                 let mut engine = crate::flow::execution_engine::Engine::create(ctx, g);
-                let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
+                let perf = engine.execute_many().map_err(|e| e.track())?;
                 let encodes = engine.collect_encode_results();
                 let warnings = engine.take_warnings();
                 (perf, encodes, warnings)
             };
-            ctx.finalize_all_encoders().map_err(|e| e.at(here!()))?;
+            ctx.finalize_all_encoders().map_err(|e| e.track())?;
 
             Ok(s::JobResult { decodes, encodes, performance: Some(perf), warnings })
         })
@@ -1898,7 +1896,7 @@ fn test_lazy_decoder_defers_sniffing_until_execute_with_job_security() {
 fn test_encoder_lent_pointer_stability_across_codec_growth() {
     use imageflow_types as s;
 
-    // Minimal 1x1 GIF89a (35 bytes), also exercises AppendOnlySet + ZenGifDecoder under Miri.
+    // Minimal 1x1 GIF89a (35 bytes), also exercises CodecContainer + ZenGifDecoder under Miri.
     let gif_bytes: Vec<u8> = vec![
         0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
         0x00, 0xFF, 0xFF, 0xFF, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
@@ -1929,7 +1927,7 @@ fn test_encoder_lent_pointer_stability_across_codec_growth() {
     assert!(len1 > 8);
 
     // Grow `ctx.codecs` far past initial capacity (2) to force multiple
-    // backing Vec reallocations in AddRemoveSet while pointer 1 is lent.
+    // backing Vec reallocations in CodecContainer while pointer 1 is lent.
     for id in 10..35 {
         ctx.add_output_buffer(id).unwrap();
     }

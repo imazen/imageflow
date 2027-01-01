@@ -31,7 +31,7 @@ impl NodeDef for CaptureBitmapKeyDef {
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-        ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))
+        ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.track())
     }
 
     fn can_execute(&self) -> bool {
@@ -40,7 +40,7 @@ impl NodeDef for CaptureBitmapKeyDef {
 
     fn execute(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<NodeResult> {
         let capture_id = self.get_capture_id(&ctx.weight(ix).params)?;
-        let bitmap_key = ctx.bitmap_key_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))?;
+        let bitmap_key = ctx.bitmap_key_from(ix, EdgeKind::Input).map_err(|e| e.track())?;
         ctx.c.insert_captured_bitmap_key(capture_id, bitmap_key);
         Ok(NodeResult::Frame(bitmap_key))
     }
@@ -57,8 +57,8 @@ fn decoder_get_io_id(params: &NodeParams) -> Result<i32> {
     }
 }
 fn decoder_estimate(ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-    let io_id = decoder_get_io_id(&ctx.weight(ix).params).map_err(|e| e.at(here!()))?;
-    let frame_info = ctx.c.get_scaled_unrotated_image_info(io_id).map_err(|e| e.at(here!()))?;
+    let io_id = decoder_get_io_id(&ctx.weight(ix).params).map_err(|e| e.track())?;
+    let frame_info = ctx.c.get_scaled_unrotated_image_info(io_id).map_err(|e| e.track())?;
 
     Ok(FrameEstimate::Some(FrameInfo {
         fmt: frame_info.frame_decodes_into,
@@ -76,7 +76,7 @@ impl NodeDef for DecoderDef {
     }
 
     fn validate_params(&self, p: &NodeParams) -> Result<()> {
-        decoder_get_io_id(p).map_err(|e| e.at(here!())).map(|_| ())
+        decoder_get_io_id(p).map_err(|e| e.track()).map(|_| ())
     }
 
     fn tell_decoder(&self, p: &NodeParams) -> Result<Option<(i32, Vec<s::DecoderCommand>)>> {
@@ -88,7 +88,7 @@ impl NodeDef for DecoderDef {
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-        decoder_estimate(ctx, ix).map_err(|e| e.at(here!()))
+        decoder_estimate(ctx, ix).map_err(|e| e.track())
     }
     fn can_expand(&self) -> bool {
         true
@@ -114,13 +114,12 @@ impl NodeDef for DecoderDef {
         if ignore_orientation {
             ctx.c
                 .tell_decoder(io_id, s::DecoderCommand::IgnoreExifOrientation)
-                .map_err(|e| e.at(here!()))?;
+                .map_err(|e| e.track())?;
         }
 
         // Add the necessary rotation step afterwards
         if !ignore_orientation
-            && let Some(exif_flag) =
-                ctx.c.get_exif_rotation_flag(io_id).map_err(|e| e.at(here!()))?
+            && let Some(exif_flag) = ctx.c.get_exif_rotation_flag(io_id).map_err(|e| e.track())?
             && exif_flag > 0
         {
             let new_node = ctx.graph.add_node(Node::n(
@@ -160,7 +159,7 @@ impl NodeDef for DecoderPrimitiveDef {
 
     fn validate_params(&self, p: &NodeParams) -> Result<()> {
         // TODO: validate DecoderCommands?
-        decoder_get_io_id(p).map_err(|e| e.at(here!())).map(|_| ())
+        decoder_get_io_id(p).map_err(|e| e.track()).map(|_| ())
     }
 
     fn tell_decoder(&self, p: &NodeParams) -> Result<Option<(i32, Vec<s::DecoderCommand>)>> {
@@ -173,7 +172,7 @@ impl NodeDef for DecoderPrimitiveDef {
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-        decoder_estimate(ctx, ix).map_err(|e| e.at(here!()))
+        decoder_estimate(ctx, ix).map_err(|e| e.track())
     }
     fn can_execute(&self) -> bool {
         true
@@ -205,10 +204,10 @@ impl NodeDef for DecoderPrimitiveDef {
             }
         }
 
-        let mut codec = ctx.c.get_codec(io_id).map_err(|e| e.at(here!()))?;
-        let decoder = codec.ensure_decoder(ctx.c).map_err(|e| e.at(here!()))?;
+        let mut codec = ctx.c.get_codec(io_id).map_err(|e| e.track())?;
+        let decoder = codec.ensure_decoder(ctx.c).map_err(|e| e.track())?;
 
-        let result = decoder.read_frame(ctx.c).map_err(|e| e.at(here!()))?;
+        let result = decoder.read_frame(ctx.c).map_err(|e| e.track())?;
 
         if decoder.has_more_frames()? {
             ctx.set_more_frames(true);
@@ -294,11 +293,11 @@ impl NodeDef for EncoderDef {
 
     fn validate_params(&self, p: &NodeParams) -> Result<()> {
         // TODO: validate Presets?
-        self.get(p).map_err(|e| e.at(here!())).map(|_| ())
+        self.get(p).map_err(|e| e.track()).map(|_| ())
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-        ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))
+        ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.track())
     }
     fn can_execute(&self) -> bool {
         true
@@ -307,7 +306,7 @@ impl NodeDef for EncoderDef {
     fn execute(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<NodeResult> {
         let (io_id, preset) = self.get(&ctx.weight(ix).params)?;
 
-        let input_key = ctx.bitmap_key_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))?;
+        let input_key = ctx.bitmap_key_from(ix, EdgeKind::Input).map_err(|e| e.track())?;
 
         // Validate max encode size
         let estimate = self.estimate(ctx, ix)?;
@@ -323,9 +322,9 @@ impl NodeDef for EncoderDef {
             .map(|(io_id, ix)| io_id)
             .collect::<Vec<i32>>();
 
-        let mut codec = ctx.c.get_codec(io_id).map_err(|e| e.at(here!()))?;
+        let mut codec = ctx.c.get_codec(io_id).map_err(|e| e.track())?;
         let result =
-            codec.write_frame(ctx.c, &preset, input_key, &decoders).map_err(|e| e.at(here!()))?;
+            codec.write_frame(ctx.c, &preset, input_key, &decoders).map_err(|e| e.track())?;
 
         Ok(NodeResult::Encoded(result))
     }

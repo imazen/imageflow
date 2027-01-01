@@ -211,15 +211,6 @@ dependencies = [
 
 [[package]]
 name = "arrayvec"
-version = "0.4.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd9fd44efafa8690358b7408d253adf110036b88f55672a933f01d616ad9b1b9"
-dependencies = [
- "nodrop",
-]
-
-[[package]]
-name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
@@ -254,7 +245,7 @@ dependencies = [
  "aligned",
  "anyhow",
  "arg_enum_proc_macro",
- "arrayvec 0.7.9",
+ "arrayvec",
  "log",
  "num-rational",
  "num-traits",
@@ -272,7 +263,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cfddb07216410377231960af4fcab838eaa12e013417781b78bd95ee22077f8"
 dependencies = [
  "anyhow",
- "arrayvec 0.7.9",
+ "arrayvec",
  "log",
  "nom",
  "num-rational",
@@ -285,7 +276,7 @@ version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7178fe5f7d460b13895ebb9dcb28a3a6216d2df2574a0806cb51b555d297f38"
 dependencies = [
- "arrayvec 0.7.9",
+ "arrayvec",
 ]
 
 [[package]]
@@ -365,16 +356,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faa60c943e9dd544ef921049ea5050d57b00d3ae3699bc200eb92ef3328c15ed"
 dependencies = [
  "no_std_io2",
-]
-
-[[package]]
-name = "blake2-rfc"
-version = "0.2.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d6d530bdd2d52966a6d03b7a964add7ae1a288d25214066fd4b600f0f796400"
-dependencies = [
- "arrayvec 0.4.12",
- "constant_time_eq 0.1.5",
 ]
 
 [[package]]
@@ -612,12 +593,6 @@ name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
-name = "constant_time_eq"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "245097e9a4535ee1e3e3931fcfcd55a796a44c643e8596ff6566d68f09b87bbc"
 
 [[package]]
 name = "constant_time_eq"
@@ -1373,7 +1348,6 @@ dependencies = [
  "serde",
  "serde_json",
  "slotmap",
- "tinyvec",
  "utoipa",
  "uuid",
  "whereat",
@@ -1400,12 +1374,10 @@ dependencies = [
 name = "imageflow_helpers"
 version = "0.1.0"
 dependencies = [
- "blake2-rfc",
  "chrono",
  "mimalloc",
  "regex-lite",
  "rgb",
- "zenhash",
 ]
 
 [[package]]
@@ -1939,12 +1911,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nodrop"
-version = "0.1.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72ef4a56884ca558e5ddb05a1d1e7e1bfd9a68d9ed024c21704cc98872dae1bb"
-
-[[package]]
 name = "nom"
 version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2405,7 +2371,7 @@ dependencies = [
  "aligned-vec",
  "arbitrary",
  "arg_enum_proc_macro",
- "arrayvec 0.7.9",
+ "arrayvec",
  "av-scenechange",
  "av1-grain",
  "bitstream-io",
@@ -3890,7 +3856,7 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ced0e373875085d5a580b0bcfcdbcd0ca1b841a4ba40c5944084c824d52efd79"
 dependencies = [
- "arrayvec 0.7.9",
+ "arrayvec",
  "bitreader",
  "byteorder",
  "enough",
@@ -3907,7 +3873,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efb1de8fceb15de878e3f7e5755d8c9d6a2276cbecc07f8a6e126df681d513ac"
 dependencies = [
- "arrayvec 0.7.9",
+ "arrayvec",
  "whereat",
 ]
 
@@ -4249,7 +4215,7 @@ dependencies = [
  "aligned-vec",
  "arbitrary",
  "arg_enum_proc_macro",
- "arrayvec 0.7.9",
+ "arrayvec",
  "av1-grain",
  "bitstream-io",
  "built",
@@ -4492,7 +4458,7 @@ version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
- "constant_time_eq 0.6.2",
+ "constant_time_eq",
  "crc32fast",
  "getrandom 0.4.4",
  "indexmap",

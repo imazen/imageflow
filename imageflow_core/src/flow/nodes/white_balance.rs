@@ -106,13 +106,13 @@ impl NodeDefMutateBitmap for WhiteBalanceSrgbMutDef {
         "imazen.white_balance_srgb_mut"
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let mut bitmap_bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
 
         let mut histograms: [[u64; 256]; 3] = [[0; 256]; 3];
         let pixels_sampled: u64 = bitmap_bitmap.w() as u64 * bitmap_bitmap.h() as u64;
 
-        populate_histogram(&bitmap_bitmap, &mut histograms).map_err(|e| e.at(here!()))?;
+        populate_histogram(&bitmap_bitmap, &mut histograms).map_err(|e| e.track())?;
 
         if let NodeParams::Json(s::Node::WhiteBalanceHistogramAreaThresholdSrgb { threshold }) = *p
         {

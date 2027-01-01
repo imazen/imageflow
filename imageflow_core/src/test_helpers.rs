@@ -1,6 +1,7 @@
 use crate::clients::stateless;
 use crate::internal_prelude::works_everywhere::*;
 
+#[cfg(feature = "process-testing")]
 pub mod process_testing {
     use super::*;
     use crate::clients::stateless;

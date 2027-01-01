@@ -40,13 +40,13 @@ pub fn copy_rectangle(
 
     let canvas_layout = canvas.pixel_layout();
     let (mut canvas_fmt, input_fmt) = (
-        canvas.pixel_format().map_err(|e| e.at(here!()))?,
-        input.pixel_format().map_err(|e| e.at(here!()))?,
+        canvas.pixel_format().map_err(|e| e.track())?,
+        input.pixel_format().map_err(|e| e.track())?,
     );
     if canvas_fmt == PixelFormat::Bgr32 && input_fmt == PixelFormat::Bgra32 {
-        canvas.normalize_unused_alpha().map_err(|e| e.at(here!()))?;
+        canvas.normalize_unused_alpha().map_err(|e| e.track())?;
         canvas.set_alpha_meaningful(true);
-        canvas_fmt = canvas.pixel_format().map_err(|e| e.at(here!()))?;
+        canvas_fmt = canvas.pixel_format().map_err(|e| e.track())?;
     }
     if input_fmt == PixelFormat::Bgr32 && canvas_fmt == PixelFormat::Bgra32 {
         input.normalize_unused_alpha()?;

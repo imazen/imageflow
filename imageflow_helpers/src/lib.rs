@@ -32,13 +32,12 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 pub mod colors;
 pub mod debug;
-pub mod filesystem;
-pub mod hashing;
 pub mod identifier_styles;
 pub mod preludes;
+#[cfg(feature = "process-testing")]
 pub mod process_capture;
+#[cfg(feature = "process-testing")]
 pub mod process_testing;
-pub mod util;
 
 pub mod timeywimey {
     pub fn time_bucket(seconds_per_bucket: u64, bucket_count: u64) -> u64 {
@@ -52,6 +51,7 @@ pub mod timeywimey {
         //TODO: consider if u64 is too small
         SystemTime::now().duration_since(UNIX_EPOCH).expect("Time went backwards").as_nanos() as u64
     }
+    #[cfg(feature = "process-testing")]
     pub use chrono::prelude::Utc;
 }
 

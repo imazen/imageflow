@@ -198,8 +198,8 @@ impl NodeDefOneInputOneCanvas for OrientMutDef {
             panic!("Canvas and input must be different bitmaps for orientation transform!")
         }
 
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut canvas_bitmap = bitmaps.try_borrow_mut(canvas_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let mut canvas_bitmap = bitmaps.try_borrow_mut(canvas_key).map_err(|e| e.track())?;
         let input_bitmap = bitmaps
             .get(input_key)
             .ok_or_else(|| nerror!(crate::ErrorKind::BitmapKeyNotFound))?
@@ -248,10 +248,10 @@ impl NodeDefMutateBitmap for InPlaceOrientMutDef {
         self.fqn
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, _p: &NodeParams) -> Result<()> {
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
         let stop = c.stop();
-        apply_in_place_orientation(&mut bitmap, self.orientation, &stop).map_err(|e| e.at(here!()))
+        apply_in_place_orientation(&mut bitmap, self.orientation, &stop).map_err(|e| e.track())
     }
 }
 
@@ -295,7 +295,7 @@ pub(crate) fn apply_in_place_orientation(
         Orientation::FlipH => {
             for y in 0..h {
                 if y & 63 == 0 {
-                    stop.check().map_err(|r| FlowError::from(r).at(here!()))?;
+                    stop.check().map_err(|r| FlowError::from(r).track())?;
                 }
                 let start = y * stride;
                 reverse_row_in_place(&mut data[start..start + row_bytes], bpp);
@@ -309,7 +309,7 @@ pub(crate) fn apply_in_place_orientation(
                 let (top_half, bottom_half) = data.split_at_mut(half * stride);
                 for y in 0..half {
                     if y & 63 == 0 {
-                        stop.check().map_err(|r| FlowError::from(r).at(here!()))?;
+                        stop.check().map_err(|r| FlowError::from(r).track())?;
                     }
                     let top_start = y * stride;
                     let bottom_y = (h - 1 - y) - half;

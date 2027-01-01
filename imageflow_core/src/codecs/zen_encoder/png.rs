@@ -57,7 +57,7 @@ pub(super) fn png_benefits_from_downcast(
                 && let Some(p) = pulse
                 && let Err(reason) = p.check()
             {
-                return Err(FlowError::from(reason).at(here!()));
+                return Err(FlowError::from(reason).track());
             }
             let row = &view.row(y as u32)[..w * 4];
             for px in row.as_chunks::<4>().0 {
@@ -91,7 +91,7 @@ pub(super) fn png_benefits_from_downcast(
             && let Some(p) = pulse
             && let Err(reason) = p.check()
         {
-            return Err(FlowError::from(reason).at(here!()));
+            return Err(FlowError::from(reason).track());
         }
         let row = &view.row(y as u32)[..w * 4];
         for px in row.as_chunks::<4>().0 {
@@ -174,8 +174,8 @@ impl ZenEncoder {
         minimum_quality: Option<u8>,
         max_deflate: Option<bool>,
     ) -> Result<EncodeResult> {
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
         let src_alpha_meaningful = bitmap.alpha_meaningful();
         let (w, h) = (bitmap.w(), bitmap.h());
         let (src_slice, src_stride) = bitmap.as_strided();
@@ -280,7 +280,7 @@ impl ZenEncoder {
         if self.io.can_swap_output() {
             self.io.swap_output_vec(png_bytes);
         } else {
-            self.io.write_all(&png_bytes).map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+            self.io.write_all(&png_bytes).map_err(|e| FlowError::from_encoder(e).track())?;
         }
 
         Ok(EncodeResult {

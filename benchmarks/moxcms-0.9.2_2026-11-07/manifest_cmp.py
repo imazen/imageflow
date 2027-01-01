@@ -1,5 +1,5 @@
-"""Compares two REGRESS_MANIFEST_PATH manifests by output hash (copy of
-../issue-737-iis-repro_2026-11-03/moxcms-0.8.1-vs-main/manifest_cmp.py).
+"""Compares two REGRESS_MANIFEST_PATH manifests by output hash (originally copied from
+the archived issue-737 moxcms-0.8.1-vs-main repro in git history).
 
     python3 manifest_cmp.py <before.tsv> <after.tsv>
 """

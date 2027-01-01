@@ -17,7 +17,7 @@ pub(super) const ENCODE_STREAM_STRIP_ROWS: usize = 32;
 pub(super) fn opaque_matte_to_zenpixels_color(
     matte: &imageflow_types::Color,
 ) -> Result<Option<(zenpixels::Color, bool)>> {
-    let rgba = matte.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
+    let rgba = matte.to_color_32().map_err(|e| FlowError::from(e).track())?.to_rgba8();
     if rgba.a < 255 {
         return Ok(None);
     }
@@ -155,7 +155,7 @@ pub(super) fn encode_streaming_via_row_encoder(
                 let pending = row_enc.pending_output();
                 if !pending.is_empty() {
                     let n = pending.len();
-                    io.write_all(pending).map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+                    io.write_all(pending).map_err(|e| FlowError::from_encoder(e).track())?;
                     row_enc.consume_output(n);
                 }
             } else {
@@ -167,8 +167,7 @@ pub(super) fn encode_streaming_via_row_encoder(
         })?;
         if direct_write {
             if !final_out.data().is_empty() {
-                io.write_all(final_out.data())
-                    .map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+                io.write_all(final_out.data()).map_err(|e| FlowError::from_encoder(e).track())?;
             }
         } else if out.is_empty() {
             io.swap_output_vec(final_out.into_vec());
@@ -432,7 +431,7 @@ pub(super) fn prepare_encoder_pixels<'a>(
     let stride = w_usize * 4;
     if apply_matte_now {
         crate::graphics::bitmaps::apply_matte_rgba_bytes(&mut owned, matte.unwrap().clone())
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
     }
     if force_rgb24 {
         let rgb_stride = w_usize.checked_mul(3).ok_or_else(|| err_oom!())?;

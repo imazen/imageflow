@@ -87,7 +87,7 @@ impl NodeDef for CreateCanvasNodeDef {
                 let key = ctx
                     .c
                     .borrow_bitmaps_mut()
-                    .map_err(|e| e.at(here!()))?
+                    .map_err(|e| e.track())?
                     .create_bitmap_u8(
                         w as u32,
                         h as u32,
@@ -95,7 +95,7 @@ impl NodeDef for CreateCanvasNodeDef {
                         format == PixelFormat::Bgra32,
                         compose,
                     )
-                    .map_err(|e| e.at(here!()))?;
+                    .map_err(|e| e.track())?;
 
                 let weight = &mut ctx.weight_mut(ix);
                 weight.result = NodeResult::Frame(key);

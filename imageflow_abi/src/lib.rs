@@ -244,7 +244,7 @@
 //#![cfg_attr(feature = "cargo-clippy", allow(not_unsafe_ptr_arg_deref))]
 
 use imageflow_core as c;
-use imageflow_core::{here, nerror};
+use imageflow_core::nerror;
 
 pub use crate::c::ffi::ImageflowJsonResponse as JsonResponse;
 pub use crate::c::{Context, ErrorCategory, FlowError, ThreadSafeContext};
@@ -1127,7 +1127,7 @@ pub fn create_abi_json_response(
 //            Direction::In => IoDirection::In,
 //            Direction::Out => IoDirection::Out
 //        };
-//        c.add_file_with_mode( io_id, dir, filename_str, unsafe {std::mem::transmute(mode)}).map_err(|e| e.at(here!()))?;
+//        c.add_file_with_mode( io_id, dir, filename_str, unsafe {std::mem::transmute(mode)}).map_err(|e| e.track())?;
 //        Ok(true)
 //    }));
 //
@@ -1202,17 +1202,13 @@ pub unsafe extern "C" fn imageflow_context_add_input_buffer(
             let bytes = unsafe { std::slice::from_raw_parts(buffer, buffer_byte_count) };
 
             if lifetime == Lifetime::OutlivesFunctionCall {
-                inner_context_guard
-                    .add_copied_input_buffer(io_id, bytes)
-                    .map_err(|e| e.at(here!()))?;
+                inner_context_guard.add_copied_input_buffer(io_id, bytes).map_err(|e| e.track())?;
             } else {
                 // SAFETY: C caller guarantees buffer outlives context (Lifetime::OutlivesContext).
                 // We erase the lifetime here at the ABI boundary so imageflow_core stays safe.
                 let static_bytes: &'static [u8] =
                     unsafe { std::mem::transmute::<&[u8], &'static [u8]>(bytes) };
-                inner_context_guard
-                    .add_input_buffer(io_id, static_bytes)
-                    .map_err(|e| e.at(here!()))?;
+                inner_context_guard.add_input_buffer(io_id, static_bytes).map_err(|e| e.track())?;
             }
             Ok(true)
         }))
@@ -1264,7 +1260,7 @@ pub unsafe extern "C" fn imageflow_context_add_output_buffer(
     let (mut outward_error, mut inner_context_guard) =
         lock_context_mut_and_error_or_return!(c, false);
     let result = catch_unwind(AssertUnwindSafe(|| {
-        inner_context_guard.add_output_buffer(io_id).map_err(|e| e.at(here!()))?;
+        inner_context_guard.add_output_buffer(io_id).map_err(|e| e.track())?;
         Ok(true)
     }));
     handle_result!(outward_error, result, false)
@@ -1332,8 +1328,7 @@ pub unsafe extern "C" fn imageflow_context_get_output_buffer_by_id(
         return false;
     }
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let (ptr, len) =
-            inner_context_guard.get_output_buffer_ptr(io_id).map_err(|e| e.at(here!()))?;
+        let (ptr, len) = inner_context_guard.get_output_buffer_ptr(io_id).map_err(|e| e.track())?;
 
         if len.leading_zeros() == 0 {
             Err(nerror!(ErrorKind::Category(ErrorCategory::InternalError), "Error retrieving output buffer; length overflow prevented (most significant bit set)."))
@@ -1400,7 +1395,7 @@ pub unsafe extern "C" fn imageflow_context_take_output_buffer(
         return false;
     }
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let vec = inner_context_guard.take_output_buffer(io_id).map_err(|e| e.at(here!()))?;
+        let vec = inner_context_guard.take_output_buffer(io_id).map_err(|e| e.track())?;
         let len = vec.len();
         let boxed = vec.into_boxed_slice();
         // Audited FFI ownership handoff: caller frees this `(ptr, len)` via

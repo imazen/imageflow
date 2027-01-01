@@ -510,15 +510,119 @@ impl NamedEncoders {
 /// Inline capacity of both codec lists in [`EnabledCodecs`].
 ///
 /// `EnabledCodecs` is stored inline in every `Context`, so using a fixed-capacity
-/// `tinyvec::ArrayVec` keeps both decoder and encoder lists stack-only (36 bytes
+/// stack-inline [`CodecList`] keeps both decoder and encoder lists stack-only (34 bytes
 /// total, zero unsafe code, zero heap allocations) and keeps `ThreadSafeContext`
 /// comfortably within its `<= 560` byte budget across all feature combinations.
 const CODEC_LIST_INLINE: usize = 16;
 
+/// Fixed-capacity, Pure safe-Rust stack-inline list for small `Copy + Default` items.
+///
+/// Replaces `tinyvec::ArrayVec` inside [`EnabledCodecs`] with a 1-byte length field
+/// (`len: u8`), shrinking each 16-item codec list to 17 bytes (`EnabledCodecs` = 34 bytes).
+#[derive(Clone)]
+pub struct CodecList<T, const N: usize> {
+    items: [T; N],
+    len: u8,
+}
+
+impl<T: Copy + Default, const N: usize> CodecList<T, N> {
+    pub const fn new_with(default: T) -> Self {
+        assert!(N <= u8::MAX as usize, "CodecList capacity must fit in u8");
+        Self { items: [default; N], len: 0 }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T] {
+        &self.items[..self.len as usize]
+    }
+
+    #[inline]
+    pub fn push(&mut self, item: T) {
+        let len = self.len as usize;
+        assert!(len < N, "CodecList capacity ({N}) exceeded");
+        self.items[len] = item;
+        self.len = (len + 1) as u8;
+    }
+
+    #[inline]
+    pub fn insert(&mut self, index: usize, item: T) {
+        let len = self.len as usize;
+        assert!(index <= len, "CodecList::insert index ({index}) > len ({len})");
+        assert!(len < N, "CodecList capacity ({N}) exceeded");
+        self.items.copy_within(index..len, index + 1);
+        self.items[index] = item;
+        self.len = (len + 1) as u8;
+    }
+
+    pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut f: F) {
+        let len = self.len as usize;
+        let mut write = 0;
+        for read in 0..len {
+            if f(&self.items[read]) {
+                self.items[write] = self.items[read];
+                write += 1;
+            }
+        }
+        self.len = write as u8;
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
+impl<T: Copy + Default, const N: usize> Default for CodecList<T, N> {
+    fn default() -> Self {
+        assert!(N <= u8::MAX as usize, "CodecList capacity must fit in u8");
+        Self { items: [T::default(); N], len: 0 }
+    }
+}
+
+impl<T: Copy + Default, const N: usize> std::ops::Deref for CodecList<T, N> {
+    type Target = [T];
+
+    #[inline]
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: Copy + Default, const N: usize> AsRef<[T]> for CodecList<T, N> {
+    #[inline]
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: Copy + Default + std::fmt::Debug, const N: usize> std::fmt::Debug for CodecList<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.as_slice()).finish()
+    }
+}
+
+impl<T: Copy + Default + PartialEq, const N: usize> PartialEq for CodecList<T, N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Copy + Default + Eq, const N: usize> Eq for CodecList<T, N> {}
+
+impl<T: Copy + Default, const N: usize> FromIterator<T> for CodecList<T, N> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut list = Self::default();
+        for item in iter {
+            list.push(item);
+        }
+        list
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnabledCodecs {
-    pub decoders: ::tinyvec::ArrayVec<[NamedDecoders; CODEC_LIST_INLINE]>,
-    pub encoders: ::tinyvec::ArrayVec<[NamedEncoders; CODEC_LIST_INLINE]>,
+    pub decoders: CodecList<NamedDecoders, CODEC_LIST_INLINE>,
+    pub encoders: CodecList<NamedEncoders, CODEC_LIST_INLINE>,
 }
 impl Default for EnabledCodecs {
     fn default() -> Self {
@@ -781,7 +885,7 @@ impl CodecInstanceContainer {
             if let Err(err) = check_input_length(&mut io, c.current_security().max_input_file_bytes)
             {
                 self.state = CodecState::DecoderPlaceholder(io);
-                return Err(err.at(here!()));
+                return Err(err.track());
             }
 
             // Two-tier magic-byte sniff: always inspect at most FAST_PEEK_BYTES
@@ -837,7 +941,7 @@ impl CodecInstanceContainer {
                                             &deep_buf[..n + extra],
                                             restrictions,
                                         ),
-                                    Err(e) => Err(FlowError::from_decoder(e).at(here!())),
+                                    Err(e) => Err(FlowError::from_decoder(e).track()),
                                 }
                             }
                             _ => effective_codecs.find_decoder_for_magic_bytes_with_restrictions(
@@ -847,13 +951,13 @@ impl CodecInstanceContainer {
                         };
                         if let Err(e) = io.seek(io::SeekFrom::Start(0)) {
                             self.state = CodecState::DecoderPlaceholder(io);
-                            return Err(FlowError::from_decoder(e).at(here!()));
+                            return Err(FlowError::from_decoder(e).track());
                         }
                         res
                     }
                     Err(e) => {
                         self.state = CodecState::DecoderPlaceholder(io);
-                        return Err(FlowError::from_decoder(e).at(here!()));
+                        return Err(FlowError::from_decoder(e).track());
                     }
                 }
             };
@@ -864,7 +968,7 @@ impl CodecInstanceContainer {
                     // Restore placeholder so repeated callers see the exact
                     // same failure (and a later context config change can retry).
                     self.state = CodecState::DecoderPlaceholder(io);
-                    return Err(err.at(here!()));
+                    return Err(err.track());
                 }
             };
 
@@ -873,7 +977,7 @@ impl CodecInstanceContainer {
             let mut decoder = match named.create(c, io, self.io_id) {
                 Ok(decoder) => decoder,
                 Err(err) => {
-                    let err = err.at(here!());
+                    let err = err.track();
                     if !err.kind.is_oom() {
                         self.state = CodecState::DecoderFailed(Box::new(err.clone()));
                     }
@@ -882,7 +986,7 @@ impl CodecInstanceContainer {
             };
 
             if let Err(err) = decoder.initialize(c) {
-                let err = err.at(here!());
+                let err = err.track();
                 if !err.kind.is_oom() {
                     self.state = CodecState::DecoderFailed(Box::new(err.clone()));
                 }
@@ -963,7 +1067,7 @@ impl CodecInstanceContainer {
             // ceiling immediately; per-job tightening is re-checked lazily in
             // `ensure_decoder` without running any codec parser here.
             check_input_length(&mut io, c.current_security().max_input_file_bytes)
-                .map_err(|e| e.at(here!()))?;
+                .map_err(|e| e.track())?;
             Ok(CodecInstanceContainer { io_id, state: CodecState::DecoderPlaceholder(io) })
         }
     }
@@ -989,7 +1093,7 @@ impl CodecInstanceContainer {
                     if err.kind.is_oom() {
                         return Err(err);
                     }
-                    let err = capabilities::enrich_encode_denied_error(c, preset, err).at(here!());
+                    let err = capabilities::enrich_encode_denied_error(c, preset, err).track();
                     self.state = CodecState::EncoderFailed(Box::new(err.clone()));
                     return Err(err);
                 }
@@ -1004,7 +1108,7 @@ impl CodecInstanceContainer {
                 let anim = e.supports_animation();
                 match e
                     .write_frame(c, preset, bitmap_key, decoder_io_ids)
-                    .map_err(|e| e.at(here!()))
+                    .map_err(|e| e.track())
                 {
                     Err(e) => Err(e),
                     Ok(result) => match result.bytes {
@@ -1098,14 +1202,14 @@ impl CodecInstanceContainer {
                     if err.kind.is_oom() {
                         return Err(err);
                     }
-                    let err = err.at(here!());
+                    let err = err.track();
                     self.state = CodecState::EncoderFailed(Box::new(err.clone()));
                     return Err(err);
                 }
             };
             use std::io::Write;
             if let Err(err) = io.flush() {
-                let err = FlowError::from_encoder(err).at(here!());
+                let err = FlowError::from_encoder(err).track();
                 if !err.kind.is_oom() {
                     self.state = CodecState::EncoderFailed(Box::new(err.clone()));
                 }
@@ -1119,7 +1223,7 @@ impl CodecInstanceContainer {
     /// Finalize the encoder and move the output buffer out as an owned `Vec<u8>`.
     /// After this call, the buffer is gone — further access will error.
     pub fn take_output_buffer(&mut self) -> Result<Vec<u8>> {
-        self.finalize_encoder().map_err(|e| e.at(here!()))?;
+        self.finalize_encoder().map_err(|e| e.track())?;
         // Check for forbidden states before committing the replace,
         // so we don't destroy a Lent IoProxy (which would dangle the raw pointer).
         match self.state {
@@ -1163,7 +1267,7 @@ impl CodecInstanceContainer {
         // Only EncoderPlaceholder / EncoderReady reach here — safe to replace with Taken.
         match std::mem::replace(&mut self.state, CodecState::EncoderTaken) {
             CodecState::EncoderPlaceholder(io) | CodecState::EncoderReady(io) => {
-                io.into_output_vec().map_err(|e| e.at(here!()))
+                io.into_output_vec().map_err(|e| e.track())
             }
             _ => unreachable!(),
         }
@@ -1177,12 +1281,12 @@ impl CodecInstanceContainer {
     /// and the buffer is not taken. Caller must ensure no mutable access occurs
     /// when dereferencing the pointer.
     pub fn output_buffer_raw_parts(&mut self) -> Result<(*const u8, usize)> {
-        self.finalize_encoder().map_err(|e| e.at(here!()))?;
+        self.finalize_encoder().map_err(|e| e.track())?;
         match self.state {
             CodecState::EncoderPlaceholder(ref io) | CodecState::EncoderReady(ref io) => {
                 // Validate that this IoProxy backs a memory buffer before moving
                 // state, so a non-buffer output (e.g. file) is not lost on error.
-                let _ = io.output_buffer_raw_parts().map_err(|e| e.at(here!()))?;
+                let _ = io.output_buffer_raw_parts().map_err(|e| e.track())?;
                 let io = match std::mem::replace(&mut self.state, CodecState::Transitioning) {
                     CodecState::EncoderPlaceholder(io) | CodecState::EncoderReady(io) => io,
                     _ => unreachable!(),
@@ -1192,14 +1296,12 @@ impl CodecInstanceContainer {
                 self.state = CodecState::EncoderLent(io);
                 match self.state {
                     CodecState::EncoderLent(ref io) => {
-                        io.output_buffer_raw_parts().map_err(|e| e.at(here!()))
+                        io.output_buffer_raw_parts().map_err(|e| e.track())
                     }
                     _ => unreachable!(),
                 }
             }
-            CodecState::EncoderLent(ref io) => {
-                io.output_buffer_raw_parts().map_err(|e| e.at(here!()))
-            }
+            CodecState::EncoderLent(ref io) => io.output_buffer_raw_parts().map_err(|e| e.track()),
             CodecState::EncoderTaken => Err(nerror!(
                 ErrorKind::InvalidArgument,
                 "Output buffer for io_id {} has already been taken",
@@ -1232,9 +1334,9 @@ mod enabled_codecs_size_tests {
     /// `EnabledCodecs` lives inline in `Context`, and every context builds one,
     /// so a list that spills costs a heap allocation per context that
     /// `Context::calculate_heap_allocations` does not model. With
-    /// `tinyvec::TinyVec` and `CODEC_LIST_INLINE = 16`, both the decoder and
-    /// encoder lists fit inline without spilling in every feature configuration
-    /// (`c-codecs`, `zen-codecs`, or both).
+    /// [`CodecList`] and `CODEC_LIST_INLINE = 16`, both the decoder and
+    /// encoder lists fit inline without heap allocations in every feature
+    /// configuration.
     #[test]
     fn enabled_codecs_fit_inline_in_all_builds() {
         let codecs = EnabledCodecs::default();
@@ -1252,18 +1354,18 @@ mod enabled_codecs_size_tests {
         );
     }
 
-    /// Pins the `tinyvec::ArrayVec` layout for [`EnabledCodecs`].
+    /// Pins the inline [`CodecList`] layout for [`EnabledCodecs`].
     #[test]
     #[cfg(target_pointer_width = "64")]
-    fn tinyvec_inline_layout_stays_compact() {
+    fn enabled_codecs_inline_layout_stays_compact() {
         assert_eq!(1, size_of::<NamedDecoders>());
         assert_eq!(1, size_of::<NamedEncoders>());
         assert_eq!(
-            2 * size_of::<::tinyvec::ArrayVec<[NamedDecoders; CODEC_LIST_INLINE]>>(),
+            2 * size_of::<CodecList<NamedDecoders, CODEC_LIST_INLINE>>(),
             size_of::<EnabledCodecs>()
         );
         assert!(
-            size_of::<EnabledCodecs>() <= 40,
+            size_of::<EnabledCodecs>() <= 36,
             "EnabledCodecs grew to {} bytes",
             size_of::<EnabledCodecs>()
         );

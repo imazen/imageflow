@@ -41,9 +41,9 @@ pub(crate) fn create_encoder(
                 allow,
                 None,
             )
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
             create_encoder_auto(c, io, bitmap_key, decoder_io_ids, details)
-                .map_err(|e| e.at(here!()))?
+                .map_err(|e| e.track())?
         }
         s::EncoderPreset::Format {
             format,
@@ -68,9 +68,9 @@ pub(crate) fn create_encoder(
                 allow,
                 encoder_hints,
             )
-            .map_err(|e| e.at(here!()))?;
+            .map_err(|e| e.track())?;
             create_encoder_auto(c, io, bitmap_key, decoder_io_ids, details)
-                .map_err(|e| e.at(here!()))?
+                .map_err(|e| e.track())?
         }
         s::EncoderPreset::Gif => {
             #[cfg(feature = "gif")]
@@ -84,7 +84,7 @@ pub(crate) fn create_encoder(
                 let inner: Box<dyn Encoder> = match picked {
                     crate::codecs::NamedEncoders::ZenGifEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_gif(c, io, bitmap_key, None)
-                            .map_err(|e| e.at(here!()))?,
+                            .map_err(|e| e.track())?,
                     ),
                     _ => unreachable!("is_gif() matched but no branch handled {:?}", picked),
                 };
@@ -111,7 +111,7 @@ pub(crate) fn create_encoder(
                         maximum_deflate,
                         None,
                     )
-                    .map_err(|e| e.at(here!()))?,
+                    .map_err(|e| e.track())?,
                 )
             }
             #[cfg(not(feature = "zen-codecs"))]
@@ -156,7 +156,7 @@ pub(crate) fn create_encoder(
                             matte.clone(),
                             None,
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     ),
                     crate::codecs::NamedEncoders::MozjpegRsEncoder => Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_mozjpeg_rs(
@@ -166,7 +166,7 @@ pub(crate) fn create_encoder(
                             progressive,
                             matte.clone(),
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     ),
                     _ => unreachable!("is_jpeg() matched but no branch handled {:?}", picked),
                 };
@@ -212,7 +212,7 @@ pub(crate) fn create_encoder(
                             optimize_huffman_coding,
                             matte.clone(),
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     ),
                     // Intentionally no MozjpegRsEncoder arm — mozjpeg-rs always
                     // optimizes Huffman tables and can't honor the disable toggle.
@@ -238,7 +238,7 @@ pub(crate) fn create_encoder(
                         maximum_deflate,
                         None,
                     )
-                    .map_err(|e| e.at(here!()))?,
+                    .map_err(|e| e.track())?,
                 )
             }
             #[cfg(not(feature = "zen-codecs"))]
@@ -280,7 +280,7 @@ pub(crate) fn create_encoder(
                             None,
                             matte.clone(),
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     ),
                     _ => unreachable!("is_png() matched but no branch handled {:?}", picked),
                 };
@@ -315,7 +315,7 @@ pub(crate) fn create_encoder(
                             None,
                             None,
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     ),
                     _ => unreachable!("is_webp() matched but no branch handled {:?}", picked),
                 };
@@ -351,7 +351,7 @@ pub(crate) fn create_encoder(
                             None,
                             None,
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     ),
                     _ => unreachable!("is_webp() matched but no branch handled {:?}", picked),
                 };
@@ -401,7 +401,7 @@ fn create_encoder_auto(
                             bitmap_key,
                             details.matte.clone(),
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     )
                 }
                 #[cfg(not(feature = "gif"))]
@@ -415,7 +415,7 @@ fn create_encoder_auto(
             OutputImageFormat::Jpeg | OutputImageFormat::Jpg => {
                 #[cfg(feature = "zen-codecs")]
                 {
-                    create_zen_jpeg_auto(ctx, io, details).map_err(|e| e.at(here!()))?
+                    create_zen_jpeg_auto(ctx, io, details).map_err(|e| e.track())?
                 }
                 #[cfg(not(feature = "zen-codecs"))]
                 {
@@ -426,11 +426,11 @@ fn create_encoder_auto(
                 }
             }
             OutputImageFormat::Png => create_png_auto(ctx, io, bitmap_key, decoder_io_ids, details)
-                .map_err(|e| e.at(here!()))?,
+                .map_err(|e| e.track())?,
             OutputImageFormat::Webp => {
                 #[cfg(feature = "zen-codecs")]
                 {
-                    create_zen_webp_auto(ctx, io, details).map_err(|e| e.at(here!()))?
+                    create_zen_webp_auto(ctx, io, details).map_err(|e| e.track())?
                 }
                 #[cfg(not(feature = "zen-codecs"))]
                 {
@@ -483,7 +483,7 @@ fn create_encoder_auto(
                             generic_quality,
                             details.matte.clone(),
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     )
                 }
                 #[cfg(not(feature = "zen-codecs"))]
@@ -526,7 +526,7 @@ fn create_encoder_auto(
                             lossless,
                             details.matte.clone(),
                         )
-                        .map_err(|e| e.at(here!()))?,
+                        .map_err(|e| e.track())?,
                     )
                 }
                 #[cfg(not(feature = "zen-codecs"))]
@@ -850,7 +850,7 @@ fn create_zen_jpeg_auto(
                     details.matte.clone(),
                     generic_quality,
                 )
-                .map_err(|e| e.at(here!()))?,
+                .map_err(|e| e.track())?,
             ))
         }
         JpegEncoderStyle::LibjpegTurbo => {
@@ -867,7 +867,7 @@ fn create_zen_jpeg_auto(
                     Some(progressive),
                     details.matte.clone(),
                 )
-                .map_err(|e| e.at(here!()))?,
+                .map_err(|e| e.track())?,
             ))
         }
         JpegEncoderStyle::Default => {
@@ -897,7 +897,7 @@ fn create_zen_jpeg_auto(
                         Some(progressive),
                         details.matte.clone(),
                     )
-                    .map_err(|e| e.at(here!()))?,
+                    .map_err(|e| e.track())?,
                 ))
             } else {
                 // Use `zenjpeg` (jpegli) for Auto-selected JPEG or when `mozjpeg-rs` is denied.
@@ -917,7 +917,7 @@ fn create_zen_jpeg_auto(
                         details.matte.clone(),
                         generic_quality,
                     )
-                    .map_err(|e| e.at(here!()))?,
+                    .map_err(|e| e.track())?,
                 ))
             }
         }
@@ -934,7 +934,7 @@ fn create_zen_jpeg_auto(
                     Some(progressive),
                     details.matte.clone(),
                 )
-                .map_err(|e| e.at(here!()))?,
+                .map_err(|e| e.track())?,
             ))
         }
     }
@@ -981,7 +981,7 @@ fn create_zen_webp_auto(
             details.matte.clone(),
             generic_quality,
         )
-        .map_err(|e| e.at(here!()))?,
+        .map_err(|e| e.track())?,
     ))
 }
 
@@ -1007,7 +1007,7 @@ fn create_lossless_png_auto(
                     max_deflate,
                     matte,
                 )
-                .map_err(|e| e.at(here!()))?,
+                .map_err(|e| e.track())?,
             )),
             _ => unreachable!("is_png() matched unhandled encoder {:?}", picked),
         }
@@ -1043,7 +1043,7 @@ fn create_quantized_png_auto(
                 max_deflate,
                 matte,
             )
-            .map_err(|e| e.at(here!()))?,
+            .map_err(|e| e.track())?,
         ))
     }
     #[cfg(not(feature = "zen-codecs"))]
@@ -1181,15 +1181,15 @@ fn build_auto_encoder_details(
     let source_image_info: Option<ImageInfo> = if !decoder_io_ids.is_empty() {
         Some(
             ctx.get_unscaled_unrotated_image_info(*decoder_io_ids.first().unwrap())
-                .map_err(|e| e.at(here!()))?,
+                .map_err(|e| e.track())?,
         )
     } else {
         None
     };
     let source_image_info_copy = source_image_info.clone();
 
-    let bitmaps = ctx.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-    let final_bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+    let bitmaps = ctx.borrow_bitmaps().map_err(|e| e.track())?;
+    let final_bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
 
     let needs_alpha = final_bitmap.alpha_meaningful() && !matte_is_opaque;
     let final_pixel_count = final_bitmap.w() as u64 * final_bitmap.h() as u64;

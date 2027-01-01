@@ -1,4 +1,4 @@
-use imageflow_core::{here, nerror};
+use imageflow_core::nerror;
 #[allow(unused_imports)]
 use imageflow_helpers as hlp;
 use imageflow_types as s;
@@ -439,14 +439,14 @@ impl IoTestTranslator {
     pub fn add(&self, c: &mut Context, io_id: i32, io_enum: IoTestEnum) -> Result<(), FlowError> {
         match io_enum {
             IoTestEnum::ByteArray(vec) => {
-                c.add_copied_input_buffer(io_id, &vec).map_err(|e| e.at(here!()))
+                c.add_copied_input_buffer(io_id, &vec).map_err(|e| e.track())
             }
             IoTestEnum::Url(url) => {
-                let bytes = get_url_bytes_with_retry(&url).map_err(|e| e.at(here!()))?;
-                c.add_input_vector(io_id, bytes).map_err(|e| e.at(here!()))
+                let bytes = get_url_bytes_with_retry(&url).map_err(|e| e.track())?;
+                c.add_input_vector(io_id, bytes).map_err(|e| e.track())
             }
 
-            IoTestEnum::OutputBuffer => c.add_output_buffer(io_id).map_err(|e| e.at(here!())),
+            IoTestEnum::OutputBuffer => c.add_output_buffer(io_id).map_err(|e| e.track()),
         }
     }
 }
@@ -459,7 +459,7 @@ pub fn build_steps(
     debug: bool,
 ) -> Result<ResponsePayload, FlowError> {
     build_framewise(context, s::Framewise::Steps(steps.to_vec()), io, security, debug)
-        .map_err(|e| e.at(here!()))
+        .map_err(|e| e.track())
 }
 
 pub fn build_framewise(
@@ -842,13 +842,12 @@ pub fn compare_with(
     image_context.add_copied_input_buffer(0, actual_bytes).unwrap();
     let actual_bitmap_key = decode_image(&mut image_context, 0);
 
-    let actual_bitmaps = image_context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
-    let actual_bm =
-        actual_bitmaps.try_borrow(actual_bitmap_key).map_err(|e| e.at(here!())).unwrap();
+    let actual_bitmaps = image_context.borrow_bitmaps().map_err(|e| e.track()).unwrap();
+    let actual_bm = actual_bitmaps.try_borrow(actual_bitmap_key).map_err(|e| e.track()).unwrap();
 
-    let expected_bitmaps = expected_context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
+    let expected_bitmaps = expected_context.borrow_bitmaps().map_err(|e| e.track()).unwrap();
     let expected_bm =
-        expected_bitmaps.try_borrow(expected_bitmap_key).map_err(|e| e.at(here!())).unwrap();
+        expected_bitmaps.try_borrow(expected_bitmap_key).map_err(|e| e.track()).unwrap();
 
     let (passed, _zdsim) =
         compare_bitmaps_zensim(&actual_bm, &expected_bm, &tolerance, "compare_with", do_panic);
@@ -868,8 +867,8 @@ pub fn check_visual_bitmap(
     tolerance: &Tolerance,
 ) -> bool {
     test_init();
-    let bitmaps = context.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
-    let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!())).unwrap();
+    let bitmaps = context.borrow_bitmaps().map_err(|e| e.track()).unwrap();
+    let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track()).unwrap();
 
     // Normalize alpha for bitmaps where alpha is not meaningful (e.g., JPEG output).
     // Without this, the alpha channel contains platform-dependent values — some SIMD
@@ -908,8 +907,8 @@ pub fn check_visual_bytes(
     ctx.add_copied_input_buffer(0, bytes).unwrap();
     let bitmap_key = decode_image(&mut ctx, 0);
 
-    let bitmaps = ctx.borrow_bitmaps().map_err(|e| e.at(here!())).unwrap();
-    let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!())).unwrap();
+    let bitmaps = ctx.borrow_bitmaps().map_err(|e| e.track()).unwrap();
+    let mut bm = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track()).unwrap();
     bm.normalize_unused_alpha().unwrap();
     let w = bm.w() as usize;
     let h = bm.h() as usize;

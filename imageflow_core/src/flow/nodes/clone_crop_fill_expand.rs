@@ -108,8 +108,8 @@ impl NodeDefMutateBitmap for FillRectNodeDef {
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, p: &NodeParams) -> Result<()> {
         if let NodeParams::Json(s::Node::FillRect { x1, x2, y1, y2, ref color }) = *p {
-            let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+            let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+            let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
 
             bitmap.set_compositing(BitmapCompositing::BlendWithSelf);
 
@@ -128,7 +128,7 @@ impl NodeDefMutateBitmap for FillRectNodeDef {
                     p
                 ));
             }
-            bitmap.fill_rect(x1, y1, x2, y2, color).map_err(|e| e.at(here!()))?;
+            bitmap.fill_rect(x1, y1, x2, y2, color).map_err(|e| e.track())?;
 
             Ok(())
         } else {
@@ -155,7 +155,7 @@ impl NodeDefOneInputExpand for CloneDef {
         params: NodeParams,
         parent: FrameInfo,
     ) -> Result<()> {
-        let parent = ctx.frame_info_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))?;
+        let parent = ctx.frame_info_from(ix, EdgeKind::Input).map_err(|e| e.track())?;
 
         let canvas_params = s::Node::CreateCanvas {
             w: parent.w as usize,
@@ -544,13 +544,13 @@ impl NodeDef for CropMutNodeDef {
     }
 
     fn validate_params(&self, p: &NodeParams) -> Result<()> {
-        self.est_validate(p, FrameEstimate::None, false).map(|_| ()).map_err(|e| e.at(here!()))
+        self.est_validate(p, FrameEstimate::None, false).map(|_| ()).map_err(|e| e.track())
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
-        let input_est = ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.at(here!()))?;
+        let input_est = ctx.frame_est_from(ix, EdgeKind::Input).map_err(|e| e.track())?;
         let p = &ctx.weight(ix).params;
-        self.est_validate(p, input_est, true).map_err(|e| e.at(here!()))
+        self.est_validate(p, input_est, true).map_err(|e| e.track())
     }
 
     fn can_execute(&self) -> bool {
@@ -561,11 +561,11 @@ impl NodeDef for CropMutNodeDef {
         if let NodeParams::Json(s::Node::Crop { x1, x2, y1, y2 }) = ctx.weight(ix).params {
             let bitmap_key = ctx
                 .bitmap_key_from(ix, EdgeKind::Input)
-                .map_err(|e| e.at(here!()).with_ctx_mut(ctx, ix))?;
+                .map_err(|e| e.track().with_ctx_mut(ctx, ix))?;
 
             {
-                let bitmaps = ctx.c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
+                let bitmaps = ctx.c.borrow_bitmaps().map_err(|e| e.track())?;
+                let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.track())?;
 
                 // Validate against actual bitmap
                 let _ = self
@@ -574,9 +574,9 @@ impl NodeDef for CropMutNodeDef {
                         FrameEstimate::Some(bitmap.frame_info()),
                         true,
                     )
-                    .map_err(|e| e.at(here!()))?;
+                    .map_err(|e| e.track())?;
 
-                bitmap.crop(x1, y1, x2, y2).map_err(|e| e.at(here!()))?;
+                bitmap.crop(x1, y1, x2, y2).map_err(|e| e.track())?;
             }
 
             ctx.consume_parent_result(ix, EdgeKind::Input)?;
@@ -613,8 +613,8 @@ impl NodeDefOneInputExpand for CropWhitespaceDef {
             // detect bounds, increase, and replace with crop
             let (x1, y1, x2, y2) = match ctx.first_parent_input_weight(ix).unwrap().result {
                 NodeResult::Frame(bitmap_key) => {
-                    let bitmaps = ctx.c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-                    let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+                    let bitmaps = ctx.c.borrow_bitmaps().map_err(|e| e.track())?;
+                    let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
 
                     if let Some(rect) =
                         crate::graphics::whitespace::detect_content(&bitmap, threshold)

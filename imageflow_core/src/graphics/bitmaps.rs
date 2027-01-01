@@ -206,7 +206,7 @@ pub(crate) fn apply_matte_rgba_bytes(
     bytes: &mut [u8],
     matte_color: imageflow_types::Color,
 ) -> Result<(), FlowError> {
-    let matte = matte_color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
+    let matte = matte_color.to_color_32().map_err(|e| FlowError::from(e).track())?.to_rgba8();
     apply_matte_rgba8_slice(bytes, matte);
     Ok(())
 }
@@ -419,7 +419,7 @@ impl Bitmap {
         color: &imageflow_types::Color,
     ) -> Result<(), FlowError> {
         let color_srgb_argb = color.to_color_32()?;
-        self.fill_rectangle(color_srgb_argb, x, y, x2, y2).map_err(|e| e.at(here!()))
+        self.fill_rectangle(color_srgb_argb, x, y, x2, y2).map_err(|e| e.track())
     }
 
     pub fn fill_rectangle(
@@ -492,7 +492,7 @@ impl Bitmap {
         }
         if self.alpha_meaningful() {
             let matte_rgba =
-                matte.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
+                matte.to_color_32().map_err(|e| FlowError::from(e).track())?.to_rgba8();
             for row in self.rows_mut() {
                 apply_matte_rgba8_slice(row, matte_rgba);
             }
@@ -548,7 +548,7 @@ impl Bitmap {
                 stride_bytes
             ));
         }
-        Bitmap::check_dimensions::<u8>(stride_bytes, h as usize).map_err(|e| e.at(here!()))?;
+        Bitmap::check_dimensions::<u8>(stride_bytes, h as usize).map_err(|e| e.track())?;
 
         let pixels = PixelBuf::new_raw_zeroed_aligned(w, h, zen_fmt, RowAlign::Cache64).map_err(
             |e| {
@@ -574,7 +574,7 @@ impl Bitmap {
         if let BitmapCompositing::BlendWithMatte(c) = compositing_mode
             && c != imageflow_types::Color::Transparent
         {
-            b.fill_rect(0, 0, w, h, &c).map_err(|e| e.at(here!()))?;
+            b.fill_rect(0, 0, w, h, &c).map_err(|e| e.track())?;
         }
         Ok(b)
     }

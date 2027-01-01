@@ -33,14 +33,14 @@ impl ZenEncoder {
         progressive: bool,
     ) -> Result<EncodeResult> {
         // ── Native JPEG path ──
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
         let src_alpha_meaningful = bitmap.alpha_meaningful();
 
         let w = bitmap.w() as usize;
         let h = bitmap.h() as usize;
         let (src_slice, src_stride) = bitmap.as_strided();
-        let src_fmt = bitmap.pixel_format().map_err(|e| e.at(here!()))?;
+        let src_fmt = bitmap.pixel_format().map_err(|e| e.track())?;
 
         let mut needs_matte_copy = src_alpha_meaningful && src_fmt == PixelFormat::Bgra32;
         if needs_matte_copy {
@@ -102,7 +102,7 @@ impl ZenEncoder {
         let private_matted: Option<Vec<u8>> = if needs_matte_copy && stream_matte_plan.is_none() {
             let mut owned = copy_packed_4bpp(src_slice, w, h, src_stride)?;
             crate::graphics::bitmaps::apply_matte_rgba_bytes(&mut owned, matte_color.clone())
-                .map_err(|e| e.at(here!()))?;
+                .map_err(|e| e.track())?;
             Some(owned)
         } else {
             None
@@ -277,7 +277,7 @@ impl ZenEncoder {
         if self.io.can_swap_output() {
             self.io.swap_output_vec(jpeg_bytes);
         } else {
-            self.io.write_all(&jpeg_bytes).map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+            self.io.write_all(&jpeg_bytes).map_err(|e| FlowError::from_encoder(e).track())?;
         }
 
         Ok(EncodeResult {
@@ -299,8 +299,8 @@ impl ZenEncoder {
     ) -> Result<EncodeResult> {
         use zc::encode::EncoderConfig as _;
 
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.at(here!()))?;
+        let bitmaps = c.borrow_bitmaps().map_err(|e| e.track())?;
+        let bitmap = bitmaps.try_borrow(bitmap_key).map_err(|e| e.track())?;
         let src_alpha_meaningful = bitmap.alpha_meaningful();
         let (w, h) = (bitmap.w(), bitmap.h());
         let (src_slice, src_stride) = bitmap.as_strided();

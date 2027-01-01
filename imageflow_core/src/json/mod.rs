@@ -34,7 +34,7 @@ pub fn invoke(context: &mut Context, endpoint: &str, json: &[u8]) -> Result<Json
 }
 
 pub fn try_invoke_static(endpoint: &str, json: &[u8]) -> Result<Option<JsonResponse>> {
-    endpoints::try_invoke_static(endpoint, json).map_err(|e| e.at(here!()))
+    endpoints::try_invoke_static(endpoint, json).map_err(|e| e.track())
 }
 
 /// Default JSON size limit (64 MB), used when no context-configured limit is available.
@@ -65,7 +65,7 @@ where
     }
     match serde_json::from_slice(json) {
         Ok(d) => Ok(d),
-        Err(e) => Err(FlowError::from_serde(e, json, std::any::type_name::<D>()).at(here!())),
+        Err(e) => Err(FlowError::from_serde(e, json, std::any::type_name::<D>()).track()),
     }
 }
 

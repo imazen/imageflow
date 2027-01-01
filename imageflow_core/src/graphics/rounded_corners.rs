@@ -120,7 +120,7 @@ pub fn flow_bitmap_rgba_clear_around_rounded_corners(
         return Ok(());
     }
 
-    let matte32 = color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?;
+    let matte32 = color.to_color_32().map_err(|e| FlowError::from(e).track())?;
     let matte = matte32.to_rgba8();
     let matte_a_f32 = f32::from(matte.a) / 255.0;
     let matte_premul = [
@@ -148,10 +148,10 @@ pub fn flow_bitmap_rgba_clear_around_rounded_corners(
         };
 
     if offset_y > 0 {
-        b.fill_rectangle(matte32, 0, 0, w, offset_y).map_err(|e| e.at(here!()))?;
+        b.fill_rectangle(matte32, 0, 0, w, offset_y).map_err(|e| e.track())?;
     }
     if offset_y + active_h < h {
-        b.fill_rectangle(matte32, 0, offset_y + active_h, w, h).map_err(|e| e.at(here!()))?;
+        b.fill_rectangle(matte32, 0, offset_y + active_h, w, h).map_err(|e| e.track())?;
     }
 
     let mut mask_row_buf = Vec::new();

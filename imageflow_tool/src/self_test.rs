@@ -1,5 +1,5 @@
 use ::imageflow_core::for_other_imageflow_crates::preludes::default::*;
-use imageflow_core::{here, nerror};
+use imageflow_core::nerror;
 
 use ::imageflow_core::test_helpers::process_testing::ProcOutputExtras;
 use ::imageflow_core::test_helpers::process_testing::ProcTestContextExtras;
@@ -17,7 +17,7 @@ impl TestImageSource {
         match *self {
             TestImageSource::Url(ref url) => ::imageflow_http_helpers::fetch_bytes(url)
                 .map_err(|e| nerror!(ErrorKind::FetchError, "{}: {}", url, e))
-                .map_err(|e| e.at(here!())),
+                .map_err(|e| e.track()),
             TestImageSource::Blank(ref blank) => Ok(blank.generate().bytes),
         }
     }
@@ -32,7 +32,7 @@ impl ReplacementInput {
         //#[cfg_attr(feature = "cargo-clippy", allow(single_match))]
         match *self {
             ReplacementInput::File { ref path, ref source } => {
-                let bytes = source.get_bytes().map_err(|e| e.at(here!()))?;
+                let bytes = source.get_bytes().map_err(|e| e.track())?;
                 c.write_file(path, &bytes);
                 Ok(())
             }
@@ -116,7 +116,7 @@ impl BuildScenario {
             self.description
         );
         for input in self.new_inputs.iter() {
-            input.prepare(&c).map_err(|e| e.at(here!()))?;
+            input.prepare(&c).map_err(|e| e.track())?;
         }
         let json_fname = format!("{}.json", self.slug);
         c.write_json(&json_fname, &self.recipe);
@@ -379,7 +379,7 @@ pub fn export_examples(tool_location: Option<PathBuf>) {
     let c = ProcTestContext::create("examples", tool_location);
 
     for example in scenarios() {
-        match example.prepare_scenario(&c).map_err(|e| e.at(here!())) {
+        match example.prepare_scenario(&c).map_err(|e| e.track()) {
             Ok(_c) => {}
             Err(e) => {
                 eprintln!("Error preparing example {} (skipping): {}", example.slug, e);
@@ -390,7 +390,7 @@ pub fn export_examples(tool_location: Option<PathBuf>) {
 pub fn run_examples(tool_location: Option<PathBuf>) {
     let c = ProcTestContext::create("examples", tool_location);
     for example in scenarios() {
-        match example.run_scenario(&c).map_err(|e| e.at(here!())) {
+        match example.run_scenario(&c).map_err(|e| e.track()) {
             Ok(_product) => {}
             Err(e) => {
                 eprintln!("Error running example {} (skipping): {}", example.slug, e);
@@ -406,8 +406,8 @@ pub fn run(tool_location: Option<PathBuf>) -> i32 {
     );
     // encapsulate scenario/example for reuse
     for example in scenarios() {
-        example.prepare_scenario(&c).map_err(|e| e.at(here!())).unwrap();
-        example.run_scenario(&c).map_err(|e| e.at(here!())).unwrap();
+        example.prepare_scenario(&c).map_err(|e| e.track()).unwrap();
+        example.run_scenario(&c).map_err(|e| e.track()).unwrap();
     }
     {
         c.exec("diagnose --show-compilation-info").expect_status_code(Some(0));

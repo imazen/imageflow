@@ -42,7 +42,7 @@ chrono = "0.4.46"
 rayon = "1"
 
 [features]
-default = ["collections"]
+default = []
 collections = ["dep:append_only_set"]
 forbid-unsafe = []
 json-schema = ["dep:schemars"]

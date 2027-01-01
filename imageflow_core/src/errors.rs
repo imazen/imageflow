@@ -50,21 +50,21 @@ macro_rules! loc {
 #[macro_export]
 macro_rules! nerror {
     ($kind:expr) => (
-        $crate::FlowError::without_location($kind, String::new()).at(here!())
+        $crate::FlowError::without_location($kind, String::new()).track()
     );
     ($kind:expr, $fmt:expr) => (
         $crate::FlowError::without_location(
             $kind,
             format!(concat!("{:?}: ", $fmt), $kind),
         )
-        .at(here!())
+        .track()
     );
     ($kind:expr, $fmt:expr, $($arg:tt)*) => (
         $crate::FlowError::without_location(
             $kind,
             format!(concat!("{:?}: ", $fmt), $kind, $($arg)*),
         )
-        .at(here!())
+        .track()
     );
 }
 
@@ -73,14 +73,14 @@ macro_rules! nerror {
 macro_rules! unimpl {
     () => {
         $crate::FlowError::without_location($crate::ErrorKind::MethodNotImplemented, String::new())
-            .at(here!())
+            .track()
     };
     ($fmt:expr) => {
         $crate::FlowError::without_location(
             $crate::ErrorKind::MethodNotImplemented,
             format!(concat!("{:?}: ", $fmt), $crate::ErrorKind::MethodNotImplemented),
         )
-        .at(here!())
+        .track()
     };
 }
 
@@ -89,14 +89,14 @@ macro_rules! unimpl {
 macro_rules! cancelled {
     () => {
         $crate::FlowError::without_location($crate::ErrorKind::OperationCancelled, String::new())
-            .at(here!())
+            .track()
     };
     ($fmt:expr) => {
         $crate::FlowError::without_location(
             $crate::ErrorKind::OperationCancelled,
             format!(concat!("{:?}: ", $fmt), $crate::ErrorKind::OperationCancelled),
         )
-        .at(here!())
+        .track()
     };
 }
 
@@ -106,7 +106,7 @@ macro_rules! cancelled {
 macro_rules! return_if_cancelled {
     ($context:expr) => {{
         if let Err(reason) = $context.stop().check() {
-            return Err($crate::FlowError::from(reason).at(here!()));
+            return Err($crate::FlowError::from(reason).track());
         }
     }};
 }
@@ -116,7 +116,7 @@ macro_rules! return_if_cancelled {
 macro_rules! err_oom {
     () => {
         $crate::FlowError::without_location($crate::ErrorKind::AllocationFailed, String::new())
-            .at(here!())
+            .track()
     };
 }
 
@@ -442,12 +442,7 @@ impl FlowError {
             depth += 1;
         }
         let _ = write!(message, "\n{e:?}");
-        let loc = ::std::panic::Location::caller();
-        FlowError::without_location(kind, message).at(CodeLocation::new(
-            loc.file(),
-            loc.line(),
-            loc.column(),
-        ))
+        FlowError::without_location(kind, message).track()
     }
 
     /// Bridge a typed `whereat::At<E>` error into a `FlowError`, preserving
@@ -479,12 +474,7 @@ impl FlowError {
             let _ = write!(message, "\n  crate: {}", info.name());
         }
         let _ = write!(message, "\n{}", at.full_trace());
-        let loc = ::std::panic::Location::caller();
-        FlowError::without_location(kind, message).at(CodeLocation::new(
-            loc.file(),
-            loc.line(),
-            loc.column(),
-        ))
+        FlowError::without_location(kind, message).track()
     }
 
     /// Bridge an erased dynamic codec error (`zencodec::BoxedError`) into a
@@ -694,6 +684,40 @@ mod codec_error_bridge_tests {
         assert_eq!(first_line(&fe_2), Some(line_2), "distinct call sites must keep distinct lines");
         assert_ne!(first_line(&fe_1), first_line(&fe_2));
     }
+
+    #[test]
+    fn flow_error_track_preserves_call_site_line() {
+        let first_loc = |fe: &FlowError| {
+            fe.trace()
+                .and_then(|t| t.frames().next())
+                .and_then(|f| f.location())
+                .map(|l| (l.file(), l.line()))
+        };
+
+        // Note: `.map_err(|e| e.track())` preserves the exact call-site file/line,
+        // whereas passing `FlowError::track` directly as a fn item records
+        // `core/src/ops/function.rs` inside `FnOnce::call_once`.
+        let line_closure = line!() + 3;
+        let err_closure: Result<()> =
+            Err(FlowError::without_location(ErrorKind::InvalidArgument, String::new()))
+                .map_err(|e| e.track());
+        let loc_closure = first_loc(&err_closure.unwrap_err());
+
+        let line_at_compat = line!() + 3;
+        let err_at_compat: Result<()> =
+            Err(FlowError::without_location(ErrorKind::InvalidArgument, String::new()))
+                .map_err(|e| e.at(here!()));
+        let loc_at_compat = first_loc(&err_at_compat.unwrap_err());
+
+        assert!(
+            loc_closure.is_some_and(|(f, l)| f.ends_with("errors.rs") && l == line_closure),
+            "closure .map_err(|e| e.track()) lost call site: got {loc_closure:?}, expected line {line_closure}"
+        );
+        assert!(
+            loc_at_compat.is_some_and(|(f, l)| f.ends_with("errors.rs") && l == line_at_compat),
+            "compat .map_err(|e| e.at(here!())) lost call site: got {loc_at_compat:?}, expected line {line_at_compat}"
+        );
+    }
 }
 
 /// Fuck the description() method. It prevents lazy-allocating solutions.
@@ -720,10 +744,10 @@ impl FlowError {
         self.trace.as_ref()
     }
 
-    /// Append the caller's stack location to the `whereat` trace. Usually invoked as
-    /// `result.map_err(|e| e.at(here!()))`. Zero-allocation on `ErrorKind::AllocationFailed`.
+    /// Append the caller's stack location to the `whereat` trace via `#[track_caller]`.
+    /// Zero-allocation on `ErrorKind::AllocationFailed`.
     #[track_caller]
-    pub fn at(mut self, _c: CodeLocation) -> FlowError {
+    pub fn track(mut self) -> FlowError {
         if self.kind.is_oom() {
             return self;
         }
@@ -733,6 +757,12 @@ impl FlowError {
         }
         t.push(::whereat::AtFrameOwned::new(Some(::std::panic::Location::caller())));
         self
+    }
+
+    /// Backwards-compatible alias for [`FlowError::track`].
+    #[track_caller]
+    pub fn at(self, _c: CodeLocation) -> FlowError {
+        self.track()
     }
 
     // We have not yet implemented FFI-recoverable errors of any kind (nor do they yet seem useful)
