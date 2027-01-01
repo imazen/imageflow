@@ -4,8 +4,10 @@ use crate::internal_prelude::works_everywhere::*;
 use crate::{BitmapKey, Context};
 use imageflow_helpers::timeywimey::precise_time_ns;
 use petgraph::dot::Dot;
+use petgraph::visit::EdgeRef;
 use petgraph::EdgeDirection;
 use std::process::Command;
+use zenpixels::Orientation;
 
 pub struct Engine<'a> {
     c: &'a mut Context,
@@ -234,11 +236,13 @@ impl<'a> Engine<'a> {
             self.populate_dimensions_where_certain()?;
             self.notify_graph_changed()?;
 
+            self.optimize_orientations()?;
             self.graph_pre_optimize_flatten()?;
             self.notify_graph_changed()?;
 
             self.request_decoder_commands()?;
 
+            self.optimize_orientations()?;
             self.graph_pre_optimize_flatten()?;
             self.notify_graph_changed()?;
 
@@ -513,6 +517,264 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Fuse and commute unexpanded orientation nodes whose input parent has
+    /// already produced a concrete frame:
+    /// - Collapse identity orientations (`flag` outside `2..=8`, `NoOp`, or cancelling pairs).
+    /// - Compose adjacent orientations in D4 (`O1.then(O2)`).
+    /// - Eagerly expand single-consumer pure-layout children (`CommandString*`,
+    ///   `Constrain`, `Region`, `RegionPercent`) so downstream `Crop`/`Resample2D`
+    ///   become visible before allocating a full-resolution rotated canvas.
+    /// - Commute orientation past zero-copy `Crop` when the parent has a single
+    ///   consumer (avoiding transposing pixels that will be cropped away).
+    /// - Fuse orientation into `Resample2D` / `DrawImageExact` via `zenresize`'s
+    ///   1x-RAM 32-row SIMD-tiled `with_orientation` when strictly downscaling
+    ///   (`N_out < N_in`); upscales (`N_out >= N_in`) keep orientation before resize.
+    fn optimize_orientations(&mut self) -> Result<()> {
+        use crate::flow::nodes::scale_render::plan_resample2d;
+        use crate::flow::nodes::{APPLY_ORIENTATION, CREATE_CANVAS, CROP, DRAW_IMAGE_EXACT};
+
+        loop {
+            let mut mutated = false;
+            let count = self.g.node_count();
+
+            for ix in 0..count {
+                let o_ix = NodeIndex::new(ix);
+                let Some(orient1) =
+                    extract_unexpanded_orientation(self.g.node_weight(o_ix).unwrap())
+                else {
+                    continue;
+                };
+                if !self.parents_complete(o_ix) {
+                    continue;
+                }
+
+                // Identity orientations always collapse regardless of fan-out.
+                if orient1.is_identity() {
+                    let mut ctx = self.op_ctx_mut();
+                    ctx.delete_node_and_snap_together(o_ix);
+                    self.populate_dimensions_where_certain()?;
+                    mutated = true;
+                    break;
+                }
+
+                // Ensure single outgoing `EdgeKind::Input` consumer before commuting/fusing.
+                let (child_ix, parent_ix) = {
+                    let outgoing: Vec<_> = self
+                        .g
+                        .graph()
+                        .edges_directed(o_ix, EdgeDirection::Outgoing)
+                        .map(|e| (e.target(), *e.weight()))
+                        .collect();
+                    if outgoing.len() != 1 || outgoing[0].1 != EdgeKind::Input {
+                        continue;
+                    }
+                    let Some(p_ix) = self.op_ctx_mut().first_parent_input(o_ix) else {
+                        continue;
+                    };
+                    (outgoing[0].0, p_ix)
+                };
+
+                // Ensure both parent and orientation node have concrete FrameEstimate::Some.
+                let _ = self.estimate_node_recursive(o_ix, 100).map_err(|e| e.at(here!()))?;
+                let FrameEstimate::Some(parent_info) =
+                    self.g.node_weight(parent_ix).unwrap().frame_est
+                else {
+                    continue;
+                };
+                if parent_info.w <= 0 || parent_info.h <= 0 {
+                    continue;
+                }
+
+                let child_def = self.g.node_weight(child_ix).unwrap().def;
+                let child_fqn = child_def.fqn();
+
+                // Case A: Eagerly expand pure-layout downstream expanders that only inspect FrameInfo.
+                if matches!(
+                    child_fqn,
+                    "imazen.command_string"
+                        | "imazen.command_string_post_translate"
+                        | "imazen.command_string_post_decode"
+                        | "imazen.constrain"
+                        | "imazen.region"
+                        | "imazen.region_percent"
+                        | "imazen.noop"
+                ) {
+                    let more_frames = {
+                        let mut ctx = self.op_ctx_mut();
+                        child_def
+                            .expand(&mut ctx, child_ix)
+                            .map_err(|e| e.with_ctx_mut(&ctx, child_ix).at(here!()))?;
+                        ctx.more_frames.get()
+                    };
+                    self.more_frames = self.more_frames || more_frames;
+                    self.populate_dimensions_where_certain()?;
+                    mutated = true;
+                    break;
+                }
+
+                // Case B: Compose adjacent orientation nodes in D4.
+                if let Some(orient2) =
+                    extract_unexpanded_orientation(self.g.node_weight(child_ix).unwrap())
+                {
+                    let combined = orient1.then(orient2);
+                    {
+                        let w = self.g.node_weight_mut(o_ix).unwrap();
+                        w.def = &APPLY_ORIENTATION;
+                        w.params = NodeParams::Json(s::Node::ApplyOrientation {
+                            flag: combined.to_exif() as i32,
+                        });
+                        w.frame_est = FrameEstimate::None;
+                    }
+                    {
+                        let mut ctx = self.op_ctx_mut();
+                        ctx.delete_node_and_snap_together(child_ix);
+                    }
+                    self.populate_dimensions_where_certain()?;
+                    mutated = true;
+                    break;
+                }
+
+                let (in_w, in_h) = (parent_info.w as u32, parent_info.h as u32);
+                let (ow, oh) = orient1.output_dimensions(in_w, in_h);
+
+                // Case C: Commute orientation past zero-copy Crop when parent is unshared.
+                if child_fqn == "imazen.crop"
+                    && !self.op_ctx_mut().has_other_children(parent_ix, o_ix)
+                    && let NodeParams::Json(s::Node::Crop { x1, y1, x2, y2 }) =
+                        self.g.node_weight(child_ix).unwrap().params
+                    && x1 < x2
+                    && y1 < y2
+                    && x2 <= ow
+                    && y2 <= oh
+                {
+                    let (sx1, sy1, sx2, sy2) =
+                        invert_crop_rect(orient1, x1, y1, x2, y2, in_w, in_h);
+                    {
+                        let mut ctx = self.op_ctx_mut();
+                        let crop_new = ctx.graph.add_node(Node::n(
+                            &CROP,
+                            NodeParams::Json(s::Node::Crop { x1: sx1, y1: sy1, x2: sx2, y2: sy2 }),
+                        ));
+                        let orient_new = ctx.graph.add_node(Node::n(
+                            &APPLY_ORIENTATION,
+                            NodeParams::Json(s::Node::ApplyOrientation {
+                                flag: orient1.to_exif() as i32,
+                            }),
+                        ));
+                        ctx.graph.add_edge(parent_ix, crop_new, EdgeKind::Input).unwrap();
+                        ctx.graph.add_edge(crop_new, orient_new, EdgeKind::Input).unwrap();
+                        ctx.copy_edges_to(child_ix, orient_new, EdgeDirection::Outgoing);
+                        // Remove higher NodeIndex first so petgraph swap-remove keeps the lower valid.
+                        let (hi, lo) = if o_ix.index() > child_ix.index() {
+                            (o_ix, child_ix)
+                        } else {
+                            (child_ix, o_ix)
+                        };
+                        ctx.graph.remove_node(hi).unwrap();
+                        ctx.graph.remove_node(lo).unwrap();
+                    }
+                    self.populate_dimensions_where_certain()?;
+                    mutated = true;
+                    break;
+                }
+
+                // Case D: Fuse orientation into downscaling Resample2D (`N_out < N_in`).
+                if child_fqn == "imazen.scale"
+                    && parent_info.fmt.bytes() == 4
+                    && let NodeParams::Json(s::Node::Resample2D { w, h, ref hints }) =
+                        self.g.node_weight(child_ix).unwrap().params
+                {
+                    let n_in = u64::from(in_w) * u64::from(in_h);
+                    let n_out = u64::from(w) * u64::from(h);
+                    let oriented_parent =
+                        FrameInfo { w: ow as i32, h: oh as i32, fmt: parent_info.fmt };
+                    if n_out < n_in
+                        && let Some(plan) = plan_resample2d(w, h, hints.as_ref(), oriented_parent)
+                    {
+                        {
+                            let mut ctx = self.op_ctx_mut();
+                            let canvas_ix = ctx.graph.add_node(Node::n(
+                                &CREATE_CANVAS,
+                                NodeParams::Json(s::Node::CreateCanvas {
+                                    w: w as usize,
+                                    h: h as usize,
+                                    format: parent_info.fmt,
+                                    color: plan.bgcolor,
+                                }),
+                            ));
+                            let draw_ix = ctx.graph.add_node(Node::n(
+                                &DRAW_IMAGE_EXACT,
+                                NodeParams::Internal(NodeParamsInternal::DrawImageOriented {
+                                    x: 0,
+                                    y: 0,
+                                    w,
+                                    h,
+                                    hints: plan.hints,
+                                    blend: plan.blend,
+                                    orientation: orient1,
+                                }),
+                            ));
+                            ctx.graph.add_edge(parent_ix, draw_ix, EdgeKind::Input).unwrap();
+                            ctx.graph.add_edge(canvas_ix, draw_ix, EdgeKind::Canvas).unwrap();
+                            ctx.copy_edges_to(child_ix, draw_ix, EdgeDirection::Outgoing);
+                            let (hi, lo) = if o_ix.index() > child_ix.index() {
+                                (o_ix, child_ix)
+                            } else {
+                                (child_ix, o_ix)
+                            };
+                            ctx.graph.remove_node(hi).unwrap();
+                            ctx.graph.remove_node(lo).unwrap();
+                        }
+                        self.populate_dimensions_where_certain()?;
+                        mutated = true;
+                        break;
+                    }
+                }
+
+                // Case E: Fuse orientation into downscaling DrawImageExact (`N_out < N_in`).
+                if child_fqn == "imazen.draw_image_to_canvas"
+                    && parent_info.fmt.bytes() == 4
+                    && let NodeParams::Json(s::Node::DrawImageExact {
+                        x,
+                        y,
+                        w,
+                        h,
+                        ref hints,
+                        blend,
+                    }) = self.g.node_weight(child_ix).unwrap().params
+                    && matches!(
+                        hints.as_ref().and_then(|hh| hh.resample_when),
+                        None | Some(s::ResampleWhen::Always)
+                    )
+                    && u64::from(w) * u64::from(h) < u64::from(in_w) * u64::from(in_h)
+                {
+                    let hints_cloned = hints.clone();
+                    self.g.node_weight_mut(child_ix).unwrap().params =
+                        NodeParams::Internal(NodeParamsInternal::DrawImageOriented {
+                            x,
+                            y,
+                            w,
+                            h,
+                            hints: hints_cloned,
+                            blend,
+                            orientation: orient1,
+                        });
+                    {
+                        let mut ctx = self.op_ctx_mut();
+                        ctx.delete_node_and_snap_together(o_ix);
+                    }
+                    self.populate_dimensions_where_certain()?;
+                    mutated = true;
+                    break;
+                }
+            }
+
+            if !mutated {
+                return Ok(());
+            }
+        }
+    }
+
     // invoke_estimated_or_non_estimable_nodes
     fn graph_pre_optimize_flatten(&mut self) -> Result<()> {
         // Just find all nodes that offer the given function and whose parents are completed
@@ -761,11 +1023,170 @@ pub fn inputs_estimates(g: &Graph, node_id: NodeIndex) -> Vec<FrameEstimate> {
         .collect()
 }
 
+fn extract_unexpanded_orientation(node: &Node) -> Option<Orientation> {
+    match node.def.fqn() {
+        "imazen.apply_orientation" => {
+            if let NodeParams::Json(s::Node::ApplyOrientation { flag }) = node.params {
+                Some(
+                    u8::try_from(flag)
+                        .ok()
+                        .and_then(Orientation::from_exif)
+                        .unwrap_or(Orientation::Identity),
+                )
+            } else {
+                None
+            }
+        }
+        "imazen.rotate_90" => Some(Orientation::Rotate90),
+        "imazen.rotate_180" => Some(Orientation::Rotate180),
+        "imazen.rotate_270" => Some(Orientation::Rotate270),
+        "imazen.transpose" => Some(Orientation::Transpose),
+        "imazen.transverse" => Some(Orientation::Transverse),
+        "imazen.flip_horizontal" => Some(Orientation::FlipH),
+        "imazen.flip_vertical" => Some(Orientation::FlipV),
+        "imazen.noop" => Some(Orientation::Identity),
+        _ => None,
+    }
+}
+
+/// Map a post-orientation crop rectangle `[x1..x2, y1..y2]` back into pre-orientation
+/// source coordinates within `(src_w, src_h)` via `orient.inverse()`.
+fn invert_crop_rect(
+    orient: Orientation,
+    x1: u32,
+    y1: u32,
+    x2: u32,
+    y2: u32,
+    src_w: u32,
+    src_h: u32,
+) -> (u32, u32, u32, u32) {
+    match orient {
+        Orientation::Identity => (x1, y1, x2, y2),
+        Orientation::FlipH => (src_w - x2, y1, src_w - x1, y2),
+        Orientation::FlipV => (x1, src_h - y2, x2, src_h - y1),
+        Orientation::Rotate180 => (src_w - x2, src_h - y2, src_w - x1, src_h - y1),
+        Orientation::Transpose => (y1, x1, y2, x2),
+        Orientation::Rotate90 => (y1, src_h - x2, y2, src_h - x1),
+        Orientation::Rotate270 => (src_w - y2, x1, src_w - y1, x2),
+        Orientation::Transverse => (src_w - y2, src_h - x2, src_w - y1, src_h - x1),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::graphics::bitmaps::{BitmapCompositing, PixelLayout};
     use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    #[test]
+    fn invert_crop_rect_matches_pixel_mapping_for_all_d4_orientations() {
+        let (src_w, src_h) = (7u32, 5u32);
+        let orientations = [
+            Orientation::Identity,
+            Orientation::FlipH,
+            Orientation::Rotate180,
+            Orientation::FlipV,
+            Orientation::Transpose,
+            Orientation::Rotate90,
+            Orientation::Transverse,
+            Orientation::Rotate270,
+        ];
+        for orient in orientations {
+            let (ow, oh) = orient.output_dimensions(src_w, src_h);
+            let (x1, y1, x2, y2) = (1, 1, ow - 1, oh - 1);
+            let (sx1, sy1, sx2, sy2) = invert_crop_rect(orient, x1, y1, x2, y2, src_w, src_h);
+            for sy in 0..src_h {
+                for sx in 0..src_w {
+                    let (dx, dy) = orient.map_pixel_coordinates((sx, sy), (src_w, src_h));
+                    let in_post = dx >= x1 && dx < x2 && dy >= y1 && dy < y2;
+                    let in_pre = sx >= sx1 && sx < sx2 && sy >= sy1 && sy < sy2;
+                    assert_eq!(
+                        in_post, in_pre,
+                        "mismatch for {orient:?} at src=({sx},{sy}) -> dst=({dx},{dy})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn orient_fusion_fuses_downscale_skips_upscale_and_cancels_pairs() {
+        // 1. Downscale: 16x12 -> Rotate270 (12x16) -> Resample2D(6x8) fuses into DrawImageOriented.
+        let mut ctx = Context::create().unwrap();
+        let mut g = Graph::new();
+        let c = g.add_node(Node::from(s::Node::CreateCanvas {
+            w: 16,
+            h: 12,
+            format: PixelFormat::Bgra32,
+            color: s::Color::Black,
+        }));
+        let r = g.add_node(Node::from(s::Node::Rotate270));
+        let s_node = g.add_node(Node::from(s::Node::Resample2D { w: 6, h: 8, hints: None }));
+        let cap = g.add_node(Node::from(s::Node::CaptureBitmapKey { capture_id: 1 }));
+        g.add_edge(c, r, EdgeKind::Input).unwrap();
+        g.add_edge(r, s_node, EdgeKind::Input).unwrap();
+        g.add_edge(s_node, cap, EdgeKind::Input).unwrap();
+        let mut engine = Engine::create(&mut ctx, g);
+        let perf = engine.execute_many().unwrap();
+        drop(engine);
+        let names: Vec<&str> = perf.frames[0].nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(
+            !names.contains(&"rotate_270_mut"),
+            "downscale should fuse Rotate270 into DrawImageOriented, got nodes: {names:?}"
+        );
+        let key = ctx.get_captured_bitmap_key(1).unwrap();
+        let bms = ctx.borrow_bitmaps().unwrap();
+        let bm = bms.try_borrow(key).unwrap();
+        assert_eq!((bm.w(), bm.h()), (6, 8));
+
+        // 2. Upscale: 8x6 -> Rotate270 (6x8) -> Resample2D(12x16) rotates BEFORE resize.
+        let mut ctx = Context::create().unwrap();
+        let mut g = Graph::new();
+        let c = g.add_node(Node::from(s::Node::CreateCanvas {
+            w: 8,
+            h: 6,
+            format: PixelFormat::Bgra32,
+            color: s::Color::Black,
+        }));
+        let r = g.add_node(Node::from(s::Node::Rotate270));
+        let s_node = g.add_node(Node::from(s::Node::Resample2D { w: 12, h: 16, hints: None }));
+        let cap = g.add_node(Node::from(s::Node::CaptureBitmapKey { capture_id: 2 }));
+        g.add_edge(c, r, EdgeKind::Input).unwrap();
+        g.add_edge(r, s_node, EdgeKind::Input).unwrap();
+        g.add_edge(s_node, cap, EdgeKind::Input).unwrap();
+        let mut engine = Engine::create(&mut ctx, g);
+        let perf = engine.execute_many().unwrap();
+        drop(engine);
+        let names: Vec<&str> = perf.frames[0].nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(
+            names.contains(&"rotate_270_mut"),
+            "upscale should keep Rotate270 before resize, got nodes: {names:?}"
+        );
+
+        // 3. Cancelling pair: Rotate90 -> Rotate270 collapses to identity (0 orient nodes).
+        let mut ctx = Context::create().unwrap();
+        let mut g = Graph::new();
+        let c = g.add_node(Node::from(s::Node::CreateCanvas {
+            w: 8,
+            h: 6,
+            format: PixelFormat::Bgra32,
+            color: s::Color::Black,
+        }));
+        let r1 = g.add_node(Node::from(s::Node::Rotate90));
+        let r2 = g.add_node(Node::from(s::Node::Rotate270));
+        let cap = g.add_node(Node::from(s::Node::CaptureBitmapKey { capture_id: 3 }));
+        g.add_edge(c, r1, EdgeKind::Input).unwrap();
+        g.add_edge(r1, r2, EdgeKind::Input).unwrap();
+        g.add_edge(r2, cap, EdgeKind::Input).unwrap();
+        let mut engine = Engine::create(&mut ctx, g);
+        let perf = engine.execute_many().unwrap();
+        drop(engine);
+        let names: Vec<&str> = perf.frames[0].nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(
+            !names.iter().any(|n| n.contains("rotate")),
+            "Rotate90 + Rotate270 should cancel cleanly, got nodes: {names:?}"
+        );
+    }
 
     #[test]
     fn engine_drop_frees_uncaptured_bitmaps_on_panic_unwind() {

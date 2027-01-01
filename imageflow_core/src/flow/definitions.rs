@@ -458,15 +458,14 @@ pub enum NodeResult {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeParamsInternal {
-    Render1D {
-        scale_to_width: usize,
-        canvas_x: usize,
-        canvas_y: usize,
-        filter: Option<s::Filter>,
-        sharpen_percent_goal: Option<f32>,
-        transpose_on_write: bool,
-        matte_color: Option<s::Color>,
-        compositing_mode: crate::ffi::BitmapCompositingMode,
+    DrawImageOriented {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        hints: Option<s::ResampleHints>,
+        blend: Option<s::CompositingMode>,
+        orientation: zenpixels::Orientation,
     },
 }
 /// In case we ever need more than s::Node
