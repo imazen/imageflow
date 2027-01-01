@@ -129,7 +129,8 @@ tolerance off-by-one
 
 ## graph_core l1_draw_canvas_transparent_bgr32_compose_subrect_alpha_in
 tolerance off-by-one
-= false-wail-a54fcfbd38:xxh3  x86_64-avx512  @ff289211  human-verified (png 851B enc:2b36213cde0681bf)
+x false-wail-a54fcfbd38:xxh3  x86_64-avx512  @ff289211  superseded
+= dusty-sole-c3b6f6acbc:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 866B enc:6decb438bbb867ff)
 
 ## graph_core l1_draw_canvas_transparent_bgr32_default_full_alpha_in
 tolerance off-by-one
@@ -137,7 +138,8 @@ tolerance off-by-one
 
 ## graph_core l1_draw_canvas_transparent_bgr32_default_subrect_alpha_in
 tolerance off-by-one
-= false-wail-a54fcfbd38:xxh3  x86_64-avx512  @ff289211  human-verified (png 851B enc:2b36213cde0681bf)
+x false-wail-a54fcfbd38:xxh3  x86_64-avx512  @ff289211  superseded
+= dusty-sole-c3b6f6acbc:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 866B enc:6decb438bbb867ff)
 
 ## graph_core l1_draw_canvas_transparent_bgr32_overwrite_full_alpha_in
 tolerance off-by-one
@@ -149,19 +151,23 @@ tolerance off-by-one
 
 ## graph_core l1_draw_canvas_transparent_bgra32_compose_full_alpha_in
 tolerance off-by-one
-= naval-ace-faa4253a88:xxh3  x86_64-avx512  @ff289211  human-verified (png 1075B enc:2f187ce9be4f300d)
+x naval-ace-faa4253a88:xxh3  x86_64-avx512  @ff289211  superseded
+= round-flint-15bf11fb21:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1123B enc:fe1495fc175c33be)
 
 ## graph_core l1_draw_canvas_transparent_bgra32_compose_subrect_alpha_in
 tolerance off-by-one
-= giant-flow-bafb747ae2:xxh3  x86_64-avx512  @ff289211  human-verified (png 987B enc:37c1fd006acbd90f)
+x giant-flow-bafb747ae2:xxh3  x86_64-avx512  @ff289211  superseded
+= focal-trout-9663b5b3ee:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 985B enc:b8143b9aedf45dea)
 
 ## graph_core l1_draw_canvas_transparent_bgra32_default_full_alpha_in
 tolerance off-by-one
-= naval-ace-faa4253a88:xxh3  x86_64-avx512  @ff289211  human-verified (png 1075B enc:2f187ce9be4f300d)
+x naval-ace-faa4253a88:xxh3  x86_64-avx512  @ff289211  superseded
+= round-flint-15bf11fb21:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1123B enc:fe1495fc175c33be)
 
 ## graph_core l1_draw_canvas_transparent_bgra32_default_subrect_alpha_in
 tolerance off-by-one
-= giant-flow-bafb747ae2:xxh3  x86_64-avx512  @ff289211  human-verified (png 987B enc:37c1fd006acbd90f)
+x giant-flow-bafb747ae2:xxh3  x86_64-avx512  @ff289211  superseded
+= focal-trout-9663b5b3ee:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 985B enc:b8143b9aedf45dea)
 
 ## graph_core l1_draw_canvas_transparent_bgra32_overwrite_full_alpha_in
 tolerance off-by-one
@@ -374,7 +380,8 @@ tolerance off-by-one
 
 ## graph_core l1_state_double_draw_on_transparent
 tolerance off-by-one
-= jolly-dune-8350e8d6c4:xxh3  x86_64-avx512  @ff289211  human-verified (png 1272B enc:9e57086a06ca8d8c)
+x jolly-dune-8350e8d6c4:xxh3  x86_64-avx512  @ff289211  superseded
+= cool-gale-4e4e47f46c:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1233B enc:0c8da5aab06c15bf)
 
 ## graph_core l2_cmd_animated_gif_resize_rotate_pad#1@f0
 tolerance off-by-one
@@ -554,11 +561,13 @@ tolerance off-by-one
 
 ## graph_core l2_cmd_watermark_canvas_pct_distort_and_min_skip
 tolerance off-by-one
-= sharp-maple-23e33aa2fa:xxh3  x86_64-avx512  @ff289211  human-verified (png 1348B enc:5fa3438959e74fa4)
+x sharp-maple-23e33aa2fa:xxh3  x86_64-avx512  @ff289211  superseded
+= dusty-lynx-973597e89a:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1346B enc:eac7895ed40afde8)
 
 ## graph_core l2_cmd_watermark_image_margins_fitcrop
 tolerance off-by-one
-= stout-squid-f207123a0c:xxh3  x86_64-avx512  @ff289211  human-verified (png 1980B enc:0c9a212bd860382b)
+x stout-squid-f207123a0c:xxh3  x86_64-avx512  @ff289211  superseded
+= mere-flora-96db69639d:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1982B enc:9d6508c728240af9)
 
 ## graph_core l2_cmd_watermark_red_dot
 tolerance off-by-one
@@ -566,7 +575,8 @@ tolerance off-by-one
 
 ## graph_core l2_cmd_watermark_stacked_image_and_canvas_on_pad
 tolerance off-by-one
-= hazy-silk-0926412080:xxh3  x86_64-avx512  @ff289211  human-verified (png 1623B enc:10aada7d95612123)
+x hazy-silk-0926412080:xxh3  x86_64-avx512  @ff289211  superseded
+= swift-dew-6c37508c9b:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1617B enc:0a84c6602c7a44e1)
 
 ## graph_core l3_dag_4output_pyramid_constrain#1
 tolerance off-by-one
@@ -598,7 +608,8 @@ tolerance off-by-one
 
 ## graph_core l3_dag_diamond_draw_image_exact
 tolerance off-by-one
-= novel-hull-7c47e2a239:xxh3  x86_64-avx512  @ff289211  human-verified (png 1350B enc:4024bf560b64dd81)
+x novel-hull-7c47e2a239:xxh3  x86_64-avx512  @ff289211  superseded
+= hasty-curl-80fec38bd1:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1369B enc:89854dc85c779b46)
 
 ## graph_core l3_dag_fanout_create_canvas_dual_encode#1
 tolerance identical

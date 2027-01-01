@@ -200,6 +200,48 @@ fn copy_pixel_view_to_bitmap(
     Ok(())
 }
 
+/// Apply a matte color to a packed RGBA8 byte slice in place in linear light via
+/// `linear-srgb` + `zenblend` using stack-only 64-pixel tiles (zero heap allocation).
+pub(crate) fn apply_matte_rgba_bytes(
+    bytes: &mut [u8],
+    matte_color: imageflow_types::Color,
+) -> Result<(), FlowError> {
+    let matte = matte_color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
+    apply_matte_rgba8_slice(bytes, matte);
+    Ok(())
+}
+
+fn apply_matte_rgba8_slice(bytes: &mut [u8], matte: RGBA8) {
+    const TILE_PX: usize = 64;
+    let ma = f32::from(matte.a) / 255.0;
+    let matte_premul = [
+        linear_srgb::default::srgb_u8_to_linear(matte.r) * ma,
+        linear_srgb::default::srgb_u8_to_linear(matte.g) * ma,
+        linear_srgb::default::srgb_u8_to_linear(matte.b) * ma,
+        ma,
+    ];
+    let opaque_matte = matte.a == 255;
+    let mut tile = [0.0f32; TILE_PX * 4];
+    let len = bytes.len() & !3;
+    for chunk in bytes[..len].chunks_mut(TILE_PX * 4) {
+        let n = chunk.len();
+        let fg = &mut tile[..n];
+        linear_srgb::default::srgb_u8_to_linear_premultiply_rgba_slice(chunk, fg);
+        if opaque_matte {
+            zenblend::blend_row_solid_opaque(fg, &matte_premul, zenblend::BlendMode::SrcOver);
+        } else {
+            zenblend::blend_row_solid(fg, &matte_premul, zenblend::BlendMode::SrcOver);
+        }
+        linear_srgb::default::unpremultiply_linear_to_srgb_rgba_slice(fg);
+        for (f_px, c_px) in fg.as_chunks::<4>().0.iter().zip(chunk.as_chunks_mut::<4>().0) {
+            c_px[0] = (f_px[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            c_px[1] = (f_px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            c_px[2] = (f_px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            c_px[3] = (f_px[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    }
+}
+
 pub struct Bitmap {
     pixels: Option<PixelBuf>,
     compose: BitmapCompositing,
@@ -449,7 +491,11 @@ impl Bitmap {
             return Err(nerror!(ErrorKind::InvalidState, "Cannot apply matte to non-RGBA bitmap"));
         }
         if self.alpha_meaningful() {
-            crate::graphics::blend::apply_matte(self, matte.clone()).map_err(|e| e.at(here!()))?;
+            let matte_rgba =
+                matte.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
+            for row in self.rows_mut() {
+                apply_matte_rgba8_slice(row, matte_rgba);
+            }
             if matte.is_opaque() {
                 self.set_alpha_meaningful(false);
             }

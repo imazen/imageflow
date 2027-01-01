@@ -1,6 +1,11 @@
 use crate::graphics::prelude::*;
 use imageflow_types::{Color, RoundCornersMode};
-use rgb::alt::BGRA8;
+use linear_srgb::default::{linear_to_srgb, srgb_u8_to_linear};
+
+#[inline]
+fn linear_to_srgb_u8_exact(v: f32) -> u8 {
+    (linear_to_srgb(v).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
 
 fn get_radius(radius: RoundCornersMode, w: u32, h: u32) -> RoundCornersRadius {
     let smallest_dimension = w.min(h) as f32;
@@ -193,16 +198,15 @@ pub fn flow_bitmap_rgba_clear_around_rounded_corners(
         return Err(nerror!(ErrorKind::InvalidArgument, "Only RGBA supported for rounded corners"));
     }
 
-    let colorcontext = ColorContext::new(WorkingFloatspace::LinearRGB, 0f32);
     let matte32 = color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?;
     let matte = matte32.to_rgba8();
 
-    let alpha_to_float = (1.0f32) / 255.0f32;
+    let alpha_to_float = 1.0f32 / 255.0f32;
 
     let matte_a = matte.a as f32 * alpha_to_float;
-    let matte_b = colorcontext.srgb_to_floatspace(matte.b);
-    let matte_g = colorcontext.srgb_to_floatspace(matte.g);
-    let matte_r = colorcontext.srgb_to_floatspace(matte.r);
+    let matte_b = srgb_u8_to_linear(matte.b);
+    let matte_g = srgb_u8_to_linear(matte.g);
+    let matte_r = srgb_u8_to_linear(matte.r);
 
     let w = b.w();
     let h = b.h();
@@ -320,23 +324,24 @@ pub fn flow_bitmap_rgba_clear_around_rounded_corners(
 
                     let matte_a = (1.0f32 - pixel_a_f32) * matte_a;
                     let final_a: f32 = matte_a + pixel_a_f32;
-                    row_pixels[x] = rgb::RGBA8 {
-                        r: colorcontext.floatspace_to_srgb(
-                            (colorcontext.srgb_to_floatspace(pixel.r) * pixel_a_f32
-                                + matte_r * matte_a)
-                                / final_a,
-                        ),
-                        g: colorcontext.floatspace_to_srgb(
-                            (colorcontext.srgb_to_floatspace(pixel.g) * pixel_a_f32
-                                + matte_g * matte_a)
-                                / final_a,
-                        ),
-                        b: colorcontext.floatspace_to_srgb(
-                            (colorcontext.srgb_to_floatspace(pixel.b) * pixel_a_f32
-                                + matte_b * matte_a)
-                                / final_a,
-                        ),
-                        a: uchar_clamp_ff(255f32 * final_a),
+                    row_pixels[x] = if final_a <= 0.0 {
+                        rgb::RGBA8 { r: 0, g: 0, b: 0, a: 0 }
+                    } else {
+                        rgb::RGBA8 {
+                            r: linear_to_srgb_u8_exact(
+                                (srgb_u8_to_linear(pixel.r) * pixel_a_f32 + matte_r * matte_a)
+                                    / final_a,
+                            ),
+                            g: linear_to_srgb_u8_exact(
+                                (srgb_u8_to_linear(pixel.g) * pixel_a_f32 + matte_g * matte_a)
+                                    / final_a,
+                            ),
+                            b: linear_to_srgb_u8_exact(
+                                (srgb_u8_to_linear(pixel.b) * pixel_a_f32 + matte_b * matte_a)
+                                    / final_a,
+                            ),
+                            a: (final_a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                        }
                     };
                 }
             }
