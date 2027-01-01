@@ -1194,6 +1194,11 @@ fn test_abi_side_by_side_vs_v2_3_1_rc01() {
     //   (`max_ch=[0,1,1,0]`, 66/6144 px = 1.07%, `ssim2=98.28`) from exact IEC 61966-2-1 sRGB
     //   transfer + round-to-nearest in `zenpixels-convert::RowPlan` vs `v2.3.1-rc01`'s truncating
     //   16K `linear_to_srgb_lut`.
+    // - `RoundImageCorners` (`zenblend::mask::RoundedRectMask` + `zenblend::lerp_row`):
+    //   (1) symmetric 1-px AA band `r ± 0.5` vs legacy asymmetric `r - 0.56419 .. r + 0.43581`
+    //   (+0.064 px shift strictly on the 1-px arc); (2) continuous geometric coverage lerp
+    //   `fg * m + matte * (1 - m)` fixes the legacy transparent-corner opaque-halo bug where
+    //   `fg.a == 0` pixels inside `0 < m < 1` received opaque 255 matte pixels.
     let policy = dyn_abi::ParityPolicy {
         strict_zero_lsb: false,
         expected_baseline_failures: &["l2_cmd_animated_gif_with_watermark"],
@@ -1214,6 +1219,38 @@ fn test_abi_side_by_side_vs_v2_3_1_rc01() {
             "l4_rand_dag_171",
             "l4_rand_cmd_136",
             "l6_libpng_png24_matte_orange_alpha",
+            // RoundImageCorners (zenblend symmetric r±0.5 AA + lerp_row transparent-corner fix)
+            "l2_cmd_roundcorners_uniform_opaque_bg",
+            "l4_rand_cmd_000",
+            "l4_rand_cmd_020",
+            "l4_rand_dag_027",
+            "l4_rand_dag_037",
+            "l4_rand_cmd_040",
+            "l4_rand_dag_041",
+            "l4_rand_cmd_044",
+            "l4_rand_dag_050",
+            "l4_rand_dag_054",
+            "l4_rand_cmd_056",
+            "l4_rand_cmd_072",
+            "l4_rand_dag_075",
+            "l4_rand_cmd_076",
+            "l4_rand_cmd_084",
+            "l4_rand_dag_101",
+            "l4_rand_dag_103",
+            "l4_rand_dag_107",
+            "l4_rand_dag_109",
+            "l4_rand_dag_114",
+            "l4_rand_dag_121",
+            "l4_rand_dag_127",
+            "l4_rand_dag_129",
+            "l4_rand_dag_141",
+            "l4_rand_dag_142",
+            "l4_rand_dag_146",
+            "l4_rand_cmd_148",
+            "l4_rand_dag_174",
+            "l4_rand_cmd_184",
+            "l4_rand_dag_189",
+            "l4_rand_dag_198",
         ],
         max_allowed_vis_delta: 20,
         allow_head_only_formats: true,

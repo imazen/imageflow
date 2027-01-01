@@ -1,193 +1,109 @@
 use crate::graphics::prelude::*;
 use imageflow_types::{Color, RoundCornersMode};
-use linear_srgb::default::{linear_to_srgb, srgb_u8_to_linear};
+use linear_srgb::default::{
+    srgb_u8_to_linear, srgb_u8_to_linear_premultiply_rgba_slice,
+    unpremultiply_linear_to_srgb_rgba_slice,
+};
+use zenblend::mask::{MaskSource, RoundedRectMask, SpanKind};
 
-#[inline]
-fn linear_to_srgb_u8_exact(v: f32) -> u8 {
-    (linear_to_srgb(v).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-}
-
-fn get_radius(radius: RoundCornersMode, w: u32, h: u32) -> RoundCornersRadius {
-    let smallest_dimension = w.min(h) as f32;
-    match radius {
-        RoundCornersMode::Percentage(p) => {
-            RoundCornersRadius::All(smallest_dimension * p.clamp(0f32, 100f32) / 200f32)
-        }
-        RoundCornersMode::Pixels(p) => {
-            RoundCornersRadius::All(p.clamp(0f32, smallest_dimension / 2f32))
-        }
-        RoundCornersMode::Circle => RoundCornersRadius::Circle,
+/// Resolve a `RoundCornersMode` into per-corner pixel radii `[top_left, top_right, bottom_right, bottom_left]`
+/// (matching `zenblend::mask::RoundedRectMask::new`), or `None` for `RoundCornersMode::Circle`.
+fn resolve_radii(mode: RoundCornersMode, w: u32, h: u32) -> Option<[f32; 4]> {
+    let smallest = w.min(h) as f32;
+    let max_r = smallest / 2.0;
+    match mode {
+        RoundCornersMode::Circle => None,
+        RoundCornersMode::Percentage(p) => Some([smallest * p.clamp(0.0, 100.0) / 200.0; 4]),
+        RoundCornersMode::Pixels(p) => Some([p.clamp(0.0, max_r); 4]),
         RoundCornersMode::PercentageCustom { top_left, top_right, bottom_right, bottom_left } => {
-            RoundCornersRadius::Custom([
-                smallest_dimension * top_left.clamp(0f32, 100f32) / 200f32,
-                smallest_dimension * top_right.clamp(0f32, 100f32) / 200f32,
-                smallest_dimension * bottom_left.clamp(0f32, 100f32) / 200f32,
-                smallest_dimension * bottom_right.clamp(0f32, 100f32) / 200f32,
+            Some([
+                smallest * top_left.clamp(0.0, 100.0) / 200.0,
+                smallest * top_right.clamp(0.0, 100.0) / 200.0,
+                smallest * bottom_right.clamp(0.0, 100.0) / 200.0,
+                smallest * bottom_left.clamp(0.0, 100.0) / 200.0,
             ])
         }
         RoundCornersMode::PixelsCustom { top_left, top_right, bottom_right, bottom_left } => {
-            RoundCornersRadius::Custom([
-                top_left.clamp(0f32, smallest_dimension / 2f32),
-                top_right.clamp(0f32, smallest_dimension / 2f32),
-                bottom_left.clamp(0f32, smallest_dimension / 2f32),
-                bottom_right.clamp(0f32, smallest_dimension / 2f32),
+            Some([
+                top_left.clamp(0.0, max_r),
+                top_right.clamp(0.0, max_r),
+                bottom_right.clamp(0.0, max_r),
+                bottom_left.clamp(0.0, max_r),
             ])
         }
     }
 }
-#[derive(Copy, Clone, PartialEq, Debug)]
-enum RoundCornersRadius {
-    All(f32),
-    Circle,
-    Custom([f32; 4]),
-}
 
-fn plan_quadrants(
-    radii: RoundCornersRadius,
-    w: u32,
-    h: u32,
-) -> Result<[QuadrantInfo; 4], FlowError> {
-    // Simplify Circle scenario
-    if radii == RoundCornersRadius::Circle {
-        let smallest_dimension = w.min(h) as f32;
-        let offset_x = ((w as i64 - (h as i64)).max(0) / 2) as u32;
-        let offset_y = ((h as i64 - (w as i64)).max(0) / 2) as u32;
-        let mut quadrants =
-            plan_quadrants(RoundCornersRadius::All(smallest_dimension / 2f32), w.min(h), w.min(h))
-                .map_err(|e| e.at(here!()))?;
-        for q in quadrants.iter_mut() {
-            q.x += offset_x;
-            q.y += offset_y;
-            q.image_width = w;
-            q.image_height = h;
-            q.center_x += offset_x as f32;
-            q.center_y += offset_y as f32;
+const TILE_PX: usize = 64;
+
+/// Composite a single masked RGBA8 span onto a solid linear-premultiplied matte color
+/// using stack-only 64-pixel tiles via `linear-srgb` + `zenblend`.
+///
+/// - `mask <= 0.0` pixels are filled with `matte` directly (no float round-trip).
+/// - `mask >= 1.0` pixels stay bit-identical to the input (no matte bleed on
+///   semitransparent canvases and no sRGB↔linear round-trip inside corner bounding boxes).
+/// - Contiguous `0.0 < mask < 1.0` runs (the 1-px antialiased corner arc) are blended in
+///   premultiplied linear f32 via `zenblend::mask_row` (transparent matte) or
+///   `zenblend::lerp_row` (non-transparent matte: `fg * m + matte * (1 - m)`).
+fn composite_partial_span(
+    pixels: &mut [rgb::RGBA8],
+    mask_slice: &[f32],
+    matte: rgb::RGBA8,
+    matte_tile: &[f32; TILE_PX * 4],
+) {
+    let mut fg_tile = [0.0f32; TILE_PX * 4];
+    let mut out_tile = [0.0f32; TILE_PX * 4];
+    let len = pixels.len();
+    let mut i = 0;
+    while i < len {
+        let m = mask_slice[i];
+        if m <= 0.0 {
+            pixels[i] = matte;
+            i += 1;
+            continue;
         }
-        return Ok(quadrants);
-    }
-    // Expand 'all' into corners
-    if let RoundCornersRadius::All(v) = radii {
-        return plan_quadrants(RoundCornersRadius::Custom([v, v, v, v]), w, h)
-            .map_err(|e| e.at(here!()));
-    }
-    // Ok, deal with radius pixels
-    if let RoundCornersRadius::Custom([top_left, top_right, bottom_left, bottom_right]) = radii {
-        // Integer division so we don't overlap quadrants when dimensions are odd numbers
-        let right_half_width = w / 2;
-        let bottom_half_height = h / 2;
-        let left_half_width = w - right_half_width;
-        let top_half_height = h - bottom_half_height;
+        if m >= 1.0 {
+            i += 1;
+            continue;
+        }
+        let lo = i;
+        i += 1;
+        while i < len && mask_slice[i] > 0.0 && mask_slice[i] < 1.0 {
+            i += 1;
+        }
+        for (px_chunk, m_chunk) in
+            pixels[lo..i].chunks_mut(TILE_PX).zip(mask_slice[lo..i].chunks(TILE_PX))
+        {
+            let n_px = px_chunk.len();
+            let n_f = n_px * 4;
+            let fg = &mut fg_tile[..n_f];
+            let tile_bytes: &mut [u8] = bytemuck::cast_slice_mut(px_chunk);
 
-        Ok([
-            QuadrantInfo {
-                which: Quadrant::TopLeft,
-                x: 0,
-                y: 0,
-                width: left_half_width,
-                height: top_half_height,
-                image_width: w,
-                image_height: h,
-                radius: top_left,
-                center_x: top_left,
-                center_y: top_left,
-                is_top: true,
-                is_left: true,
-            },
-            QuadrantInfo {
-                which: Quadrant::TopRight,
-                x: left_half_width,
-                y: 0,
-                width: right_half_width,
-                height: top_half_height,
-                image_width: w,
-                image_height: h,
-                radius: top_right,
-                center_x: w as f32 - top_right,
-                center_y: top_right,
-                is_top: true,
-                is_left: false,
-            },
-            QuadrantInfo {
-                which: Quadrant::BottomLeft,
-                x: 0,
-                y: top_half_height,
-                width: left_half_width,
-                height: bottom_half_height,
-                image_width: w,
-                image_height: h,
-                radius: bottom_left,
-                center_x: bottom_left,
-                center_y: h as f32 - bottom_left,
-                is_top: false,
-                is_left: true,
-            },
-            QuadrantInfo {
-                which: Quadrant::BottomRight,
-                x: left_half_width,
-                y: top_half_height,
-                width: right_half_width,
-                height: bottom_half_height,
-                image_width: w,
-                image_height: h,
-                radius: bottom_right,
-                center_x: w as f32 - bottom_right,
-                center_y: h as f32 - bottom_right,
-                is_top: false,
-                is_left: false,
-            },
-        ])
-    } else {
-        Err(unimpl!("Enum not handled, must be new"))
-    }
-}
-#[derive(Copy, Clone, PartialEq, Debug)]
-enum Quadrant {
-    TopLeft,
-    TopRight,
-    BottomRight,
-    BottomLeft,
-}
-#[derive(Copy, Clone, PartialEq, Debug)]
-struct QuadrantInfo {
-    which: Quadrant,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    image_width: u32,
-    image_height: u32,
-    radius: f32,
-    center_x: f32,
-    center_y: f32,
-    is_top: bool,
-    is_left: bool,
-}
+            srgb_u8_to_linear_premultiply_rgba_slice(tile_bytes, fg);
+            let blended: &mut [f32] = if matte.a == 0 {
+                zenblend::mask_row(fg, m_chunk);
+                fg
+            } else {
+                let out = &mut out_tile[..n_f];
+                zenblend::lerp_row(&matte_tile[..n_f], fg, m_chunk, out);
+                out
+            };
+            unpremultiply_linear_to_srgb_rgba_slice(blended);
 
-impl QuadrantInfo {
-    fn bottom(&self) -> u32 {
-        self.y + self.height
-    }
-    fn right(&self) -> u32 {
-        self.x + self.width
+            for (f_px, out_px) in blended.as_chunks::<4>().0.iter().zip(px_chunk.iter_mut()) {
+                let a = (f_px[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                if a == 0 {
+                    *out_px = rgb::RGBA8::new(0, 0, 0, 0);
+                } else {
+                    out_px.r = (f_px[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    out_px.g = (f_px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    out_px.b = (f_px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    out_px.a = a;
+                }
+            }
+        }
     }
 }
-
-//
-// fn plan_quadrant(center_x: f32, center_y: f32,
-//                  radius: f32,
-//                  canvas_width: u32,
-//                  canvas_height: u32) -> Result<Vec<QuadrantDrawOp>, FlowError>{
-//
-//     let mut orders = Vec::with_capacity(radius.ceil() * 8);
-//     let r2f = radius * radius;
-//
-//
-//
-//     for y in (0..=radius_ceil).rev(){
-//         let yf = y as f32 - 0.5;
-//         clear_widths.push(radius_ceil - f32::sqrt(r2f - yf * yf).round() as usize);
-//     }
-// }
 
 pub fn flow_bitmap_rgba_clear_around_rounded_corners(
     b: &mut Bitmap,
@@ -198,154 +114,206 @@ pub fn flow_bitmap_rgba_clear_around_rounded_corners(
         return Err(nerror!(ErrorKind::InvalidArgument, "Only RGBA supported for rounded corners"));
     }
 
-    let matte32 = color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?;
-    let matte = matte32.to_rgba8();
-
-    let alpha_to_float = 1.0f32 / 255.0f32;
-
-    let matte_a = matte.a as f32 * alpha_to_float;
-    let matte_b = srgb_u8_to_linear(matte.b);
-    let matte_g = srgb_u8_to_linear(matte.g);
-    let matte_r = srgb_u8_to_linear(matte.r);
-
     let w = b.w();
     let h = b.h();
+    if w == 0 || h == 0 {
+        return Ok(());
+    }
 
-    //If you created a circle with the surface area of a 1x1 square, this would be its radius
-    //Useful for calculating pixel intensities while being correct on average regardless of angle
-    let volumetric_offset = 0.56419f32;
+    let matte32 = color.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?;
+    let matte = matte32.to_rgba8();
+    let matte_a_f32 = f32::from(matte.a) / 255.0;
+    let matte_premul = [
+        srgb_u8_to_linear(matte.r) * matte_a_f32,
+        srgb_u8_to_linear(matte.g) * matte_a_f32,
+        srgb_u8_to_linear(matte.b) * matte_a_f32,
+        matte_a_f32,
+    ];
+    let mut matte_tile = [0.0f32; TILE_PX * 4];
+    for px in matte_tile.as_chunks_mut::<4>().0 {
+        *px = matte_premul;
+    }
 
-    let radius_set = get_radius(round_corners_mode, b.w(), b.h());
-    let quadrants = plan_quadrants(radius_set, b.w(), b.h()).map_err(|e| e.at(here!()))?;
-
-    for quadrant in quadrants {
-        if quadrant.y > 0 && quadrant.which == Quadrant::TopLeft {
-            //Clear top rows, must be a circle
-            b.fill_rectangle(matte32, 0, 0, w, quadrant.y).map_err(|e| e.at(here!()))?;
-        }
-        if h > quadrant.bottom() && quadrant.which == Quadrant::BottomLeft {
-            //Clear bottom rows, must be a circle
-            b.fill_rectangle(matte32, 0, quadrant.bottom(), w, h).map_err(|e| e.at(here!()))?;
-        }
-        let radius_ceil = quadrant.radius.ceil() as usize;
-        let start_y = if quadrant.is_top {
-            quadrant.y as usize
-        } else {
-            quadrant.bottom() as usize - radius_ceil
-        };
-        let end_y = if quadrant.is_top {
-            quadrant.y as usize + radius_ceil
-        } else {
-            quadrant.bottom() as usize
-        };
-        let start_x = if quadrant.is_left {
-            quadrant.x as usize
-        } else {
-            quadrant.right() as usize - radius_ceil
-        };
-        let end_x = if quadrant.is_left {
-            quadrant.x as usize + radius_ceil
-        } else {
-            quadrant.right() as usize
-        };
-
-        let (clear_x_from, clear_x_to) =
-            if quadrant.is_left { (0, quadrant.x) } else { (quadrant.right(), w) };
-
-        //Clear the edges for rows where the quadrant isn't rendering an arc
-        if clear_x_from != clear_x_to {
-            for y in (quadrant.y..start_y as u32).chain(end_y as u32..quadrant.bottom()) {
-                b.fill_rectangle(matte32, clear_x_from, y, clear_x_to, y + 1)
-                    .map_err(|e| e.at(here!()))?;
+    // `Circle` centers a `min(w, h) × min(w, h)` circle inside non-square canvases
+    // and fills the outer top/bottom/left/right bars with `matte`.
+    let (offset_x, offset_y, active_w, active_h, mask) =
+        match resolve_radii(round_corners_mode, w, h) {
+            Some(radii) => (0u32, 0u32, w, h, RoundedRectMask::new(w, h, radii)),
+            None => {
+                let side = w.min(h);
+                let ox = (w - side) / 2;
+                let oy = (h - side) / 2;
+                (ox, oy, side, side, RoundedRectMask::circle(side, side))
             }
+        };
+
+    if offset_y > 0 {
+        b.fill_rectangle(matte32, 0, 0, w, offset_y).map_err(|e| e.at(here!()))?;
+    }
+    if offset_y + active_h < h {
+        b.fill_rectangle(matte32, 0, offset_y + active_h, w, h).map_err(|e| e.at(here!()))?;
+    }
+
+    let mut mask_row_buf = Vec::new();
+    mask_row_buf.try_reserve_exact(active_w as usize).map_err(|_| err_oom!())?;
+    mask_row_buf.resize(active_w as usize, 1.0f32);
+
+    let ox = offset_x as usize;
+    let active_end_x = ox + active_w as usize;
+
+    for mask_y in 0..active_h {
+        let y = offset_y + mask_y;
+        let row_pixels = bytemuck::cast_slice_mut::<u8, rgb::RGBA8>(b.row_mut(y).unwrap());
+
+        if ox > 0 {
+            row_pixels[..ox].fill(matte);
+        }
+        if active_end_x < w as usize {
+            row_pixels[active_end_x..w as usize].fill(matte);
         }
 
-        // Calculate radii
-        // Pixels within the radius of solid are never touched
-        // Pixels within the radius of influence may be aliased
-        // Pixels outside the radius of influence are replaced with the matte
-        let radius_of_influence = quadrant.radius + (1f32 - volumetric_offset);
-        let radius_of_solid = quadrant.radius - volumetric_offset;
-        let radius_aliasing_width = radius_of_influence - radius_of_solid;
-
-        let radius_of_influence_squared = radius_of_influence * radius_of_influence;
-        let radius_of_solid_squared = radius_of_solid * radius_of_solid;
-
-        for y in start_y..end_y {
-            let row_pixels =
-                bytemuck::cast_slice_mut::<u8, rgb::RGBA8>(b.row_mut(y as u32).unwrap());
-            let yf = y as f32 + 0.5;
-            let y_dist_from_center = (quadrant.center_y - yf).abs();
-            let y_dist_squared = y_dist_from_center * y_dist_from_center;
-
-            let x_dist_from_center_solid =
-                f32::sqrt((radius_of_solid_squared - y_dist_squared).max(0f32));
-            let x_dist_from_center_influenced =
-                f32::sqrt((radius_of_influence_squared - y_dist_squared).max(0f32));
-
-            let edge_solid_x1 =
-                (quadrant.center_x - x_dist_from_center_solid).ceil().max(0f32) as usize;
-            let edge_solid_x2 =
-                (quadrant.center_x + x_dist_from_center_solid).floor().min(w as f32) as usize;
-
-            let edge_influence_x1 =
-                (quadrant.center_x - x_dist_from_center_influenced).floor().max(0f32) as usize;
-            let edge_influence_x2 =
-                (quadrant.center_x + x_dist_from_center_influenced).ceil().min(w as f32) as usize;
-
-            //Clear what we don't need to alias
-            if quadrant.is_left {
-                row_pixels[0..edge_influence_x1].fill(matte);
-            } else {
-                row_pixels[edge_influence_x2..w as usize].fill(matte);
-            };
-
-            let (alias_from, alias_to) = if quadrant.is_left {
-                (edge_influence_x1, edge_solid_x1)
-            } else {
-                (edge_solid_x2, edge_influence_x2)
-            };
-
-            #[allow(clippy::needless_range_loop)]
-            for x in alias_from..alias_to {
-                let xf = x as f32 + 0.5;
-                let diff_x = quadrant.center_x - xf;
-                let distance = (diff_x * diff_x + y_dist_squared).sqrt();
-
-                if distance > radius_of_influence {
-                    row_pixels[x] = matte;
-                } else if distance > radius_of_solid {
-                    //Intensity should be 0..1, where 1 is full matte color and 0 is full image color
-                    let intensity = (distance - radius_of_solid) / (radius_aliasing_width);
-
-                    let pixel = row_pixels[x];
-                    let pixel_a = pixel.a;
-                    let pixel_a_f32 = pixel_a as i32 as f32 * alpha_to_float * (1f32 - intensity);
-
-                    let matte_a = (1.0f32 - pixel_a_f32) * matte_a;
-                    let final_a: f32 = matte_a + pixel_a_f32;
-                    row_pixels[x] = if final_a <= 0.0 {
-                        rgb::RGBA8 { r: 0, g: 0, b: 0, a: 0 }
-                    } else {
-                        rgb::RGBA8 {
-                            r: linear_to_srgb_u8_exact(
-                                (srgb_u8_to_linear(pixel.r) * pixel_a_f32 + matte_r * matte_a)
-                                    / final_a,
-                            ),
-                            g: linear_to_srgb_u8_exact(
-                                (srgb_u8_to_linear(pixel.g) * pixel_a_f32 + matte_g * matte_a)
-                                    / final_a,
-                            ),
-                            b: linear_to_srgb_u8_exact(
-                                (srgb_u8_to_linear(pixel.b) * pixel_a_f32 + matte_b * matte_a)
-                                    / final_a,
-                            ),
-                            a: (final_a.clamp(0.0, 1.0) * 255.0).round() as u8,
-                        }
-                    };
+        let active_pixels = &mut row_pixels[ox..active_end_x];
+        let spans = mask.mask_spans(&mut mask_row_buf, mask_y);
+        for span in spans.iter() {
+            let start = span.start as usize;
+            let end = span.end as usize;
+            match span.kind {
+                SpanKind::Opaque => {}
+                SpanKind::Transparent => {
+                    active_pixels[start..end].fill(matte);
+                }
+                SpanKind::Partial => {
+                    composite_partial_span(
+                        &mut active_pixels[start..end],
+                        &mask_row_buf[start..end],
+                        matte,
+                        &matte_tile,
+                    );
                 }
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphics::bitmaps::BitmapCompositing;
+
+    fn make_solid_bitmap(w: u32, h: u32, px: [u8; 4]) -> Bitmap {
+        let mut bm =
+            Bitmap::create_u8(w, h, PixelLayout::RGBA, true, BitmapCompositing::BlendWithSelf)
+                .unwrap();
+        for row in bm.rows_mut() {
+            for chunk in row.as_chunks_mut::<4>().0 {
+                *chunk = px;
+            }
+        }
+        bm
+    }
+
+    fn pixel_at(b: &Bitmap, x: u32, y: u32) -> [u8; 4] {
+        let row = b.row(y).unwrap();
+        let i = x as usize * 4;
+        [row[i], row[i + 1], row[i + 2], row[i + 3]]
+    }
+
+    #[test]
+    fn custom_radii_respect_corner_order() {
+        let mut bm = make_solid_bitmap(60, 60, [255, 255, 0, 255]);
+        let blue = Color::Srgb(imageflow_types::ColorSrgb::Hex("0000FFFF".to_owned()));
+        flow_bitmap_rgba_clear_around_rounded_corners(
+            &mut bm,
+            RoundCornersMode::PixelsCustom {
+                top_left: 0.0,
+                top_right: 10.0,
+                bottom_right: 20.0,
+                bottom_left: 25.0,
+            },
+            blue,
+        )
+        .unwrap();
+
+        // Top-left (radius 0) stays yellow.
+        assert_eq!(pixel_at(&bm, 0, 0), [255, 255, 0, 255]);
+        // Top-right (radius 10): corner is blue, (45, 5) is yellow.
+        assert_eq!(pixel_at(&bm, 59, 0), [0, 0, 255, 255]);
+        // Bottom-right (radius 20): corner is blue, (55, 55) is blue (outside r=20 arc).
+        assert_eq!(pixel_at(&bm, 59, 59), [0, 0, 255, 255]);
+        // Bottom-left (radius 25 > 20): corner (0, 59) and (5, 55) are blue, while (54, 54) near BR
+        // vs (5, 54) near BL confirms bottom_left has the larger cutout than bottom_right.
+        assert_eq!(pixel_at(&bm, 0, 59), [0, 0, 255, 255]);
+        assert_eq!(pixel_at(&bm, 5, 54), [0, 0, 255, 255]);
+        // Center stays untouched yellow.
+        assert_eq!(pixel_at(&bm, 30, 30), [255, 255, 0, 255]);
+    }
+
+    #[test]
+    fn transparent_on_transparent_produces_zero_without_nan() {
+        let mut bm = make_solid_bitmap(20, 20, [0, 0, 0, 0]);
+        flow_bitmap_rgba_clear_around_rounded_corners(
+            &mut bm,
+            RoundCornersMode::Pixels(10.0),
+            Color::Transparent,
+        )
+        .unwrap();
+        for y in 0..20 {
+            for x in 0..20 {
+                assert_eq!(pixel_at(&bm, x, y), [0, 0, 0, 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn circle_centers_on_wide_and_tall_canvases() {
+        let black = Color::Srgb(imageflow_types::ColorSrgb::Hex("000000FF".to_owned()));
+        let mut wide = make_solid_bitmap(40, 20, [255, 255, 255, 255]);
+        flow_bitmap_rgba_clear_around_rounded_corners(
+            &mut wide,
+            RoundCornersMode::Circle,
+            black.clone(),
+        )
+        .unwrap();
+        // Left & right 10px bars cleared to black; center stays white.
+        assert_eq!(pixel_at(&wide, 0, 10), [0, 0, 0, 255]);
+        assert_eq!(pixel_at(&wide, 9, 10), [0, 0, 0, 255]);
+        assert_eq!(pixel_at(&wide, 39, 10), [0, 0, 0, 255]);
+        assert_eq!(pixel_at(&wide, 20, 10), [255, 255, 255, 255]);
+
+        let mut tall = make_solid_bitmap(20, 40, [255, 255, 255, 255]);
+        flow_bitmap_rgba_clear_around_rounded_corners(&mut tall, RoundCornersMode::Circle, black)
+            .unwrap();
+        // Top & bottom 10px bars cleared to black; center stays white.
+        assert_eq!(pixel_at(&tall, 10, 0), [0, 0, 0, 255]);
+        assert_eq!(pixel_at(&tall, 10, 9), [0, 0, 0, 255]);
+        assert_eq!(pixel_at(&tall, 10, 39), [0, 0, 0, 255]);
+        assert_eq!(pixel_at(&tall, 10, 20), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn semitransparent_canvas_inside_corner_bbox_stays_untouched() {
+        let fg = [0xdd, 0xee, 0xcc, 0x88];
+        let mut bm = make_solid_bitmap(100, 99, fg);
+        let matte = Color::Srgb(imageflow_types::ColorSrgb::Hex("000000BB".to_owned()));
+        flow_bitmap_rgba_clear_around_rounded_corners(
+            &mut bm,
+            RoundCornersMode::PixelsCustom {
+                top_left: 0.0,
+                top_right: 1.0,
+                bottom_right: 50.0,
+                bottom_left: 20.0,
+            },
+            matte,
+        )
+        .unwrap();
+
+        // Interior pixels inside the bottom-right (r=49.5) and bottom-left (r=20)
+        // corner bounding boxes stay bit-identical to the semitransparent canvas.
+        assert_eq!(pixel_at(&bm, 60, 60), fg);
+        assert_eq!(pixel_at(&bm, 15, 85), fg);
+        // Exterior corner pixels equal the matte color.
+        assert_eq!(pixel_at(&bm, 99, 98), [0, 0, 0, 0xbb]);
+        assert_eq!(pixel_at(&bm, 0, 98), [0, 0, 0, 0xbb]);
+    }
 }
