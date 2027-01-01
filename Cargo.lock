@@ -234,36 +234,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "assert_matches"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
-
-[[package]]
 name = "atomic_refcell"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21e4227379beff4205943696e6c3e0cd809bacdf3f0edd6e3dd153e2269571a4"
-
-[[package]]
-name = "atomig"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd0f41f4bb89f5c6450325e283fb78c4a3d042181b54f3855ee2f872919f9863"
-dependencies = [
- "atomig-macro",
-]
-
-[[package]]
-name = "atomig-macro"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49c98dba06b920588de7d63f6acc23f1e6a9fade5fd6198e564506334fb5a4f5"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "autocfg"
@@ -868,7 +842,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1742,15 +1716,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "likely_stable"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d61f7017d8abea1fc23ff7f01a8147b2656dea3aeb24d519aab6e2177eaf671c"
-dependencies = [
- "rustc_version",
-]
-
-[[package]]
 name = "linear-srgb"
 version = "0.6.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1967,6 +1932,16 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "target-features",
+]
+
+[[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "jobserver",
+ "log",
 ]
 
 [[package]]
@@ -2440,9 +2415,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "rav1d-asm"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f782fab53a5a968af55ab7daf34f3cd4a6e157bb119f48a72fa7836683f2f625"
+dependencies = [
+ "cc",
+ "nasm-rs",
+]
+
+[[package]]
 name = "rav1d-disjoint-mut"
-version = "0.4.1"
-source = "git+https://github.com/imazen/rav1d-safe.git?rev=5e4a6bd825e08af20e1389ec515ba2010d292f04#5e4a6bd825e08af20e1389ec515ba2010d292f04"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff80b6bf81a5c7a8238689852cfd119d0180fd5641b10fb2b0710b76279f0c20"
 dependencies = [
  "aligned",
  "loom",
@@ -2452,25 +2438,22 @@ dependencies = [
 
 [[package]]
 name = "rav1d-safe"
-version = "0.8.1"
-source = "git+https://github.com/imazen/rav1d-safe.git?rev=5e4a6bd825e08af20e1389ec515ba2010d292f04#5e4a6bd825e08af20e1389ec515ba2010d292f04"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b90e8fe1f1d29edb4dfa6a576a430059a22d4dcb9af55e92254d1e5227f3058a"
 dependencies = [
  "aligned",
  "archmage",
- "assert_matches",
- "atomig",
  "bitflags",
  "cfg-if",
  "enough",
  "how-far",
- "likely_stable",
  "parking_lot",
  "pastey 0.2.4",
+ "rav1d-asm",
  "rav1d-disjoint-mut",
- "raw-cpuid",
  "safe_unaligned_simd",
  "strum",
- "to_method",
  "whereat",
  "zerocopy",
 ]
@@ -2657,15 +2640,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
 
 [[package]]
-name = "rustc_version"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
-dependencies = [
- "semver",
-]
-
-[[package]]
 name = "rustix"
 version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2783,12 +2757,6 @@ name = "self_cell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
-
-[[package]]
-name = "semver"
-version = "1.0.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
@@ -3030,7 +2998,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3132,12 +3100,6 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
-name = "to_method"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
 
 [[package]]
 name = "tokio"
@@ -3543,7 +3505,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4258,7 +4220,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels.git?rev=087d519c89508437c1aed067240a7173d67f9cf1#087d519c89508437c1aed067240a7173d67f9cf1"
+source = "git+https://github.com/imazen/zenpixels.git?rev=9f8e437c3654429546ec61f399091d4d076bc30c#9f8e437c3654429546ec61f399091d4d076bc30c"
 dependencies = [
  "bytemuck",
  "imgref",
@@ -4270,7 +4232,7 @@ dependencies = [
 [[package]]
 name = "zenpixels-convert"
 version = "0.6.3"
-source = "git+https://github.com/imazen/zenpixels.git?rev=087d519c89508437c1aed067240a7173d67f9cf1#087d519c89508437c1aed067240a7173d67f9cf1"
+source = "git+https://github.com/imazen/zenpixels.git?rev=9f8e437c3654429546ec61f399091d4d076bc30c#9f8e437c3654429546ec61f399091d4d076bc30c"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -4330,10 +4292,12 @@ dependencies = [
 [[package]]
 name = "zenquant"
 version = "0.2.1"
-source = "git+https://github.com/imazen/zenquant.git?rev=aa26a4f6b569ab977025e588d8608d569570c9d0#aa26a4f6b569ab977025e588d8608d569570c9d0"
+source = "git+https://github.com/imazen/zenquant.git?rev=ac7cd4e1df35bc187273ce10438531b6414161d5#ac7cd4e1df35bc187273ce10438531b6414161d5"
 dependencies = [
  "archmage",
+ "bytemuck",
  "enough",
+ "how-far",
  "imgref",
  "linear-srgb 0.7.1",
  "magemath",
@@ -4342,6 +4306,8 @@ dependencies = [
  "rgb",
  "thiserror 2.0.28",
  "whereat",
+ "zenpixels",
+ "zenpixels-convert",
 ]
 
 [[package]]
