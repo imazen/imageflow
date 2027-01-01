@@ -46,11 +46,7 @@ pub fn write_png<T: AsRef<std::path::Path>>(
 mod auto;
 pub mod capabilities;
 pub(crate) mod cms;
-pub(crate) mod lcms_transform;
-#[cfg(feature = "moxcms")]
-pub(crate) mod moxcms_transform;
 pub(crate) mod source_profile;
-mod tiny_lru;
 
 // Zen codec adapters (zencodec dyn dispatch). The decoder bridge is also
 // needed by `bmp` and `gif` (both implied by `zen-codecs`).

@@ -1,21 +1,26 @@
-use crate::codecs::lcms_transform::LcmsTransformCache;
-#[cfg(feature = "moxcms")]
-use crate::codecs::moxcms_transform::MoxcmsTransformCache;
 use crate::codecs::source_profile::SourceProfile;
+use crate::errors::{ErrorCategory, ErrorKind};
+use crate::graphics::bitmaps::{Bitmap, PixelLayout};
+use crate::{FlowError, Result};
+use std::sync::{Arc, Mutex, PoisonError};
+use zenhash::Xxh3;
+use zenpixels::{
+    AlphaMode, ChannelOrder, ColorSpace, CustomPrimaries, Gamma, PixelFormat, Primaries,
+    RenderingIntent, SampleLayout, SampleType, SignalRange, Transfer,
+};
 #[cfg(feature = "moxcms")]
-use crate::errors::ErrorKind;
-use crate::graphics::bitmaps::Bitmap;
-use crate::Result;
+use zenpixels_convert::MoxCms;
+use zenpixels_convert::{ColorServices, ConvertPolicy, Lcms, RowPlan};
 
 /// Selects which Pure safe-Rust CMS backend to use for color profile transforms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CmsBackend {
-    /// Pure safe-Rust Little CMS 2.20 port (`lcms`). Default.
+    /// Pure safe-Rust Little CMS 2.20 port (`lcms` via `zenpixels-convert`). Default.
     /// Supports ICC (RGB/Gray/CMYK), CICP, and gAMA+cHRM.
     #[default]
     Lcms,
-    /// Pure safe-Rust `moxcms` backend (requires the `moxcms` feature).
+    /// Pure safe-Rust `moxcms` backend (via `zenpixels-convert`, requires `moxcms` feature).
     /// Supports ICC (RGB/Gray/CMYK), CICP, and gAMA+cHRM.
     Moxcms,
     /// Run both `Lcms` and `Moxcms` (when the `moxcms` feature is enabled),
@@ -33,6 +38,7 @@ static CMS_BACKEND_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::At
 static CMS_STDERR_ENABLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(feature = "moxcms")]
 fn cms_eprintln(args: std::fmt::Arguments<'_>) {
     if CMS_STDERR_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
         eprintln!("{args}");
@@ -71,6 +77,295 @@ impl CmsBackend {
     }
 }
 
+const PLAN_CACHE_CAPACITY: usize = 16;
+
+/// Small LRU cache of compiled `RowPlan`s so server workloads reuse ICC/CMYK CLUTs.
+static PLAN_CACHE: Mutex<Vec<(u64, Arc<RowPlan>)>> = Mutex::new(Vec::new());
+
+fn cached_row_plan(key: u64, build: impl FnOnce() -> Result<RowPlan>) -> Result<Arc<RowPlan>> {
+    {
+        let mut cache = PLAN_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+            let entry = cache.remove(pos);
+            let plan = Arc::clone(&entry.1);
+            cache.push(entry);
+            return Ok(plan);
+        }
+    }
+    let plan = Arc::new(build()?);
+    let mut cache = PLAN_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+        let entry = cache.remove(pos);
+        let existing = Arc::clone(&entry.1);
+        cache.push(entry);
+        return Ok(existing);
+    }
+    if cache.len() >= PLAN_CACHE_CAPACITY {
+        cache.remove(0);
+    }
+    cache.push((key, Arc::clone(&plan)));
+    Ok(plan)
+}
+
+#[derive(Clone, Copy)]
+enum SingleBackend {
+    Lcms,
+    #[cfg(feature = "moxcms")]
+    Moxcms,
+}
+
+impl SingleBackend {
+    fn tag(self) -> u8 {
+        match self {
+            SingleBackend::Lcms => 1,
+            #[cfg(feature = "moxcms")]
+            SingleBackend::Moxcms => 2,
+        }
+    }
+
+    fn color_services(self) -> ColorServices {
+        match self {
+            SingleBackend::Lcms => ColorServices::with_cms_binding(Lcms::binding()),
+            #[cfg(feature = "moxcms")]
+            SingleBackend::Moxcms => ColorServices::with_cms_binding(MoxCms::binding()),
+        }
+    }
+
+    fn intent_for_icc(self) -> RenderingIntent {
+        match self {
+            SingleBackend::Lcms => RenderingIntent::Perceptual,
+            #[cfg(feature = "moxcms")]
+            SingleBackend::Moxcms => RenderingIntent::RelativeColorimetric,
+        }
+    }
+}
+
+fn cache_key(backend: SingleBackend, profile: &SourceProfile) -> u64 {
+    let mut h = Xxh3::new();
+    h.update(&[backend.tag()]);
+    match profile {
+        SourceProfile::Srgb => h.update(&[0]),
+        SourceProfile::IccProfile(bytes) => {
+            h.update(&[1]);
+            h.update(bytes);
+        }
+        SourceProfile::IccProfileGray(bytes) => {
+            h.update(&[2]);
+            h.update(bytes);
+        }
+        SourceProfile::CmykIcc(bytes) => {
+            h.update(&[3]);
+            h.update(bytes);
+        }
+        SourceProfile::Cicp {
+            color_primaries,
+            transfer_characteristics,
+            matrix_coefficients,
+            full_range,
+        } => {
+            h.update(&[
+                4,
+                *color_primaries,
+                *transfer_characteristics,
+                *matrix_coefficients,
+                u8::from(*full_range),
+            ]);
+        }
+        SourceProfile::GammaPrimaries {
+            gamma,
+            white_x,
+            white_y,
+            red_x,
+            red_y,
+            green_x,
+            green_y,
+            blue_x,
+            blue_y,
+        } => {
+            h.update(&[5]);
+            for v in [gamma, white_x, white_y, red_x, red_y, green_x, green_y, blue_x, blue_y] {
+                h.update(&v.to_ne_bytes());
+            }
+        }
+    }
+    h.digest()
+}
+
+fn build_plan(backend: SingleBackend, profile: &SourceProfile) -> Result<RowPlan> {
+    let services = backend.color_services();
+    let policy = ConvertPolicy::permissive()
+        .with_icc_substitution(false)
+        .with_tone_mapping(false)
+        .with_color_services(&services);
+
+    let (src_fmt, dst_fmt) =
+        match profile {
+            SourceProfile::Srgb => (PixelFormat::RGBA8_SRGB, PixelFormat::RGBA8_SRGB),
+            SourceProfile::IccProfile(bytes) => {
+                let cs = ColorSpace::icc(
+                    Arc::from(bytes.as_slice()),
+                    3,
+                    AlphaMode::Straight,
+                    backend.intent_for_icc(),
+                );
+                let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC RGB format", &e)
+                })?;
+                (src, PixelFormat::RGBA8_SRGB)
+            }
+            SourceProfile::IccProfileGray(bytes) => {
+                let cs = ColorSpace::icc(
+                    Arc::from(bytes.as_slice()),
+                    1,
+                    AlphaMode::Straight,
+                    backend.intent_for_icc(),
+                );
+                let src = PixelFormat::new(SampleLayout::GRAYA8, cs).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC Gray format", &e)
+                })?;
+                (src, PixelFormat::RGBA8_SRGB)
+            }
+            SourceProfile::CmykIcc(bytes) => {
+                let cs = ColorSpace::icc(
+                    Arc::from(bytes.as_slice()),
+                    4,
+                    AlphaMode::None,
+                    backend.intent_for_icc(),
+                );
+                let src = PixelFormat::new(
+                    SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted),
+                    cs,
+                )
+                .map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC CMYK format", &e)
+                })?;
+                let dst = PixelFormat::new(
+                    SampleLayout::RGBA8,
+                    ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+                )
+                .map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ColorProfileError, "sRGB opaque dst", &e)
+                })?;
+                (src, dst)
+            }
+            SourceProfile::Cicp { color_primaries, transfer_characteristics, .. } => {
+                let primaries = if *color_primaries == 2 {
+                    Primaries::Bt709
+                } else {
+                    Primaries::from_cicp(*color_primaries).ok_or_else(|| {
+                        nerror!(
+                            ErrorKind::ColorProfileError,
+                            "Unsupported CICP color primaries code: {}",
+                            color_primaries
+                        )
+                    })?
+                };
+                let transfer = if *transfer_characteristics == 2 {
+                    Transfer::Srgb
+                } else {
+                    Transfer::from_cicp(*transfer_characteristics).ok_or_else(|| {
+                        nerror!(
+                            ErrorKind::ColorProfileError,
+                            "Unsupported CICP transfer characteristics code: {}",
+                            transfer_characteristics
+                        )
+                    })?
+                };
+                let cs = ColorSpace::SRGB
+                    .with_primaries(primaries)
+                    .with_transfer(transfer)
+                    .with_alpha(AlphaMode::Straight);
+                let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ColorProfileError, "CICP format", &e)
+                })?;
+                (src, PixelFormat::RGBA8_SRGB)
+            }
+            SourceProfile::GammaPrimaries {
+                gamma,
+                white_x,
+                white_y,
+                red_x,
+                red_y,
+                green_x,
+                green_y,
+                blue_x,
+                blue_y,
+            } => {
+                let primaries = CustomPrimaries::new(
+                    (*red_x as f32, *red_y as f32),
+                    (*green_x as f32, *green_y as f32),
+                    (*blue_x as f32, *blue_y as f32),
+                    (*white_x as f32, *white_y as f32),
+                )
+                .ok_or_else(|| {
+                    nerror!(ErrorKind::ColorProfileError, "Invalid PNG cHRM chromaticities")
+                })?;
+                let decoded_gamma = Gamma::from_encoding_gamma(*gamma as f32).ok_or_else(|| {
+                    nerror!(ErrorKind::ColorProfileError, "Invalid PNG gAMA value: {}", gamma)
+                })?;
+                let cs = ColorSpace::rgb_custom(
+                    primaries,
+                    Transfer::Gamma(decoded_gamma),
+                    SignalRange::Full,
+                    AlphaMode::Straight,
+                    None,
+                );
+                let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ColorProfileError, "gAMA+cHRM format", &e)
+                })?;
+                (src, PixelFormat::RGBA8_SRGB)
+            }
+        };
+
+    RowPlan::build(src_fmt, dst_fmt, &policy, None).map_err(|e| {
+        FlowError::from_at_error(ErrorKind::ColorProfileError, "CMS RowPlan build", &e)
+    })
+}
+
+fn transform_with_backend(
+    frame: &mut Bitmap,
+    profile: &SourceProfile,
+    backend: SingleBackend,
+) -> Result<()> {
+    if frame.pixel_layout() != PixelLayout::RGBA {
+        return Err(nerror!(
+            ErrorKind::Category(ErrorCategory::InternalError),
+            "Color profile application is only supported for 4-channel RGBA canvases"
+        ));
+    }
+    let w = frame.w();
+    if w == 0 || frame.h() == 0 {
+        return Ok(());
+    }
+    let plan = cached_row_plan(cache_key(backend, profile), || build_plan(backend, profile))?;
+    if plan.is_identity() {
+        return Ok(());
+    }
+
+    if matches!(profile, SourceProfile::IccProfileGray(_)) {
+        let mut graya_row = vec![0u8; w as usize * 2];
+        for row in frame.rows_mut() {
+            for (px, ga) in row.as_chunks::<4>().0.iter().zip(graya_row.as_chunks_mut::<2>().0) {
+                ga[0] = px[0];
+                ga[1] = px[3];
+            }
+            plan.convert_row(&graya_row, row, w).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "CMS gray row", &e)
+            })?;
+        }
+    } else {
+        let row_bytes = w as usize * 4;
+        let mut row_scratch = vec![0u8; row_bytes];
+        for row in frame.rows_mut() {
+            row_scratch.copy_from_slice(&row[..row_bytes]);
+            plan.convert_row(&row_scratch, &mut row[..row_bytes], w).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "CMS row", &e)
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Dispatch a source profile → sRGB transform to the selected native Rust backend.
 ///
 /// If the profile is sRGB, this is a no-op regardless of backend.
@@ -82,18 +377,18 @@ pub fn transform_to_srgb(frame: &mut Bitmap, profile: &SourceProfile) -> Result<
     }
 
     match CmsBackend::default_for_context() {
-        CmsBackend::Lcms => LcmsTransformCache::transform_to_srgb(frame, profile),
+        CmsBackend::Lcms => transform_with_backend(frame, profile, SingleBackend::Lcms),
         #[cfg(feature = "moxcms")]
-        CmsBackend::Moxcms => MoxcmsTransformCache::transform_to_srgb(frame, profile),
+        CmsBackend::Moxcms => transform_with_backend(frame, profile, SingleBackend::Moxcms),
         #[cfg(not(feature = "moxcms"))]
         CmsBackend::Moxcms => Err(nerror!(
-            crate::errors::ErrorKind::CodecDisabledError,
+            ErrorKind::CodecDisabledError,
             "CmsBackend::Moxcms requires enabling the `moxcms` feature"
         )),
         #[cfg(feature = "moxcms")]
         CmsBackend::Both => transform_both(frame, profile),
         #[cfg(not(feature = "moxcms"))]
-        CmsBackend::Both => LcmsTransformCache::transform_to_srgb(frame, profile),
+        CmsBackend::Both => transform_with_backend(frame, profile, SingleBackend::Lcms),
     }
 }
 
@@ -104,28 +399,25 @@ fn transform_both(frame: &mut Bitmap, profile: &SourceProfile) -> Result<()> {
     let row_bytes = w * 4;
     let total_bytes = row_bytes * h;
 
-    // Save input pixels before transforming in-place.
     let mut input_copy = Vec::with_capacity(total_bytes);
     for row in frame.rows() {
         input_copy.extend_from_slice(&row[..row_bytes]);
     }
 
-    // Run canonical Pure safe-Rust `lcms` in-place on frame.
-    LcmsTransformCache::transform_to_srgb(frame, profile)?;
+    transform_with_backend(frame, profile, SingleBackend::Lcms)?;
 
     let mut lcms_out = Vec::with_capacity(total_bytes);
     for row in frame.rows() {
         lcms_out.extend_from_slice(&row[..row_bytes]);
     }
 
-    // Restore original input and run `moxcms` for comparison.
     for (y, row) in frame.rows_mut().enumerate() {
         let start = y * row_bytes;
         row[..row_bytes].copy_from_slice(&input_copy[start..start + row_bytes]);
     }
 
     let moxcms_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        MoxcmsTransformCache::transform_to_srgb(frame, profile)
+        transform_with_backend(frame, profile, SingleBackend::Moxcms)
     }));
 
     match moxcms_result {
@@ -166,11 +458,41 @@ fn transform_both(frame: &mut Bitmap, profile: &SourceProfile) -> Result<()> {
         }
     }
 
-    // Restore canonical `lcms` output onto frame.
     for (y, row) in frame.rows_mut().enumerate() {
         let start = y * row_bytes;
         row[..row_bytes].copy_from_slice(&lcms_out[start..start + row_bytes]);
     }
-    let _ = ErrorKind::ColorProfileError;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The x86 IIS worker-thread stack reservation (imageflow#737).
+    const SMALL_HOST_STACK_BYTES: usize = 256 * 1024;
+
+    /// The SWOP profile the JPEG decoder falls back to for CMYK images.
+    static CMYK_ICC: &[u8] = include_bytes!("cmyk.icc");
+
+    /// Building a CMYK LUT transform with pure-Rust `lcms` (and `moxcms` when enabled)
+    /// must fit easily on a 256 KB IIS worker thread stack (imageflow#737).
+    #[test]
+    fn cmyk_transform_builds_on_a_small_stack() {
+        let profile = SourceProfile::CmykIcc(CMYK_ICC.to_vec());
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(SMALL_HOST_STACK_BYTES)
+                .spawn_scoped(scope, || {
+                    build_plan(SingleBackend::Lcms, &profile)?;
+                    #[cfg(feature = "moxcms")]
+                    build_plan(SingleBackend::Moxcms, &profile)?;
+                    Ok::<(), FlowError>(())
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+        .unwrap();
+    }
 }
