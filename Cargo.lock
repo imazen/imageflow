@@ -758,11 +758,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877362cb7b70d1c617f0cd3c67708bd58d894a86af5104018e2c10ebaee3c02f"
 
 [[package]]
-name = "enum_derive"
-version = "0.1.7"
-source = "git+https://github.com/DanielKeep/rust-custom-derive.git#1252f258cdb9b7c9867f937c52c2f5c0e69a9c03"
-
-[[package]]
 name = "equator"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1392,10 +1387,8 @@ dependencies = [
 name = "imageflow_riapi"
 version = "0.1.0"
 dependencies = [
- "enum_derive",
  "imageflow_helpers",
  "imageflow_types",
- "macro-attr",
  "option-filter",
  "url",
 ]
@@ -1720,11 +1713,6 @@ name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
-
-[[package]]
-name = "macro-attr"
-version = "0.2.1"
-source = "git+https://github.com/DanielKeep/rust-custom-derive.git#1252f258cdb9b7c9867f937c52c2f5c0e69a9c03"
 
 [[package]]
 name = "magemath"

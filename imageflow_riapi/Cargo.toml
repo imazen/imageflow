@@ -24,8 +24,6 @@ exclude = [
 imageflow_types = { path = "../imageflow_types", version = "*", default-features = false }
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 url = "2.5.9"
-macro-attr= { git="https://github.com/DanielKeep/rust-custom-derive.git"}
-enum_derive= { git="https://github.com/DanielKeep/rust-custom-derive.git" }
 option-filter = "1"
 
 [dev-dependencies]
