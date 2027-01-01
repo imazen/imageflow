@@ -4062,13 +4062,18 @@ dependencies = [
 
 [[package]]
 name = "zenblend"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d66daf1f95f9f3a3c7c4529ea1f993069e2691cc89a4f8b0f4002ced96179f68"
+version = "0.2.0"
+source = "git+https://github.com/imazen/zenblend.git?rev=5ba566411eae23fb1ebc0960abce84ee71870dd1#5ba566411eae23fb1ebc0960abce84ee71870dd1"
 dependencies = [
  "archmage",
+ "bytemuck",
+ "garb",
+ "how-far",
+ "libm",
+ "linear-srgb 0.7.1",
  "magetypes",
- "safe_unaligned_simd",
+ "whereat",
+ "zenpixels",
 ]
 
 [[package]]
@@ -4393,20 +4398,19 @@ dependencies = [
 
 [[package]]
 name = "zenresize"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1616964de229f5d245eada97011b09097baf0e6245c956167f53f19359a8d63d"
+version = "0.5.0"
+source = "git+https://github.com/imazen/zenresize.git?rev=2313c95c2d9a899f8068789f598079f08d6053df#2313c95c2d9a899f8068789f598079f08d6053df"
 dependencies = [
  "archmage",
- "imgref",
+ "how-far",
  "libm",
  "linear-srgb 0.7.1",
  "magetypes",
- "rgb",
  "safe_unaligned_simd",
  "whereat",
  "zenblend",
  "zenpixels",
+ "zenpixels-convert",
 ]
 
 [[package]]

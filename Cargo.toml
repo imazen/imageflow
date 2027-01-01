@@ -46,7 +46,7 @@ opt-level = 2
 # - mozjpeg-rs PR 31 (native BGRA8/BGRX8 + row-wise strided encode)
 # - rav1d-safe PR 556 (drop unconditional cc and nasm-rs build-deps)
 # - zenwebp PR 179 (accept RGBX8/BGRX8 in WebpAnimationFrameEncoder)
-# - zenjpeg, zenpixels/zenpixels-convert: upstream `main`
+# - zenjpeg, zenpixels/zenpixels-convert, zenresize (0.5.0 for 1x-RAM 32-row tiled orient): upstream `main`
 #   (zengif stays on published 0.9.2 because zengif main temporarily pins a separate zenquant PR rev)
 [patch.crates-io]
 zenpng = { git = "https://github.com/imazen/zenpng.git", rev = "0c865f9165fc49a8d68d69ec3007049786c05c1e" }

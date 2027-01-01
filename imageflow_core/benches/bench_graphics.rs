@@ -139,6 +139,7 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
                         sharpen_percent_goal: 0.0,
                         interpolation_filter: imageflow_core::graphics::weights::Filter::Robidoux,
                         scale_in_colorspace: float_space,
+                        orientation: zenpixels::Orientation::Identity,
                     };
 
                     let mut group = ctx.benchmark_group(format!(
@@ -350,6 +351,7 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
             sharpen_percent_goal: 0.0,
             interpolation_filter: imageflow_core::graphics::weights::Filter::Robidoux,
             scale_in_colorspace: WorkingFloatspace::LinearRGB,
+            orientation: zenpixels::Orientation::Identity,
         };
 
         let mut group = ctx.benchmark_group("full_scale_pipeline");

@@ -1,7 +1,7 @@
 use crate::graphics::bitmaps::BitmapCompositing;
 use crate::graphics::color::{self, ColorContext, WorkingFloatspace};
 use crate::graphics::prelude::*;
-use zenpixels::{PixelRect, PixelView, PixelViewMut};
+use zenpixels::{Orientation, PixelRect, PixelView, PixelViewMut};
 use zenresize::{
     AlphaMode, ChannelOrder, ColorSpace, Filter as ZenFilter, PixelFormat, ResizeConfig,
     SampleLayout, SampleType, SolidBackground, StreamingResize,
@@ -16,6 +16,7 @@ pub struct ScaleAndRenderParams {
     pub sharpen_percent_goal: f32,
     pub interpolation_filter: crate::graphics::weights::Filter,
     pub scale_in_colorspace: WorkingFloatspace,
+    pub orientation: Orientation,
 }
 
 pub fn scale_and_render(
@@ -120,6 +121,16 @@ pub fn scale_and_render(
     Ok(())
 }
 
+/// Pre-orientation resize dimensions that yield `(info.w, info.h)` after `info.orientation`.
+#[inline]
+fn pre_orient_dims(info: &ScaleAndRenderParams) -> (u32, u32) {
+    if info.orientation.swaps_axes() {
+        (info.h, info.w)
+    } else {
+        (info.w, info.h)
+    }
+}
+
 /// Direct u8→u8 resize, writing output rows straight to the canvas.
 fn resize_to_canvas(
     input: &PixelView<'_>,
@@ -130,7 +141,8 @@ fn resize_to_canvas(
     alpha_meaningful: bool,
 ) -> Result<(), FlowError> {
     let desc = pixel_desc(alpha_meaningful);
-    let mut builder = ResizeConfig::builder(input.width(), input.height(), info.w, info.h)
+    let (resize_w, resize_h) = pre_orient_dims(info);
+    let mut builder = ResizeConfig::builder(input.width(), input.height(), resize_w, resize_h)
         .filter(filter)
         .format(desc);
     if info.sharpen_percent_goal > 0.0 {
@@ -143,6 +155,9 @@ fn resize_to_canvas(
     }
     let config = builder.build();
     let mut stream = StreamingResize::new(&config);
+    if !info.orientation.is_identity() {
+        stream = stream.with_orientation(info.orientation);
+    }
 
     drain_resize_u8(input, &mut stream, canvas, alpha_meaningful)
 }
@@ -158,7 +173,8 @@ fn resize_with_matte(
     matte: rgb::RGBA8,
 ) -> Result<(), FlowError> {
     let desc = pixel_desc(alpha_meaningful);
-    let mut builder = ResizeConfig::builder(input.width(), input.height(), info.w, info.h)
+    let (resize_w, resize_h) = pre_orient_dims(info);
+    let mut builder = ResizeConfig::builder(input.width(), input.height(), resize_w, resize_h)
         .filter(filter)
         .format(desc.clone());
     if info.sharpen_percent_goal > 0.0 {
@@ -175,6 +191,9 @@ fn resize_with_matte(
     let mut stream = StreamingResize::with_background(&config, bg).map_err(|e| {
         FlowError::from_at_error(ErrorKind::InvalidState, "zenresize composite", &e)
     })?;
+    if !info.orientation.is_identity() {
+        stream = stream.with_orientation(info.orientation);
+    }
 
     drain_resize_u8(input, &mut stream, canvas, alpha_meaningful)
 }
@@ -203,7 +222,8 @@ fn resize_and_composite(
         .expect("RGBX F32 linear format is valid")
     };
 
-    let mut builder = ResizeConfig::builder(input.width(), input.height(), info.w, info.h)
+    let (resize_w, resize_h) = pre_orient_dims(info);
+    let mut builder = ResizeConfig::builder(input.width(), input.height(), resize_w, resize_h)
         .filter(filter)
         .input(in_desc)
         .output(out_desc);
@@ -217,6 +237,9 @@ fn resize_and_composite(
     }
     let config = builder.build();
     let mut stream = StreamingResize::new(&config);
+    if !info.orientation.is_identity() {
+        stream = stream.with_orientation(info.orientation);
+    }
 
     let cc = ColorContext::new(info.scale_in_colorspace, 0f32);
 
@@ -441,6 +464,7 @@ mod composite_tests {
             sharpen_percent_goal: 0.0,
             interpolation_filter: crate::graphics::weights::Filter::Robidoux,
             scale_in_colorspace: WorkingFloatspace::LinearRGB,
+            orientation: Orientation::Identity,
         };
         scale_and_render(&source, &mut canvas, BitmapCompositing::BlendWithSelf, &params).unwrap();
         let row = canvas.row(0).unwrap();
@@ -486,5 +510,101 @@ mod composite_tests {
     #[test]
     fn source_without_meaningful_alpha_replaces_the_canvas() {
         assert_close(composite(([10, 20, 30, 0], false), (WHITE, true)), [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn oriented_resize_matches_orient_then_resize_all_modes() {
+        let (in_w, in_h) = (16u32, 8u32);
+        let mut src =
+            Bitmap::create_u8(in_w, in_h, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                .unwrap();
+        // Asymmetric 4-quadrant pattern with distinct RGB+alpha so any flip/axis bug is obvious.
+        for (y, row) in src.rows_mut().enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let r = ((x * 16 + 10) & 255) as u8;
+                let g = ((y * 28 + 20) & 255) as u8;
+                let b = if x < 8 && y < 4 {
+                    240
+                } else if x >= 8 && y < 4 {
+                    40
+                } else if x < 8 {
+                    120
+                } else {
+                    200
+                };
+                let a = if (x + y).is_multiple_of(3) { 180 } else { 255 };
+                *px = [r, g, b, a];
+            }
+        }
+
+        let orientations = [
+            Orientation::FlipH,
+            Orientation::Rotate180,
+            Orientation::FlipV,
+            Orientation::Transpose,
+            Orientation::Rotate90,
+            Orientation::Transverse,
+            Orientation::Rotate270,
+        ];
+        let modes = [
+            BitmapCompositing::ReplaceSelf,
+            BitmapCompositing::BlendWithMatte(imageflow_types::Color::Srgb(
+                imageflow_types::ColorSrgb::Hex("204060FF".to_owned()),
+            )),
+            BitmapCompositing::BlendWithSelf,
+        ];
+
+        for orient in orientations {
+            let (ow, oh) = orient.output_dimensions(in_w, in_h);
+            let mut pre_oriented =
+                Bitmap::create_u8(ow, oh, PixelLayout::RGBA, true, BitmapCompositing::ReplaceSelf)
+                    .unwrap();
+            zenpixels_convert::orient::apply_orientation_into(
+                &src.as_pixel_view(),
+                orient,
+                &mut pre_oriented.as_pixel_view_mut(),
+            )
+            .unwrap();
+
+            let (dst_w, dst_h) = if orient.swaps_axes() { (4u32, 6u32) } else { (6u32, 4u32) };
+
+            for mode in &modes {
+                let mut ref_canvas =
+                    Bitmap::create_u8(dst_w, dst_h, PixelLayout::RGBA, true, mode.clone()).unwrap();
+                let mut fused_canvas =
+                    Bitmap::create_u8(dst_w, dst_h, PixelLayout::RGBA, true, mode.clone()).unwrap();
+                if matches!(mode, BitmapCompositing::BlendWithSelf) {
+                    let bg = imageflow_types::Color::Srgb(imageflow_types::ColorSrgb::Hex(
+                        "804020C0".to_owned(),
+                    ));
+                    ref_canvas.fill_rect(0, 0, dst_w, dst_h, &bg).unwrap();
+                    fused_canvas.fill_rect(0, 0, dst_w, dst_h, &bg).unwrap();
+                }
+
+                let ref_params = ScaleAndRenderParams {
+                    x: 0,
+                    y: 0,
+                    w: dst_w,
+                    h: dst_h,
+                    sharpen_percent_goal: 0.0,
+                    interpolation_filter: crate::graphics::weights::Filter::Robidoux,
+                    scale_in_colorspace: WorkingFloatspace::LinearRGB,
+                    orientation: Orientation::Identity,
+                };
+                let fused_params = ScaleAndRenderParams { orientation: orient, ..ref_params };
+
+                scale_and_render(&pre_oriented, &mut ref_canvas, mode.clone(), &ref_params)
+                    .unwrap();
+                scale_and_render(&src, &mut fused_canvas, mode.clone(), &fused_params).unwrap();
+
+                let mut max_diff = 0u8;
+                for (r_row, f_row) in ref_canvas.rows().zip(fused_canvas.rows()) {
+                    for (&a, &b) in r_row.iter().zip(f_row.iter()) {
+                        max_diff = max_diff.max(a.abs_diff(b));
+                    }
+                }
+                assert!(max_diff <= 1, "orient={orient:?} mode={mode:?}: max_diff={max_diff} > 1");
+            }
+        }
     }
 }

@@ -52,7 +52,7 @@ imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 imageflow_riapi = { path = "../imageflow_riapi", version = "*" }
 archmage = { version = "0.9.33", features = ["macros"] }
 safe_unaligned_simd = "0.2"
-zenresize = { version = "0.4.0", features = ["std"] }
+zenresize = { version = "0.5.0", git = "https://github.com/imazen/zenresize.git", rev = "2313c95c2d9a899f8068789f598079f08d6053df", features = ["std"] }
 whereat = "0.1.5"
 
 evalchroma = { version = "1", optional = true }

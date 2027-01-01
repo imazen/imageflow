@@ -14,7 +14,7 @@ mod create_canvas;
 mod enable_transparency;
 mod rotate_flip_transpose;
 mod round_corners;
-mod scale_render;
+pub(crate) mod scale_render;
 mod watermark;
 mod watermark_red_dot;
 mod white_balance;
