@@ -8,13 +8,18 @@ test:
 test-filter filter:
     cargo nextest run -p imageflow_core --test integration -E 'test({{filter}})'
 
-# Run tests with checksum auto-update (accepts within tolerance)
-test-update:
-    UPDATE_CHECKSUMS=1 cargo nextest run -p imageflow_core --test integration
+# Create baselines for brand-new visual tests (never replaces existing baselines)
+test-create-baselines:
+    CREATE_BASELINES=1 cargo nextest run -p imageflow_core --test integration
 
-# Alias for test-update (there is no separate "replace" mode)
+# Alias kept for scripts; only creates baselines for brand-new tests (destructive
+# baseline replacement is intentionally disabled in global_manager)
+test-update:
+    CREATE_BASELINES=1 cargo nextest run -p imageflow_core --test integration
+
+# Alias for test-create-baselines
 test-replace:
-    UPDATE_CHECKSUMS=1 cargo nextest run -p imageflow_core --test integration
+    CREATE_BASELINES=1 cargo nextest run -p imageflow_core --test integration
 
 # Build tests without running (compile check)
 test-build:

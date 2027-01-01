@@ -90,6 +90,11 @@ impl<'c> OpCtxMut<'c> {
     pub fn set_more_frames(&self, value: bool) {
         self.more_frames.set(value);
     }
+    pub fn push_warning(&mut self, issue: s::json_messages::QueryStringValidationIssue) {
+        if !self.warnings.contains(&issue) {
+            self.warnings.push(issue);
+        }
+    }
     pub fn first_parent_of_kind(
         &self,
         of_node: NodeIndex,

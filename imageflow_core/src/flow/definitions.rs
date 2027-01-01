@@ -74,6 +74,7 @@ pub struct OpCtxMut<'a> {
     pub c: &'a mut Context,
     pub graph: &'a mut Graph,
     pub more_frames: Cell<bool>,
+    pub warnings: &'a mut Vec<s::json_messages::QueryStringValidationIssue>,
 }
 
 impl<'a> From<&'a OpCtxMut<'a>> for OpCtx<'a> {

@@ -937,7 +937,10 @@ pub unsafe extern "C" fn imageflow_context_request_cancellation(context: *mut Th
 ///
 /// # Panics
 ///
-/// Internal panics are caught and converted to error responses. Check the response status code.
+/// Internal panics are caught, poison the context, and are converted to a JSON error response
+/// (HTTP 500) when allocation succeeds, or NULL if an error response cannot be allocated.
+/// Always check the returned pointer for NULL before dereferencing, then inspect the response
+/// status code.
 ///
 /// # Thread Safety
 ///
@@ -1037,7 +1040,11 @@ pub unsafe extern "C" fn imageflow_context_send_json(
         }
         Err(p) => {
             c.outward_error_mut().try_set_panic_error(p);
-            ptr::null_mut()
+            if let Some(json_error) = c.outward_error().get_json_response_for_error() {
+                create_abi_json_response(c, &json_error.response_json, json_error.status_code)
+            } else {
+                ptr::null_mut()
+            }
         }
     }
 }
@@ -2275,5 +2282,42 @@ fn test_abi_create_build_take_destroy_repeated() {
             }
             imageflow_context_destroy(c_err);
         }
+    }
+}
+
+/// W23: After a panic is stored in the context's outward error, `imageflow_context_send_json`
+/// returns a non-null HTTP 500 JSON error response (when allocation succeeds) rather than NULL.
+#[test]
+fn test_abi_send_json_panic_returns_json_error_response() {
+    unsafe {
+        let c = imageflow_context_create(IMAGEFLOW_ABI_VER_MAJOR, IMAGEFLOW_ABI_VER_MINOR);
+        assert!(!c.is_null());
+
+        // Simulate a caught panic stored in outward_error.
+        let panic_payload: Box<dyn std::any::Any + Send> = Box::new("simulated panic");
+        (*c).outward_error_mut().try_set_panic_error(panic_payload);
+        assert!(imageflow_context_has_error(c));
+
+        let method = static_char!("v1/get_version_info");
+        let req = b"{}";
+        let resp = imageflow_context_send_json(c, method, req.as_ptr(), req.len());
+        assert!(
+            !resp.is_null(),
+            "imageflow_context_send_json should return a JSON error response for a stored panic"
+        );
+        let mut status: i64 = 0;
+        let mut buf: *const u8 = std::ptr::null();
+        let mut len: usize = 0;
+        assert!(imageflow_json_response_read(c, resp, &mut status, &mut buf, &mut len));
+        assert_eq!(status, 500);
+        assert!(!buf.is_null() && len > 0);
+        let body = std::str::from_utf8(std::slice::from_raw_parts(buf, len)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed["code"], 500);
+        assert_eq!(parsed["success"], false);
+        assert!(parsed["message"].as_str().is_some_and(|m| !m.is_empty()), "body: {body}");
+
+        assert!(imageflow_json_response_destroy(c, resp.cast_mut()));
+        imageflow_context_destroy(c);
     }
 }

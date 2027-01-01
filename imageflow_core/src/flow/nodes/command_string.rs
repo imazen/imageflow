@@ -115,14 +115,13 @@ impl NodeDef for CommandStringPostDecodeDef {
             .map_err(|e| FlowError::from_layout_for(e, &expand.i).at(here!()))
         {
             Ok(r) => {
-                //TODO: Find a way to expose warnings
+                for w in r.parse_warnings {
+                    ctx.push_warning(w.to_query_string_validation_issue());
+                }
                 ctx.replace_node(ix, r.steps.unwrap().into_iter().map(Node::from).collect());
                 Ok(())
             }
-            Err(e) => {
-                //TODO: reparse to get warnings
-                Err(e)
-            }
+            Err(e) => Err(e),
         }
     }
 }
@@ -237,6 +236,10 @@ impl NodeDef for CommandStringDef {
             }
             .translate()
             .map_err(|e| FlowError::from_layout_for(e, &value).at(here!()))?;
+
+            for w in translation_result.parse_warnings {
+                ctx.push_warning(w.to_query_string_validation_issue());
+            }
 
             let translation_nodes = translation_result
                 .steps

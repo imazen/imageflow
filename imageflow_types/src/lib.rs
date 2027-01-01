@@ -2061,6 +2061,9 @@ pub enum DecoderCommand {
     HonorGamaOnly(bool),
     #[serde(rename = "select_frame")]
     SelectFrame(i32),
+    /// Disable automatic EXIF / container orientation correction during decode.
+    #[serde(rename = "ignore_exif_orientation")]
+    IgnoreExifOrientation,
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
@@ -2171,6 +2174,8 @@ pub struct JobResult {
     pub encodes: Vec<EncodeResult>,
     pub decodes: Vec<DecodeResult>,
     pub performance: Option<BuildPerformance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<json_messages::QueryStringValidationIssue>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -2813,6 +2818,7 @@ impl Response001 {
                     bytes: ResultBytes::Elsewhere,
                 }],
                 performance: Some(BuildPerformance { frames: vec![frame_perf] }),
+                warnings: Vec::new(),
             }),
             error_details: None,
         }

@@ -17,13 +17,19 @@ pub struct Engine<'a> {
     /// (for example, bitmaps captured by an earlier job on a reused `Context`).
     /// Never freed by this engine's per-frame cleanup or unwind guard.
     initial_bitmap_keys: Vec<BitmapKey>,
+    /// Non-fatal warnings (e.g. RIAPI querystring parse warnings) collected during execution.
+    warnings: Vec<s::json_messages::QueryStringValidationIssue>,
 }
 
 impl<'a> Engine<'a> {
     pub fn create(context: &'a mut Context, g: Graph) -> Engine<'a> {
         let initial_bitmap_keys =
             context.borrow_bitmaps().map(|b| b.keys().collect()).unwrap_or_default();
-        Engine { c: context, g, more_frames: false, initial_bitmap_keys }
+        Engine { c: context, g, more_frames: false, initial_bitmap_keys, warnings: Vec::new() }
+    }
+
+    pub fn take_warnings(&mut self) -> Vec<s::json_messages::QueryStringValidationIssue> {
+        std::mem::take(&mut self.warnings)
     }
 
     pub fn ctx(&self) -> OpCtx<'_> {
@@ -336,17 +342,25 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    fn graph_recording_permitted(&self) -> bool {
+        self.c.current_security().allow_io_filename == Some(true)
+    }
+
     fn notify_graph_changed(&mut self) -> Result<()> {
         if self.c.stop().should_stop() {
             return Err(cancelled!("Cancelled within notify_graph_changed"));
         }
         self.assign_stable_ids()?;
 
+        if !self.graph_recording_permitted() {
+            return Ok(());
+        }
+
         let info = GraphRecordingInfo {
             debug_job_id: self.c.debug_job_id,
             record_graph_versions: self.c.graph_recording.record_graph_versions.unwrap_or(false),
             current_graph_version: self.c.next_graph_version,
-            render_graph_versions: self.c.graph_recording.record_graph_versions.unwrap_or(false),
+            render_graph_versions: self.c.graph_recording.render_graph_versions.unwrap_or(false),
             maximum_graph_versions: 100,
         };
         let update = notify_graph_changed(self.c, &mut self.g, &info)?;
@@ -357,8 +371,10 @@ impl<'a> Engine<'a> {
     }
 
     fn notify_graph_complete(&mut self) -> Result<()> {
-        if self.c.next_graph_version > 0
+        if self.graph_recording_permitted()
+            && self.c.next_graph_version > 0
             && self.c.graph_recording.record_graph_versions.unwrap_or(false)
+            && self.c.graph_recording.render_last_graph.unwrap_or(false)
         {
             let prev_filename = format!(
                 "job_{}_graph_version_{}.dot",
@@ -780,8 +796,21 @@ impl<'a> Engine<'a> {
         // Just find all nodes that offer the given function and whose parents are completed
         // Try to estimate if not already complete
         // TODO: support other values for FrameEstimate
-        // TODO: Compare Node value; should differ afterwards
+        let max_steps = (self.c.max_calc_flatten_execute_passes.max(1) as usize)
+            .saturating_mul(128)
+            .max(10_000);
+        let mut steps = 0usize;
         loop {
+            if self.c.stop().should_stop() {
+                return Err(cancelled!("Cancelled within graph_pre_optimize_flatten"));
+            }
+            if steps >= max_steps {
+                return Err(nerror!(
+                    ErrorKind::InternalError,
+                    "Maximum graph flatten steps exceeded ({})",
+                    max_steps
+                ));
+            }
             let mut next = None;
             for ix in 0..(self.g.node_count()) {
                 let nix = NodeIndex::new(ix);
@@ -800,6 +829,7 @@ impl<'a> Engine<'a> {
             match next {
                 None => return Ok(()),
                 Some((next_ix, def)) => {
+                    steps += 1;
                     let more_frames = {
                         let mut ctx = self.op_ctx_mut();
                         def.expand(&mut ctx, next_ix)
@@ -892,7 +922,8 @@ impl<'a> Engine<'a> {
 
                     self.more_frames = self.more_frames || more_frames;
 
-                    if self.c.graph_recording.record_frame_images.unwrap_or(false)
+                    if self.graph_recording_permitted()
+                        && self.c.graph_recording.record_frame_images.unwrap_or(false)
                         && let NodeResult::Frame(bitmap_key) =
                             self.g.node_weight(next_ix).unwrap().result
                     {
@@ -915,7 +946,12 @@ impl<'a> Engine<'a> {
         }
     }
     fn op_ctx_mut(&mut self) -> OpCtxMut<'_> {
-        OpCtxMut { c: self.c, graph: &mut self.g, more_frames: Cell::new(false) }
+        OpCtxMut {
+            c: self.c,
+            graph: &mut self.g,
+            more_frames: Cell::new(false),
+            warnings: &mut self.warnings,
+        }
     }
 
     fn graph_fully_executed(&self) -> bool {

@@ -904,27 +904,26 @@ impl Context {
 
             let decodes = ctx.get_image_decodes();
 
-            let (perf, raw_encodes) = {
+            let (perf, raw_encodes, warnings) = {
                 let mut engine = crate::flow::execution_engine::Engine::create(ctx, g);
                 let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
                 let raw_encodes = engine.collect_encode_results();
-                (perf, raw_encodes)
+                let warnings = engine.take_warnings();
+                (perf, raw_encodes, warnings)
             };
             ctx.finalize_all_encoders().map_err(|e| e.at(here!()))?;
             let encodes =
                 crate::flow::execution_engine::augment_encode_results(ctx, raw_encodes, &io)
                     .map_err(|e| e.at(here!()))?;
 
-            Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
+            Ok(s::JobResult { decodes, encodes, performance: Some(perf), warnings })
         })
     }
 
     pub fn configure_graph_recording(&mut self, recording: s::Build001GraphRecording) {
-        let r = if std::env::var("CI").map(|s| s.to_uppercase()) == Ok("TRUE".to_owned()) {
-            s::Build001GraphRecording::off()
-        } else {
-            recording
-        };
+        let allow_fs = self.current_security().allow_io_filename == Some(true);
+        let in_ci = std::env::var("CI").map(|s| s.to_uppercase()) == Ok("TRUE".to_owned());
+        let r = if !allow_fs || in_ci { s::Build001GraphRecording::off() } else { recording };
         self.graph_recording = r;
     }
 
@@ -1211,15 +1210,16 @@ impl Context {
         self.with_job_security(inline_security, move |ctx| {
             let decodes = ctx.get_image_decodes();
 
-            let (perf, encodes) = {
+            let (perf, encodes, warnings) = {
                 let mut engine = crate::flow::execution_engine::Engine::create(ctx, g);
                 let perf = engine.execute_many().map_err(|e| e.at(here!()))?;
                 let encodes = engine.collect_encode_results();
-                (perf, encodes)
+                let warnings = engine.take_warnings();
+                (perf, encodes, warnings)
             };
             ctx.finalize_all_encoders().map_err(|e| e.at(here!()))?;
 
-            Ok(s::JobResult { decodes, encodes, performance: Some(perf) })
+            Ok(s::JobResult { decodes, encodes, performance: Some(perf), warnings })
         })
     }
 

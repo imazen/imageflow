@@ -206,6 +206,10 @@ pub fn apply_srcset_string(i: &mut Instructions, srcset: &str, warnings: &mut Ve
     // split srcset into commands by comma delimiter and iterate.
     let mut modes_specified = 0;
     let mut formats_specified = 0;
+    // Default srcset mode is Max if the querystring did not already specify a mode.
+    if i.mode.is_none() {
+        i.mode = Some(FitMode::Max);
+    }
 
     for command_untrimmed in srcset.to_ascii_lowercase().split(",") {
         let command = command_untrimmed.trim();
@@ -219,10 +223,8 @@ pub fn apply_srcset_string(i: &mut Instructions, srcset: &str, warnings: &mut Ve
             // if the command is a float followed by 'h', set i.height
             // if the command is 'fit-crop'  set mode=crop
             // if the command is 'fit-pad' set mode=pad
-            // if the command is 'fit-max' set mode=pad
-            // otherwise set mode=max
+            // if the command is 'fit-max' set mode=max
             // if the command is 'upscale', set i.scale = both
-            i.mode = Some(FitMode::Max);
 
             let format = match OutputFormat::from_str(command_name) {
                 Ok(format) => Some(format),
@@ -293,7 +295,6 @@ pub fn apply_srcset_string(i: &mut Instructions, srcset: &str, warnings: &mut Ve
                     if let (Some(cx1), Some(cy1), Some(cx2), Some(cy2)) =
                         (crop_x1, crop_y1, crop_x2, crop_y2)
                     {
-                        i.mode = Some(FitMode::Max);
                         if let Ok(crop_x1) = cx1.parse::<f64>() {
                             if let Ok(crop_y1) = cy1.parse::<f64>() {
                                 if let Ok(crop_x2) = cx2.parse::<f64>() {
@@ -301,7 +302,6 @@ pub fn apply_srcset_string(i: &mut Instructions, srcset: &str, warnings: &mut Ve
                                         i.crop = Some([crop_x1, crop_y1, crop_x2, crop_y2]);
                                         i.cropxunits = Some(100.0);
                                         i.cropyunits = Some(100.0);
-                                        i.mode = Some(FitMode::Max);
                                     } else {
                                         warnings.push(ParseWarning::ValueInvalid((
                                             "srcset=crop-x1,y1,x2,[y2]",

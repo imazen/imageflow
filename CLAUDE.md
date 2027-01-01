@@ -21,8 +21,9 @@ All integration tests live in `imageflow_core/tests/integration/` as a single bi
 ```bash
 just test              # run all tests with nextest
 just test-filter NAME  # run tests matching NAME
-just test-update       # currently the same as just test: global_manager ignores UPDATE_CHECKSUMS
-just test-replace      # alias of test-update
+just test-create-baselines # CREATE_BASELINES=1 for brand-new visual tests (never replaces existing)
+just test-update       # alias of test-create-baselines
+just test-replace      # alias of test-create-baselines
 just test-list         # list all test names
 just test-build        # compile-check tests without running
 ```
@@ -109,10 +110,8 @@ the ICC, rotation, and PNG tests.
   and zensim-regress 0.3.1 `CachedFetcher::ensure` downloads straight to the cache path with `curl -o`, so a
   concurrent process can see a partial file (`CRC error`, `unexpected end of file`). It should download to a
   temporary file and rename.
-- CI sets `REGRESS_MANIFEST_DIR`, while `with_manifest_from_env` reads `REGRESS_MANIFEST_PATH`, so CI writes no
-  manifests and its manifest steps skip.
-- `global_manager` passes `update_mode = false`, so `UPDATE_CHECKSUMS=1` has no effect (use `CREATE_BASELINES=1`
-  for brand-new tests).
+- `global_manager` intentionally passes `update_mode = false` so existing baselines are never silently
+  replaced; use `CREATE_BASELINES=1` (`just test-create-baselines`) for brand-new tests.
 - Local references from before a baseline change stay stale and cause false failures; remove stale files under
   `imageflow_core/tests/integration/visuals/images/` after baseline updates.
 

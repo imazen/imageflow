@@ -13,6 +13,7 @@ mod graph_parity;
 mod icc_mismatch;
 #[cfg(feature = "zen-codecs")]
 mod png_color_management;
+mod quirks;
 mod robustness;
 mod schema;
 mod small_stack;
