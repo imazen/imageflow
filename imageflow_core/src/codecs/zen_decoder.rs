@@ -92,9 +92,12 @@ fn icc_mismatches_jpeg_channels(info: &ZenImageInfo) -> bool {
 /// Same profile used by the mozjpeg (C) decoder path for consistent output.
 static FALLBACK_CMYK_PROFILE: &[u8] = include_bytes!("cmyk.icc");
 
-/// Whether this format supports EXIF orientation metadata.
+/// Whether this format supports EXIF or container orientation metadata.
 fn has_exif_orientation(fmt: ZenFormat) -> bool {
-    matches!(fmt, ZenFormat::Jpeg | ZenFormat::Jxl)
+    matches!(
+        fmt,
+        ZenFormat::Jpeg | ZenFormat::Jxl | ZenFormat::WebP | ZenFormat::Png | ZenFormat::Avif
+    )
 }
 
 /// Whether this format can produce CMYK source data (needing ICC-based conversion).
@@ -969,6 +972,11 @@ impl ZenDecoder {
     }
 
     fn is_lossless(&self) -> bool {
+        if let Some(info) = &self.cached_info
+            && let Some(src) = info.source_encoding_details()
+        {
+            return src.is_lossless();
+        }
         match self.format {
             #[cfg(feature = "zen-codecs")]
             ZenFormat::Png => true,
@@ -1021,9 +1029,13 @@ impl Decoder for ZenDecoder {
             return Ok(Some(info.orientation.to_exif() as i32));
         }
         // `Orientation::Identity` is also the default when no EXIF orientation
-        // tag is present. Inspect the probed EXIF blob so an explicit
-        // `Orientation = 1` tag reports `Some(1)` while absent tags report `None`.
-        if let Some(exif) = info.embedded_metadata.exif.as_deref()
+        // tag is present. For EXIF-driven formats (JPEG, WebP, PNG), inspect
+        // the probed EXIF blob so an explicit `Orientation = 1` tag reports
+        // `Some(1)` (and WebP/PNG EXIF orientation is honored even when not
+        // mirrored onto `info.orientation`). For AVIF, container `irot`/`imir`
+        // boxes (already reported on `info.orientation`) are authoritative per MIAF.
+        if matches!(self.format, ZenFormat::Jpeg | ZenFormat::WebP | ZenFormat::Png)
+            && let Some(exif) = info.embedded_metadata.exif.as_deref()
             && let Some(orient) = zc::helpers::parse_exif_orientation(exif)
         {
             return Ok(Some(orient.to_exif() as i32));

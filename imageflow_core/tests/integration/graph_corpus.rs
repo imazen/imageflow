@@ -4836,7 +4836,8 @@ fn build_layer6_encoder_params_x_inputs(out: &mut Vec<GraphCase>) {
     }
 
     // 6H. EncoderPreset::Format x EncoderHints x QualityProfile x BoolKeep x matte x AllowedFormats
-    let empty_hints = EncoderHints { webp: None, jpeg: None, png: None, gif: None };
+    let empty_hints =
+        EncoderHints { jxl: None, webp: None, jpeg: None, png: None, avif: None, gif: None };
 
     // Format::Jpeg styles + quality_profile + dpr + progressive override + matte
     let fmt_jpeg_specs: Vec<(&str, FixtureId, EncoderPreset)> = vec![

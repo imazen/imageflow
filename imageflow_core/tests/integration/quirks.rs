@@ -720,3 +720,455 @@ fn quirk_w21_create_canvas_error_messages_show_right_numbers() {
     let msg_mp = err_mp.to_string();
     assert!(msg_mp.contains("20000x20000"), "wrong size in error: {msg_mp}");
 }
+
+// =============================================================================
+// PR B: Codec, quality, orientation, AllowedFormats, and large-PNG packing quirks
+// =============================================================================
+
+/// Parse JPEG frame marker: returns `Some(0xC2)` for progressive SOF2, `Some(0xC0)` for baseline SOF0.
+#[cfg(feature = "zen-codecs")]
+fn jpeg_sof_marker(bytes: &[u8]) -> Option<u8> {
+    let mut i = 0usize;
+    while i + 3 < bytes.len() {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            continue;
+        }
+        if matches!(marker, 0xC0..=0xC2) {
+            return Some(marker);
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if len < 2 || i + len > bytes.len() {
+            break;
+        }
+        i += len;
+    }
+    None
+}
+
+/// Build a textured 96x96 photo-like RGBA image (sharp gradients + high-frequency detail)
+/// so lossy codecs show clear quality/size/speed sensitivity.
+#[cfg(feature = "zen-codecs")]
+fn make_textured_png(w: u32, h: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let r = (((x * 3 + y * 5) ^ (x.wrapping_mul(y) >> 2)) & 0xFF) as u8;
+            let g = (((x * 7).wrapping_add(y * 11)) & 0xFF) as u8;
+            let b = (((x.wrapping_mul(13) ^ y.wrapping_mul(17)) + (x ^ y)) & 0xFF) as u8;
+            pixels.push(rgb::RGBA8::new(r, g, b, 255));
+        }
+    }
+    encode_rgba_png(w, h, &pixels)
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_w2_jpeg_querystring_progressive_default_and_toggle() {
+    let src = make_textured_png(64, 64);
+
+    let (default_jpg, _) = run_command_string_job(&src, "format=jpg", None).unwrap();
+    assert_eq!(
+        jpeg_sof_marker(&default_jpg),
+        Some(0xC2),
+        "default format=jpg should emit progressive JPEG (SOF2)"
+    );
+
+    let (prog_jpg, _) =
+        run_command_string_job(&src, "format=jpg&jpeg.progressive=true", None).unwrap();
+    assert_eq!(
+        jpeg_sof_marker(&prog_jpg),
+        Some(0xC2),
+        "format=jpg&jpeg.progressive=true should emit progressive JPEG (SOF2)"
+    );
+
+    let (base_jpg, _) =
+        run_command_string_job(&src, "format=jpg&jpeg.progressive=false", None).unwrap();
+    assert_eq!(
+        jpeg_sof_marker(&base_jpg),
+        Some(0xC0),
+        "format=jpg&jpeg.progressive=false should emit baseline JPEG (SOF0)"
+    );
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_w3_avif_and_jxl_quality_speed_distance_effort_hints_work() {
+    let src = make_textured_png(64, 64);
+
+    // AVIF: avif.quality & generic quality= must change output size monotonically.
+    let (avif_q20, _) =
+        run_command_string_job(&src, "format=avif&avif.quality=20&avif.speed=10", None).unwrap();
+    let (avif_q90, _) =
+        run_command_string_job(&src, "format=avif&avif.quality=90&avif.speed=10", None).unwrap();
+    assert!(
+        avif_q90.len() > avif_q20.len(),
+        "avif.quality=90 ({}) should be larger than avif.quality=20 ({})",
+        avif_q90.len(),
+        avif_q20.len()
+    );
+    let (avif_gen_q20, _) =
+        run_command_string_job(&src, "format=avif&quality=20&avif.speed=10", None).unwrap();
+    let (avif_gen_q90, _) =
+        run_command_string_job(&src, "format=avif&quality=90&avif.speed=10", None).unwrap();
+    assert!(
+        avif_gen_q90.len() > avif_gen_q20.len(),
+        "format=avif&quality=90 ({}) should be larger than quality=20 ({})",
+        avif_gen_q90.len(),
+        avif_gen_q20.len()
+    );
+    let (avif_s4, _) =
+        run_command_string_job(&src, "format=avif&avif.quality=60&avif.speed=4", None).unwrap();
+    let (avif_s10, _) =
+        run_command_string_job(&src, "format=avif&avif.quality=60&avif.speed=10", None).unwrap();
+    assert_ne!(avif_s4, avif_s10, "avif.speed=4 vs 10 produced identical output");
+
+    // JXL: jxl.quality, jxl.distance, jxl.effort, jxl.lossless, and generic quality= must all work.
+    let (jxl_q20, _) = run_command_string_job(&src, "format=jxl&jxl.quality=20", None).unwrap();
+    let (jxl_q90, _) = run_command_string_job(&src, "format=jxl&jxl.quality=90", None).unwrap();
+    assert!(
+        jxl_q90.len() > jxl_q20.len(),
+        "jxl.quality=90 ({}) should be larger than jxl.quality=20 ({})",
+        jxl_q90.len(),
+        jxl_q20.len()
+    );
+    let (jxl_gen_q20, _) = run_command_string_job(&src, "format=jxl&quality=20", None).unwrap();
+    let (jxl_gen_q90, _) = run_command_string_job(&src, "format=jxl&quality=90", None).unwrap();
+    assert!(
+        jxl_gen_q90.len() > jxl_gen_q20.len(),
+        "format=jxl&quality=90 ({}) should be larger than quality=20 ({})",
+        jxl_gen_q90.len(),
+        jxl_gen_q20.len()
+    );
+    let (jxl_d4, _) = run_command_string_job(&src, "format=jxl&jxl.distance=4.0", None).unwrap();
+    let (jxl_d05, _) = run_command_string_job(&src, "format=jxl&jxl.distance=0.5", None).unwrap();
+    assert!(
+        jxl_d05.len() > jxl_d4.len(),
+        "jxl.distance=0.5 ({}) should be larger than distance=4.0 ({})",
+        jxl_d05.len(),
+        jxl_d4.len()
+    );
+    let (jxl_e1, _) =
+        run_command_string_job(&src, "format=jxl&jxl.distance=1.5&jxl.effort=1", None).unwrap();
+    let (jxl_e7, _) =
+        run_command_string_job(&src, "format=jxl&jxl.distance=1.5&jxl.effort=7", None).unwrap();
+    assert_ne!(jxl_e1, jxl_e7, "jxl.effort=1 vs 7 produced identical output");
+    let (jxl_ll, _) = run_command_string_job(&src, "format=jxl&jxl.lossless=true", None).unwrap();
+    let (jxl_roundtrip, _) = run_command_string_job(&jxl_ll, "format=png", None).unwrap();
+    assert_eq!(
+        decode_png_rgba32(&jxl_roundtrip).buffer,
+        decode_png_rgba32(&src).buffer,
+        "jxl.lossless=true did not round-trip pixels losslessly"
+    );
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_w4_lossless_avif_succeeds_and_roundtrips() {
+    let src = make_textured_png(32, 32);
+    let (avif_ll, res) =
+        run_command_string_job(&src, "lossless=true&format=avif", None).expect("lossless AVIF");
+    assert_eq!(res.encodes[0].preferred_mime_type, "image/avif");
+    let (roundtrip, _) = run_command_string_job(&avif_ll, "format=png", None).unwrap();
+    assert_eq!(
+        decode_png_rgba32(&roundtrip).buffer,
+        decode_png_rgba32(&src).buffer,
+        "lossless=true&format=avif did not round-trip pixels exactly"
+    );
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_w5_auto_jpeg_uses_zenjpeg_jpegli() {
+    let src = make_textured_png(64, 64);
+    let (auto_bytes, auto_res) =
+        run_command_string_job(&src, "qp=good&accept.webp=true", None).unwrap();
+    assert_eq!(auto_res.encodes[0].preferred_mime_type, "image/jpeg");
+
+    let (jpegli_bytes, _) =
+        run_command_string_job(&src, "format=jpg&jpeg.li=true&qp=good", None).unwrap();
+    assert_eq!(
+        auto_bytes, jpegli_bytes,
+        "Auto JPEG selection should encode with zenjpeg (jpegli) matching its selection premise"
+    );
+}
+
+/// Build a tiny raw TIFF EXIF blob (no "Exif\0\0" prefix) with the given orientation tag.
+#[cfg(feature = "zen-codecs")]
+fn make_raw_tiff_exif(orientation: u16) -> Vec<u8> {
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(b"II");
+    tiff.extend_from_slice(&42u16.to_le_bytes());
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+    tiff.extend_from_slice(&3u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&orientation.to_le_bytes());
+    tiff.extend_from_slice(&0u16.to_le_bytes());
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    tiff
+}
+
+/// Inject a PNG `eXIf` chunk (raw TIFF payload) right before `IDAT`.
+#[cfg(feature = "zen-codecs")]
+fn inject_png_exif_chunk(png: &[u8], raw_tiff: &[u8]) -> Vec<u8> {
+    // Simple IEEE CRC32 for PNG chunk.
+    fn crc32(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in chunk_type.iter().chain(data.iter()) {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+    // Insert right after IHDR (8-byte sig + 4 len + 4 "IHDR" + 13 data + 4 crc = 33 bytes).
+    let insert_at = 33;
+    let mut out = Vec::with_capacity(png.len() + raw_tiff.len() + 12);
+    out.extend_from_slice(&png[..insert_at]);
+    out.extend_from_slice(&(raw_tiff.len() as u32).to_be_bytes());
+    out.extend_from_slice(b"eXIf");
+    out.extend_from_slice(raw_tiff);
+    out.extend_from_slice(&crc32(b"eXIf", raw_tiff).to_be_bytes());
+    out.extend_from_slice(&png[insert_at..]);
+    out
+}
+
+/// Build an extended WebP (VP8X + VP8L + EXIF) with the given EXIF orientation.
+#[cfg(feature = "zen-codecs")]
+fn inject_webp_exif_chunk(webp: &[u8], raw_tiff: &[u8], w: u32, h: u32) -> Vec<u8> {
+    // Extract the VP8 / VP8L payload chunk (starts at offset 12 after "RIFF" + size + "WEBP").
+    let img_chunk = &webp[12..];
+    let mut body = Vec::new();
+    // VP8X chunk: flags (0x08 = EXIF), 3 reserved bytes, (w-1) 24-bit LE, (h-1) 24-bit LE
+    body.extend_from_slice(b"VP8X");
+    body.extend_from_slice(&10u32.to_le_bytes());
+    body.push(0x08); // EXIF bit
+    body.extend_from_slice(&[0, 0, 0]);
+    let wm1 = (w - 1).to_le_bytes();
+    let hm1 = (h - 1).to_le_bytes();
+    body.extend_from_slice(&wm1[..3]);
+    body.extend_from_slice(&hm1[..3]);
+    // Original image bitstream chunk (padded to even length)
+    body.extend_from_slice(img_chunk);
+    if img_chunk.len() % 2 == 1 {
+        body.push(0);
+    }
+    // EXIF chunk
+    body.extend_from_slice(b"EXIF");
+    body.extend_from_slice(&(raw_tiff.len() as u32).to_le_bytes());
+    body.extend_from_slice(raw_tiff);
+    if raw_tiff.len() % 2 == 1 {
+        body.push(0);
+    }
+
+    let mut out = Vec::with_capacity(12 + body.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((4 + body.len()) as u32).to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&body);
+    out
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_w10_exif_orientation_honored_for_png_and_webp() {
+    let raw_tiff = make_raw_tiff_exif(6); // 90 deg CW: 40x20 -> 20x40
+
+    // PNG with eXIf orientation 6
+    let base_png = make_gradient_png(40, 20);
+    let oriented_png = inject_png_exif_chunk(&base_png, &raw_tiff);
+    let (rot_png, _) = run_command_string_job(&oriented_png, "format=png", None).unwrap();
+    let dec_png = decode_png_rgba32(&rot_png);
+    assert_eq!((dec_png.width, dec_png.height), (20, 40), "PNG EXIF orientation 6 ignored");
+    let (no_rot_png, _) =
+        run_command_string_job(&oriented_png, "autorotate=false&format=png", None).unwrap();
+    let dec_no_rot_png = decode_png_rgba32(&no_rot_png);
+    assert_eq!((dec_no_rot_png.width, dec_no_rot_png.height), (40, 20));
+
+    // WebP with EXIF orientation 6
+    let (base_webp, _) =
+        run_command_string_job(&base_png, "format=webp&webp.lossless=true", None).unwrap();
+    let oriented_webp = inject_webp_exif_chunk(&base_webp, &raw_tiff, 40, 20);
+    let (rot_webp, _) = run_command_string_job(&oriented_webp, "format=png", None).unwrap();
+    let dec_webp = decode_png_rgba32(&rot_webp);
+    assert_eq!((dec_webp.width, dec_webp.height), (20, 40), "WebP EXIF orientation 6 ignored");
+    let (no_rot_webp, _) =
+        run_command_string_job(&oriented_webp, "autorotate=false&format=png", None).unwrap();
+    let dec_no_rot_webp = decode_png_rgba32(&no_rot_webp);
+    assert_eq!((dec_no_rot_webp.width, dec_no_rot_webp.height), (40, 20));
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_w34_lossless_keep_preserves_lossless_jxl_and_webp() {
+    let src = make_textured_png(32, 32);
+
+    // Lossless JXL source -> info reports lossless=true, lossless=keep stays lossless.
+    let (jxl_ll, _) = run_command_string_job(&src, "format=jxl&lossless=true", None).unwrap();
+    let mut ctx = Context::create().unwrap();
+    ctx.add_copied_input_buffer(0, &jxl_ll).unwrap();
+    let info = ctx.get_unscaled_unrotated_image_info(0).unwrap();
+    assert!(info.lossless, "lossless JXL source reported lossless=false");
+
+    let (jxl_kept, _) = run_command_string_job(&jxl_ll, "format=jxl&lossless=keep", None).unwrap();
+    let (rt_jxl, _) = run_command_string_job(&jxl_kept, "format=png", None).unwrap();
+    assert_eq!(decode_png_rgba32(&rt_jxl).buffer, decode_png_rgba32(&src).buffer);
+
+    // Lossless WebP source -> lossless=keep stays lossless.
+    let (webp_ll, _) = run_command_string_job(&src, "format=webp&lossless=true", None).unwrap();
+    let (webp_kept, _) =
+        run_command_string_job(&webp_ll, "format=webp&lossless=keep", None).unwrap();
+    let (rt_webp, _) = run_command_string_job(&webp_kept, "format=png", None).unwrap();
+    assert_eq!(decode_png_rgba32(&rt_webp).buffer, decode_png_rgba32(&src).buffer);
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_u4_manual_quality_consistently_wins_over_qp() {
+    let src = make_textured_png(64, 64);
+
+    for (label, low_cmd, override_cmd) in [
+        ("jpeg_default", "format=jpg&qp=lowest", "format=jpg&qp=lowest&jpeg.quality=95"),
+        (
+            "jpeg_li",
+            "format=jpg&jpeg.li=true&qp=lowest",
+            "format=jpg&jpeg.li=true&qp=lowest&jpeg.quality=95",
+        ),
+        (
+            "jpeg_turbo",
+            "format=jpg&jpeg.turbo=true&qp=lowest",
+            "format=jpg&jpeg.turbo=true&qp=lowest&jpeg.quality=95",
+        ),
+        ("webp", "format=webp&qp=lowest", "format=webp&qp=lowest&webp.quality=95"),
+        (
+            "avif",
+            "format=avif&avif.speed=10&qp=lowest",
+            "format=avif&avif.speed=10&qp=lowest&avif.quality=95",
+        ),
+        ("jxl", "format=jxl&qp=lowest", "format=jxl&qp=lowest&jxl.quality=95"),
+    ] {
+        let (low_out, _) = run_command_string_job(&src, low_cmd, None).unwrap();
+        let (hi_out, _) = run_command_string_job(&src, override_cmd, None).unwrap();
+        assert!(
+            hi_out.len() > low_out.len(),
+            "{label}: explicit manual quality did not override qp=lowest ({} vs {})",
+            hi_out.len(),
+            low_out.len()
+        );
+    }
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_u7_qp_dpr_affects_jpegli_webp_avif_and_jxl() {
+    let src = make_textured_png(64, 64);
+    for (label, base) in [
+        ("jpegli", "format=jpg&jpeg.li=true&qp=good"),
+        ("webp", "format=webp&qp=good"),
+        ("avif", "format=avif&avif.speed=10&qp=good"),
+        ("jxl", "format=jxl&qp=good"),
+    ] {
+        let (dpr1, _) = run_command_string_job(&src, &format!("{base}&qp.dpr=1"), None).unwrap();
+        let (dpr4, _) = run_command_string_job(&src, &format!("{base}&qp.dpr=4"), None).unwrap();
+        assert!(
+            dpr1.len() > dpr4.len(),
+            "{label}: qp.dpr=1 ({}) should produce higher quality / larger bytes than qp.dpr=4 ({})",
+            dpr1.len(),
+            dpr4.len()
+        );
+    }
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_u8_allowed_formats_subtraction_overrides_sets() {
+    let expanded_web =
+        s::AllowedFormats { web_safe: Some(true), jpeg: Some(false), ..s::AllowedFormats::none() }
+            .expand_sets();
+    assert_eq!(expanded_web.jpeg, Some(false));
+    assert_eq!(expanded_web.png, Some(true));
+    assert_eq!(expanded_web.gif, Some(true));
+
+    let expanded_all =
+        s::AllowedFormats { all: Some(true), jxl: Some(false), ..s::AllowedFormats::none() }
+            .expand_sets();
+    assert_eq!(expanded_all.jxl, Some(false));
+    assert_eq!(expanded_all.avif, Some(true));
+
+    // End-to-end: Auto with web_safe=true, jpeg=false must not produce JPEG.
+    let src = make_textured_png(32, 32);
+    let mut ctx = Context::create().unwrap();
+    ctx.add_copied_input_buffer(0, &src).unwrap();
+    ctx.add_output_buffer(1).unwrap();
+    let payload = ctx
+        .execute_1(s::Execute001 {
+            framewise: s::Framewise::Steps(vec![
+                s::Node::Decode { io_id: 0, commands: None },
+                s::Node::Encode {
+                    io_id: 1,
+                    preset: s::EncoderPreset::Auto {
+                        quality_profile: s::QualityProfile::Good,
+                        quality_profile_dpr: None,
+                        matte: None,
+                        lossless: None,
+                        allow: Some(s::AllowedFormats {
+                            web_safe: Some(true),
+                            jpeg: Some(false),
+                            ..s::AllowedFormats::none()
+                        }),
+                    },
+                },
+            ]),
+            security: None,
+            job_options: None,
+            graph_recording: Some(s::Build001GraphRecording::off()),
+        })
+        .unwrap();
+    let s::ResponsePayload::JobResult(res) = payload else {
+        panic!("expected JobResult");
+    };
+    assert_ne!(res.encodes[0].preferred_mime_type, "image/jpeg");
+}
+
+#[cfg(feature = "zen-codecs")]
+#[test]
+fn quirk_s1_large_bw_scan_png_keeps_sub_byte_packing_above_1mp() {
+    // 1024x1040 = 1,064,960 pixels (> 1 MiPx PNG_STREAMING_PIXEL_THRESHOLD), pure 1-bit B&W pattern.
+    let (w, h) = (1024u32, 1040u32);
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let v = if ((x / 8) ^ (y / 8)) & 1 == 0 { 255 } else { 0 };
+            pixels.push(rgb::RGBA8::new(v, v, v, 255));
+        }
+    }
+    let src = encode_rgba_png(w, h, &pixels);
+    let (out, _) = run_command_string_job(&src, "format=png", None).unwrap();
+    // Parse PNG IHDR: bytes 24 = bit_depth, bytes 25 = color_type.
+    assert!(out.len() > 26 && &out[..8] == b"\x89PNG\r\n\x1a\n");
+    let bit_depth = out[24];
+    let color_type = out[25];
+    assert!(
+        bit_depth < 8 || color_type == 3,
+        "1.06 MP 1-bit B&W PNG lost sub-byte/palette packing: bit_depth={bit_depth}, color_type={color_type}, len={}",
+        out.len()
+    );
+}

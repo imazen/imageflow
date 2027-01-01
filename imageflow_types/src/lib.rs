@@ -324,29 +324,35 @@ impl OutputImageFormat {
 #[cfg_attr(feature = "schema-export", derive(ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub struct EncoderHints {
-    //pub jxl: Option<JxlEncoderHints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jxl: Option<JxlEncoderHints>,
     pub webp: Option<WebpEncoderHints>,
     pub jpeg: Option<JpegEncoderHints>,
     pub png: Option<PngEncoderHints>,
-    //pub avif: Option<AvifEncoderHints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avif: Option<AvifEncoderHints>,
     pub gif: Option<GifEncoderHints>,
 }
 
-// #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-// #[serde(rename_all = "lowercase")]
-// pub struct JxlEncoderHints{
-//     pub quality: Option<f32>,
-//     pub lossless: Option<bool>,
-//     //pub effort: Option<u8>,
-//     pub distance: Option<f32>,
-// }
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub struct JxlEncoderHints {
+    pub quality: Option<f32>,
+    pub lossless: Option<BoolKeep>,
+    pub effort: Option<u8>,
+    pub distance: Option<f32>,
+}
 
-// #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-// #[serde(rename_all = "lowercase")]
-// pub struct AvifEncoderHints{
-//     pub quality: Option<f32>,
-//     pub speed: Option<u8>,
-// }
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub struct AvifEncoderHints {
+    pub quality: Option<f32>,
+    pub speed: Option<u8>,
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "json-schema", derive(JsonSchema))]
@@ -442,16 +448,31 @@ pub struct AllowedFormats {
 
 impl AllowedFormats {
     pub fn expand_sets(self) -> AllowedFormats {
+        let mut base = AllowedFormats::none();
         if self.all == Some(true) {
-            return AllowedFormats::all();
+            base = base.merge(AllowedFormats::all());
         }
         if self.web_safe == Some(true) {
-            return self.merge(AllowedFormats::web_safe());
+            base = base.merge(AllowedFormats::web_safe());
         }
         if self.modern_web_safe == Some(true) {
-            return self.merge(AllowedFormats::modern_web_safe());
+            base = base.merge(AllowedFormats::modern_web_safe());
         }
-        self
+        // Explicit Some(true) or Some(false) on `self` always overrides expanded set defaults.
+        AllowedFormats {
+            webp: self.webp.or(base.webp),
+            jxl: self.jxl.or(base.jxl),
+            avif: self.avif.or(base.avif),
+            jpeg: self.jpeg.or(base.jpeg),
+            jpeg_xyb: self.jpeg_xyb.or(base.jpeg_xyb),
+            jpeg_progressive: self.jpeg_progressive.or(base.jpeg_progressive),
+            png: self.png.or(base.png),
+            gif: self.gif.or(base.gif),
+            all: self.all.or(base.all),
+            web_safe: self.web_safe.or(base.web_safe),
+            modern_web_safe: self.modern_web_safe.or(base.modern_web_safe),
+            color_profiles: self.color_profiles.or(base.color_profiles),
+        }
     }
     fn and(a: Option<bool>, b: Option<bool>) -> Option<bool> {
         match (a, b) {

@@ -1075,6 +1075,26 @@
           }
         }
       },
+      "AvifEncoderHints": {
+        "type": "object",
+        "properties": {
+          "quality": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "BoolKeep": {
         "type": "string",
         "enum": [
@@ -1920,6 +1940,16 @@
       "EncoderHints": {
         "type": "object",
         "properties": {
+          "avif": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AvifEncoderHints"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "gif": {
             "oneOf": [
               {
@@ -1934,6 +1964,16 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/JpegEncoderHints"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jxl": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JxlEncoderHints"
               },
               {
                 "type": "null"
@@ -4003,6 +4043,43 @@
           "success": {
             "type": "boolean",
             "example": false
+          }
+        }
+      },
+      "JxlEncoderHints": {
+        "type": "object",
+        "properties": {
+          "distance": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "effort": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "lossless": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BoolKeep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
           }
         }
       },

@@ -68,10 +68,17 @@ pub(crate) fn calculate_encoder_preset(i: &Instructions) -> s::EncoderPreset {
 }
 
 fn read_encoder_hints(i: &Instructions) -> s::EncoderHints {
+    let fallback_quality = i.quality.map(|v| v as f32);
     s::EncoderHints {
+        jxl: Some(s::JxlEncoderHints {
+            quality: i.jxl_quality.or(fallback_quality),
+            lossless: i.jxl_lossless,
+            effort: i.jxl_effort,
+            distance: i.jxl_distance,
+        }),
         jpeg: Some(s::JpegEncoderHints {
             progressive: i.jpeg_progressive,
-            quality: i.jpeg_quality.map(|v| v as f32).or(i.quality.map(|v| v as f32)),
+            quality: i.jpeg_quality.map(|v| v as f32).or(fallback_quality),
             mimic: if i.jpeg_li == Some(true) {
                 Some(JpegEncoderStyle::Jpegli)
             } else if i.jpeg_turbo == Some(true) {
@@ -91,7 +98,11 @@ fn read_encoder_hints(i: &Instructions) -> s::EncoderHints {
         }),
         webp: Some(s::WebpEncoderHints {
             lossless: i.webp_lossless,
-            quality: i.webp_quality.or(i.quality.map(|v| v as f32)),
+            quality: i.webp_quality.or(fallback_quality),
+        }),
+        avif: Some(s::AvifEncoderHints {
+            quality: i.avif_quality.or(fallback_quality),
+            speed: i.avif_speed,
         }),
         gif: Some(s::GifEncoderHints {}),
     }
