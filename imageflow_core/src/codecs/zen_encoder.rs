@@ -11,10 +11,12 @@ use std::io::Write;
 use zc::encode::Fidelity;
 use zc::encode::{
     DynAnimationFrameEncoder, DynEncodeJob, DynEncoderConfig, EncodeDeclaration, EncodeOutput,
+    EncodeParams,
 };
 use zc::how_far::StopOnly;
 use zc::time::FrameDuration;
 use zc::SharedPulse;
+use zenpixels_convert::compact::CompactionReport;
 use zenpixels_convert::{AlphaPolicy, ConvertPolicy, RowPlan};
 
 use super::zen_decoder::{
@@ -70,6 +72,10 @@ pub struct ZenEncoder {
     force_rgb24: bool,
     // Keep 32-bit RGBA even when source is opaque (e.g., EncoderPreset::Libpng { depth: Some(PngBitDepth::Png32), .. })
     force_rgba32: bool,
+    // True for uncompressed PNG (`zlib_compression == Some(0)` / `Compression::None`).
+    is_uncompressed_png: bool,
+    // True for PNG efforts 0..=15 where `zenpng` can stream strips when `prefer_streaming` is set.
+    png_can_strip_stream: bool,
     // Format metadata
     preferred_extension: &'static str,
     preferred_mime_type: &'static str,
@@ -98,6 +104,8 @@ impl ZenEncoder {
             supports_animation,
             force_rgb24: false,
             force_rgba32: false,
+            is_uncompressed_png: false,
+            png_can_strip_stream: false,
             preferred_extension,
             preferred_mime_type,
             thread_pool: None,
@@ -156,6 +164,8 @@ impl ZenEncoder {
             supports_animation: false,
             force_rgb24: false,
             force_rgba32: false,
+            is_uncompressed_png: false,
+            png_can_strip_stream: false,
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
@@ -218,6 +228,8 @@ impl ZenEncoder {
             supports_animation: false,
             force_rgb24: false,
             force_rgba32: false,
+            is_uncompressed_png: false,
+            png_can_strip_stream: false,
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
@@ -354,6 +366,8 @@ impl ZenEncoder {
             supports_animation: false,
             force_rgb24: false,
             force_rgba32: false,
+            is_uncompressed_png: false,
+            png_can_strip_stream: false,
             preferred_extension: "jpg",
             preferred_mime_type: "image/jpeg",
             thread_pool: None,
@@ -439,9 +453,8 @@ impl ZenEncoder {
                 "The ZenPng encoder has been disabled"
             ));
         }
-        let mut config = zenpng::PngEncoderConfig::new();
-        if let Some(level) = zlib_compression {
-            let compression = match level {
+        let compression = if let Some(level) = zlib_compression {
+            match level {
                 0 => zenpng::Compression::None,
                 1 => zenpng::Compression::Fastest,
                 2 => zenpng::Compression::Turbo,
@@ -449,13 +462,22 @@ impl ZenEncoder {
                 5..=6 => zenpng::Compression::Balanced,
                 7..=8 => zenpng::Compression::Thorough,
                 _ => zenpng::Compression::High,
-            };
-            config = config.with_compression(compression);
+            }
         } else if max_deflate == Some(true) {
-            config = config.with_compression(zenpng::Compression::High);
+            zenpng::Compression::High
         } else {
-            config = config.with_compression(zenpng::Compression::Fast);
-        }
+            zenpng::Compression::Fast
+        };
+        let is_uncompressed_png = matches!(compression, zenpng::Compression::None);
+        let png_can_strip_stream = matches!(
+            compression,
+            zenpng::Compression::None
+                | zenpng::Compression::Fastest
+                | zenpng::Compression::Turbo
+                | zenpng::Compression::Fast
+                | zenpng::Compression::Balanced
+        );
+        let mut config = zenpng::PngEncoderConfig::new().with_compression(compression);
         config = match c.current_security().max_threads {
             Some(1) => config.with_threading(zc::ThreadingPolicy::Sequential).with_max_threads(1),
             Some(n) => config.with_max_threads((n as usize).max(1)),
@@ -464,6 +486,8 @@ impl ZenEncoder {
         let mut enc = Self::new_zencodec(Box::new(config), io, matte, false, "png", "image/png");
         enc.force_rgb24 = matches!(depth, Some(imageflow_types::PngBitDepth::Png24));
         enc.force_rgba32 = matches!(depth, Some(imageflow_types::PngBitDepth::Png32));
+        enc.is_uncompressed_png = is_uncompressed_png;
+        enc.png_can_strip_stream = png_can_strip_stream;
         Ok(enc)
     }
 
@@ -498,6 +522,8 @@ impl ZenEncoder {
             supports_animation: false,
             force_rgb24: false,
             force_rgba32: false,
+            is_uncompressed_png: false,
+            png_can_strip_stream: false,
             preferred_extension: "png",
             preferred_mime_type: "image/png",
             thread_pool: None,
@@ -527,6 +553,12 @@ impl ZenEncoder {
 /// At 4000 px wide × 3 bpp, 32 rows is ~384 KiB (vs 48 MiB for a 12 MP 4bpp copy).
 const ENCODE_STREAM_STRIP_ROWS: usize = 32;
 
+/// Pixel-count threshold (1 MiPx = 1024×1024) above which `zenpng` enables
+/// `prefer_streaming(true)` (`DowncastFlags::none()`) for strip-capable efforts (0..=15)
+/// so `PngRowEncoder` streams in ~512 KiB strips instead of buffering the full frame,
+/// while imageflow pre-scans opacity and grayscale via `CompactionReport`.
+const PNG_STREAMING_PIXEL_THRESHOLD: u64 = 1_048_576;
+
 /// Exact IEC 61966-2-1 sRGB u8 → linear f32 transfer for matte colors.
 #[inline]
 fn srgb_u8_to_linear(v: u8) -> f32 {
@@ -538,36 +570,36 @@ fn srgb_u8_to_linear(v: u8) -> f32 {
     }
 }
 
-/// Convert an opaque `imageflow_types::Color` matte to a linear-light `zenpixels::Color`.
+/// Convert an opaque `imageflow_types::Color` matte to `(linear_color, is_grayscale)`.
 /// Returns `Ok(None)` for semi-transparent mattes (`alpha < 255`), which retain output alpha
 /// and use `blend::apply_matte_rgba_bytes` instead.
 fn opaque_matte_to_zenpixels_color(
     matte: &imageflow_types::Color,
-) -> Result<Option<zenpixels::Color>> {
+) -> Result<Option<(zenpixels::Color, bool)>> {
     let rgba = matte.to_color_32().map_err(|e| FlowError::from(e).at(here!()))?.to_rgba8();
     if rgba.a < 255 {
         return Ok(None);
     }
-    Ok(Some(zenpixels::Color::linear(
-        [srgb_u8_to_linear(rgba.r), srgb_u8_to_linear(rgba.g), srgb_u8_to_linear(rgba.b)],
-        zenpixels::Primaries::Bt709,
+    let is_gray = rgba.r == rgba.g && rgba.g == rgba.b;
+    Ok(Some((
+        zenpixels::Color::linear(
+            [srgb_u8_to_linear(rgba.r), srgb_u8_to_linear(rgba.g), srgb_u8_to_linear(rgba.b)],
+            zenpixels::Primaries::Bt709,
+        ),
+        is_gray,
     )))
 }
 
 /// Build a `zenpixels_convert::RowPlan` for streaming encoder pixel adaptation / linear-light
-/// opaque matte compositing from our internal 4bpp `RGBA8`/`RGBX8` bitmap rows.
+/// opaque matte compositing from an explicit source `PixelFormat`.
 fn build_encode_row_plan(
-    src_alpha_meaningful: bool,
+    src_fmt: zenpixels::PixelFormat,
+    apply_matte_now: bool,
     opaque_matte: Option<zenpixels::Color>,
     dst_fmt: zenpixels::PixelFormat,
 ) -> Result<RowPlan> {
-    let src_fmt = if src_alpha_meaningful {
-        zenpixels::PixelFormat::RGBA8_SRGB
-    } else {
-        zenpixels::PixelFormat::RGBX8_SRGB
-    };
     let alpha_policy = if let Some(c) = opaque_matte
-        && src_alpha_meaningful
+        && apply_matte_now
     {
         AlphaPolicy::CompositeOnto(c)
     } else {
@@ -578,8 +610,19 @@ fn build_encode_row_plan(
         .map_err(|e| FlowError::from_at_error(ErrorKind::ImageEncodingError, "encode row plan", &e))
 }
 
+/// Exact output-size reservation hint for uncompressed PNG (`zlib_compression == 0`)
+/// when collecting into an in-memory `Vec<u8>`, avoiding repeated `Vec` doubling reallocs.
+#[inline]
+fn uncompressed_png_reserve_hint(w: u32, h: u32, dst_bpp: usize) -> usize {
+    let row_bytes = (w as usize).saturating_mul(dst_bpp).saturating_add(1);
+    let total_filtered = row_bytes.saturating_mul(h as usize);
+    let num_blocks = total_filtered.div_ceil(65535).max(1);
+    total_filtered.saturating_add(num_blocks.saturating_mul(5)).saturating_add(1024)
+}
+
 /// Stream rows through a compiled `RowPlan` into a `zencodec` `DynRowEncoder`,
-/// avoiding any full-frame intermediate pixel buffer in imageflow.
+/// avoiding any full-frame intermediate pixel buffer in imageflow and writing
+/// streamed output directly into `io` when `io` is file/writer-backed.
 #[allow(clippy::too_many_arguments)]
 fn encode_streaming_via_row_encoder(
     job: Box<dyn DynEncodeJob>,
@@ -587,18 +630,22 @@ fn encode_streaming_via_row_encoder(
     w: u32,
     h: u32,
     src_stride: usize,
+    src_fmt: zenpixels::PixelFormat,
     decl_fmt: zenpixels::PixelFormat,
     row_plan: RowPlan,
     max_threads: Option<u32>,
     ext: &str,
-) -> Result<Vec<u8>> {
+    io: &mut IoProxy,
+    reserve_hint: usize,
+) -> Result<()> {
     let decl = EncodeDeclaration::new(w, h, decl_fmt.clone());
     let mut row_enc = job.into_row_encoder(&decl).map_err(|e| {
         map_codec_error(ErrorKind::ImageEncodingError, &format!("{ext} row encoder create"), &*e)
     })?;
     let w_usize = w as usize;
     let h_usize = h as usize;
-    let src_row_bytes = w_usize.checked_mul(4).ok_or_else(|| err_oom!())?;
+    let src_bpp = src_fmt.bytes_per_pixel();
+    let src_row_bytes = w_usize.checked_mul(src_bpp).ok_or_else(|| err_oom!())?;
     let dst_bpp = decl_fmt.bytes_per_pixel();
     let dst_stride = w_usize.checked_mul(dst_bpp).ok_or_else(|| err_oom!())?;
     let strip_rows = match row_enc.preferred_strip_height() {
@@ -607,48 +654,94 @@ fn encode_streaming_via_row_encoder(
     }
     .min(h_usize)
     .max(1);
-    let strip_cap = strip_rows.checked_mul(dst_stride).ok_or_else(|| err_oom!())?;
-    let mut strip_buf = Vec::new();
-    strip_buf.try_reserve_exact(strip_cap).map_err(|_| err_oom!())?;
-    strip_buf.resize(strip_cap, 0);
 
+    let is_identity = row_plan.is_identity();
+    let mut strip_buf = Vec::new();
+    if !is_identity {
+        let strip_cap = strip_rows.checked_mul(dst_stride).ok_or_else(|| err_oom!())?;
+        strip_buf.try_reserve_exact(strip_cap).map_err(|_| err_oom!())?;
+        strip_buf.resize(strip_cap, 0);
+    }
+
+    let direct_write = !io.can_swap_output();
     run_pooled(max_threads, move || {
         let mut out = Vec::new();
+        if !direct_write && reserve_hint > 0 {
+            out.try_reserve_exact(reserve_hint).map_err(|_| err_oom!())?;
+        }
         for y0 in (0..h_usize).step_by(strip_rows) {
             let chunk_h = (h_usize - y0).min(strip_rows);
-            for dy in 0..chunk_h {
-                let s = (y0 + dy) * src_stride;
-                let d = dy * dst_stride;
-                row_plan
-                    .convert_row(&src[s..s + src_row_bytes], &mut strip_buf[d..d + dst_stride], w)
-                    .map_err(|e| {
-                        FlowError::from_at_error(ErrorKind::ImageEncodingError, "row convert", &e)
-                    })?;
-            }
-            let view = zenpixels::PixelView::new(
-                &strip_buf[..chunk_h * dst_stride],
-                w,
-                chunk_h as u32,
-                dst_stride,
-                decl_fmt.clone(),
-            )
-            .map_err(|e| {
-                FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
-            })?;
+            let view = if is_identity {
+                let start = y0 * src_stride;
+                let end = ((y0 + chunk_h - 1) * src_stride + src_row_bytes).min(src.len());
+                zenpixels::PixelView::new(
+                    &src[start..end],
+                    w,
+                    chunk_h as u32,
+                    src_stride,
+                    decl_fmt.clone(),
+                )
+                .map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
+                })?
+            } else {
+                for dy in 0..chunk_h {
+                    let s = (y0 + dy) * src_stride;
+                    let d = dy * dst_stride;
+                    row_plan
+                        .convert_row(
+                            &src[s..s + src_row_bytes],
+                            &mut strip_buf[d..d + dst_stride],
+                            w,
+                        )
+                        .map_err(|e| {
+                            FlowError::from_at_error(
+                                ErrorKind::ImageEncodingError,
+                                "row convert",
+                                &e,
+                            )
+                        })?;
+                }
+                zenpixels::PixelView::new(
+                    &strip_buf[..chunk_h * dst_stride],
+                    w,
+                    chunk_h as u32,
+                    dst_stride,
+                    decl_fmt.clone(),
+                )
+                .map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ImageEncodingError, "pixel view", &e)
+                })?
+            };
             row_enc.push_rows(view).map_err(|e| {
                 map_codec_error(ErrorKind::ImageEncodingError, &format!("{ext} row encode"), &*e)
             })?;
-            row_enc.take_output(&mut out);
+            if direct_write {
+                let pending = row_enc.pending_output();
+                if !pending.is_empty() {
+                    let n = pending.len();
+                    io.write_all(pending).map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+                    row_enc.consume_output(n);
+                }
+            } else {
+                row_enc.take_output(&mut out);
+            }
         }
         let final_out = row_enc.finish().map_err(|e| {
             map_codec_error(ErrorKind::ImageEncodingError, &format!("{ext} row finish"), &*e)
         })?;
-        if out.is_empty() {
-            Ok(final_out.into_vec())
+        if direct_write {
+            if !final_out.data().is_empty() {
+                io.write_all(final_out.data())
+                    .map_err(|e| FlowError::from_encoder(e).at(here!()))?;
+            }
+        } else if out.is_empty() {
+            io.swap_output_vec(final_out.into_vec());
         } else {
             out.extend_from_slice(final_out.data());
-            Ok(out)
+            io.swap_output_vec(out);
         }
+        Ok(())
     })
 }
 
@@ -921,42 +1014,68 @@ fn all_alpha_opaque_strided(src: &[u8], w: usize, h: usize, src_stride: usize) -
 fn predicted_prepare_copy_bytes(
     w: u32,
     h: u32,
-    src_alpha_meaningful: bool,
+    actual_has_alpha: bool,
     matte: Option<&imageflow_types::Color>,
     force_rgb24: bool,
+    effective_grayscale: bool,
     use_rgba: bool,
     use_rgbx: bool,
     use_rgb8: bool,
+    use_gray8: bool,
+    use_graya8: bool,
     native_alpha: bool,
     can_stream_rows: bool,
+    prefer_streaming: bool,
 ) -> u64 {
     let px = (w as u64).saturating_mul(h as u64);
-    let apply_matte_now = matte.is_some() && src_alpha_meaningful;
+    let apply_matte_now = matte.is_some() && actual_has_alpha;
     let matte_is_opaque = matte.is_some_and(|m| m.is_opaque());
     let effective_alpha_meaningful = if force_rgb24 {
         false
     } else if let Some(m) = matte {
-        if src_alpha_meaningful {
+        if actual_has_alpha {
             !m.is_opaque()
         } else {
             false
         }
     } else {
-        src_alpha_meaningful
+        actual_has_alpha
     };
     let make_opaque = !effective_alpha_meaningful;
     let needs_alpha_fill = make_opaque && native_alpha && !force_rgb24;
+    let wants_gray8 = effective_grayscale && make_opaque && use_gray8;
+    let wants_graya8 = effective_grayscale && !make_opaque && use_graya8;
 
-    if !apply_matte_now && make_opaque && use_rgbx {
-        return 0;
-    }
-    if !apply_matte_now && !force_rgb24 && use_rgba && !needs_alpha_fill {
-        return 0;
+    if !prefer_streaming && !wants_gray8 && !wants_graya8 {
+        if !apply_matte_now && make_opaque && use_rgbx {
+            return 0;
+        }
+        if !apply_matte_now && !force_rgb24 && use_rgba && !needs_alpha_fill {
+            return 0;
+        }
     }
 
-    let wants_rgb8 = force_rgb24 || (make_opaque && use_rgb8);
-    let dst_bpp: u64 = if wants_rgb8 { 3 } else { 4 };
+    let dst_bpp: u64 = if wants_gray8 {
+        1
+    } else if wants_graya8 {
+        2
+    } else if force_rgb24 || (make_opaque && use_rgb8) {
+        3
+    } else {
+        4
+    };
     if can_stream_rows && (!apply_matte_now || matte_is_opaque) {
+        // Streaming RGBA8 -> RGBA8 without matte is identity (0 strip copy).
+        if !apply_matte_now
+            && !force_rgb24
+            && !wants_gray8
+            && !wants_graya8
+            && dst_bpp == 4
+            && use_rgba
+            && !needs_alpha_fill
+        {
+            return 0;
+        }
         let strip_rows = (h as u64).clamp(1, ENCODE_STREAM_STRIP_ROWS as u64);
         return strip_rows.saturating_mul(w as u64).saturating_mul(dst_bpp);
     }
@@ -990,8 +1109,11 @@ fn prepare_encoder_pixels<'a>(
     native_alpha: bool,
 ) -> Result<(std::borrow::Cow<'a, [u8]>, usize, zenpixels::PixelFormat)> {
     let apply_matte_now = matte.is_some() && src_alpha_meaningful;
-    let opaque_matte =
-        if apply_matte_now { opaque_matte_to_zenpixels_color(matte.unwrap())? } else { None };
+    let opaque_matte = if apply_matte_now {
+        opaque_matte_to_zenpixels_color(matte.unwrap())?.map(|(c, _)| c)
+    } else {
+        None
+    };
     let effective_alpha_meaningful = if force_rgb24 {
         false
     } else if let Some(m) = matte {
@@ -1059,7 +1181,13 @@ fn prepare_encoder_pixels<'a>(
             (opaque_bgra, zenpixels::PixelFormat::BGRA8_SRGB, 4usize)
         };
 
-        let row_plan = build_encode_row_plan(src_alpha_meaningful, opaque_matte, plan_dst_fmt)?;
+        let plan_src_fmt = if src_alpha_meaningful {
+            zenpixels::PixelFormat::RGBA8_SRGB
+        } else {
+            zenpixels::PixelFormat::RGBX8_SRGB
+        };
+        let row_plan =
+            build_encode_row_plan(plan_src_fmt, apply_matte_now, opaque_matte, plan_dst_fmt)?;
         let src_row_bytes = w_usize.checked_mul(4).ok_or_else(|| err_oom!())?;
         let dst_stride = w_usize.checked_mul(dst_bpp).ok_or_else(|| err_oom!())?;
         let total = dst_stride.checked_mul(h_usize).ok_or_else(|| err_oom!())?;
@@ -1168,14 +1296,31 @@ impl Encoder for ZenEncoder {
             let (src_slice, src_stride) = bitmap.as_strided();
             let src_fmt = bitmap.pixel_format().map_err(|e| e.at(here!()))?;
 
-            let needs_matte_copy = src_alpha_meaningful && src_fmt == PixelFormat::Bgra32;
+            let mut needs_matte_copy = src_alpha_meaningful && src_fmt == PixelFormat::Bgra32;
+            if needs_matte_copy {
+                let stop = c.cancellation_token();
+                let pulse = StopOnly::borrowed(&stop);
+                let report =
+                    CompactionReport::measure_with_pulse(&bitmap.as_pixel_view(), Some(&pulse))
+                        .map_err(|e| {
+                            FlowError::from_at_error(
+                                ErrorKind::ImageEncodingError,
+                                "compaction scan",
+                                &e,
+                            )
+                        })?;
+                if report.requires_alpha() == Some(false) {
+                    needs_matte_copy = false;
+                }
+            }
             let default_white = imageflow_types::Color::Srgb(imageflow_types::ColorSrgb::Hex(
                 "FFFFFFFF".to_owned(),
             ));
             let matte_color = self.matte.as_ref().unwrap_or(&default_white);
             let stream_matte_plan = if needs_matte_copy {
-                if let Some(zpc_color) = opaque_matte_to_zenpixels_color(matte_color)? {
+                if let Some((zpc_color, _)) = opaque_matte_to_zenpixels_color(matte_color)? {
                     Some(build_encode_row_plan(
+                        zenpixels::PixelFormat::RGBA8_SRGB,
                         true,
                         Some(zpc_color),
                         zenpixels::PixelFormat::RGB8_SRGB,
@@ -1423,10 +1568,14 @@ impl Encoder for ZenEncoder {
                     src_alpha_meaningful,
                     self.matte.as_ref(),
                     false,
+                    false,
                     true,
                     false,
                     false,
+                    false,
+                    false,
                     true,
+                    false,
                     false,
                 );
                 if let Err((name, limit, actual)) =
@@ -1536,16 +1685,34 @@ impl Encoder for ZenEncoder {
             let (w, h) = (bitmap.w(), bitmap.h());
             let (src_slice, src_stride) = bitmap.as_strided();
 
+            let actual_has_alpha = if src_alpha_meaningful {
+                let stop = c.cancellation_token();
+                let pulse = StopOnly::borrowed(&stop);
+                let report =
+                    CompactionReport::measure_with_pulse(&bitmap.as_pixel_view(), Some(&pulse))
+                        .map_err(|e| {
+                            FlowError::from_at_error(
+                                ErrorKind::ImageEncodingError,
+                                "compaction scan",
+                                &e,
+                            )
+                        })?;
+                report.requires_alpha().unwrap_or(true)
+            } else {
+                false
+            };
+
             let effort = if progressive { 2 } else { 1 };
             let base_config = mozjpeg_rs::MozjpegEncoderConfig::new()
                 .with_fidelity(Fidelity::codec_quality(f32::from(quality)))
                 .with_generic_effort(effort);
 
-            let stream_matte_plan = if src_alpha_meaningful {
+            let stream_matte_plan = if actual_has_alpha {
                 if let Some(m) = self.matte.as_ref()
-                    && let Some(zpc_color) = opaque_matte_to_zenpixels_color(m)?
+                    && let Some((zpc_color, _)) = opaque_matte_to_zenpixels_color(m)?
                 {
                     Some(build_encode_row_plan(
+                        zenpixels::PixelFormat::RGBA8_SRGB,
                         true,
                         Some(zpc_color),
                         zenpixels::PixelFormat::RGB8_SRGB,
@@ -1575,14 +1742,18 @@ impl Encoder for ZenEncoder {
                 let copy_bytes = predicted_prepare_copy_bytes(
                     w,
                     h,
-                    src_alpha_meaningful,
+                    actual_has_alpha,
                     self.matte.as_ref(),
                     false,
+                    false,
                     true,
                     true,
                     true,
                     false,
+                    false,
+                    false,
                     true,
+                    false,
                 );
                 if let Err((name, limit, actual)) =
                     check_encode_stage_memory(policy, &est, w, h, copy_bytes)
@@ -1621,18 +1792,20 @@ impl Encoder for ZenEncoder {
                 if let Some(limits) = encode_limits_capped(c.current_security(), w, h) {
                     job.set_limits(limits);
                 }
-                let bytes = encode_streaming_via_row_encoder(
+                encode_streaming_via_row_encoder(
                     job,
                     src_slice,
                     w,
                     h,
                     src_stride,
+                    zenpixels::PixelFormat::RGBA8_SRGB,
                     zenpixels::PixelFormat::RGB8_SRGB,
                     row_plan,
                     c.current_security().max_threads,
                     "jpg",
+                    &mut self.io,
+                    0,
                 )?;
-                Self::write_vec(&mut self.io, bytes)?;
                 return Ok(EncodeResult {
                     w: w as i32,
                     h: h as i32,
@@ -1648,7 +1821,7 @@ impl Encoder for ZenEncoder {
                 w,
                 h,
                 src_stride,
-                src_alpha_meaningful,
+                actual_has_alpha,
                 self.matte.as_ref(),
                 false,
                 true,
@@ -1723,36 +1896,116 @@ impl Encoder for ZenEncoder {
 
         let (w, h) = (bitmap.w(), bitmap.h());
         let (src_slice, src_stride) = bitmap.as_strided();
+        let src_view = bitmap.as_pixel_view();
+        let src_view_fmt = src_view.format().clone();
+
+        // For single-frame Zencodec, pre-scan actual opacity and grayscale via
+        // zenpixels-convert CompactionReport (zero-alloc SIMD early-exit) and
+        // enable codec strip streaming (`prefer_streaming(true)`) for uncompressed
+        // PNG, large strip-capable PNGs (>= 1 MiPx), or tight MemBudgetPolicy.
+        let prefer_streaming = !self.supports_animation
+            && (self.is_uncompressed_png
+                || (self.png_can_strip_stream
+                    && (u64::from(w).saturating_mul(u64::from(h))
+                        >= PNG_STREAMING_PIXEL_THRESHOLD
+                        || c.current_security().mem_budget_policy.is_some())));
+        let streaming_cfg = if prefer_streaming {
+            zencodec_config(&self.mode)
+                .dyn_with_params(&EncodeParams::new().with_prefer_streaming(true))
+                .ok()
+        } else {
+            None
+        };
+        let effective_config: &dyn DynEncoderConfig =
+            streaming_cfg.as_deref().unwrap_or_else(|| zencodec_config(&self.mode));
+
+        let (actual_has_alpha, src_is_gray) = if !self.supports_animation {
+            let stop = c.cancellation_token();
+            let pulse = StopOnly::borrowed(&stop);
+            let report =
+                CompactionReport::measure_with_pulse(&src_view, Some(&pulse)).map_err(|e| {
+                    FlowError::from_at_error(ErrorKind::ImageEncodingError, "compaction scan", &e)
+                })?;
+            (
+                report.requires_alpha().unwrap_or(src_alpha_meaningful),
+                report.requires_chroma() == Some(false),
+            )
+        } else {
+            (src_alpha_meaningful, false)
+        };
+        let apply_matte_now = self.matte.is_some() && actual_has_alpha;
+        let opaque_matte_info = if apply_matte_now {
+            opaque_matte_to_zenpixels_color(self.matte.as_ref().unwrap())?
+        } else {
+            None
+        };
+        let opaque_matte = opaque_matte_info.map(|(c, _)| c);
+        let opaque_matte_is_gray = opaque_matte_info.is_some_and(|(_, g)| g);
+        let effective_alpha_meaningful = if self.force_rgb24 {
+            false
+        } else if let Some(m) = self.matte.as_ref() {
+            if actual_has_alpha {
+                !m.is_opaque()
+            } else {
+                false
+            }
+        } else {
+            actual_has_alpha
+        };
+        let make_opaque = !effective_alpha_meaningful;
+        let effective_grayscale = !self.supports_animation
+            && !self.force_rgb24
+            && !self.force_rgba32
+            && src_is_gray
+            && (!apply_matte_now || opaque_matte_is_gray);
+
+        let supported_fmts = effective_config.supported_pixel_formats();
+        let use_rgba = supported_fmts.contains(&zenpixels::PixelFormat::RGBA8_SRGB);
+        let use_rgbx =
+            !self.force_rgba32 && supported_fmts.contains(&zenpixels::PixelFormat::RGBX8_SRGB);
+        let use_rgb8 =
+            !self.force_rgba32 && supported_fmts.contains(&zenpixels::PixelFormat::RGB8_SRGB);
+        let use_gray8 = !self.force_rgb24
+            && !self.force_rgba32
+            && supported_fmts.contains(&zenpixels::PixelFormat::GRAY8_SRGB);
+        let use_graya8 = !self.force_rgb24
+            && !self.force_rgba32
+            && supported_fmts.contains(&zenpixels::PixelFormat::GRAYA8_SRGB);
 
         // Pre-flight encode memory gate: codec working-set estimate + source buffer + any private copy.
-        if let (EncodeMode::Zencodec(config), Some(policy)) =
-            (&self.mode, c.current_security().mem_budget_policy.as_ref())
-        {
-            let chars =
-                zc::estimate::ImageCharacteristics::new(w, h, zenpixels::PixelFormat::RGBA8_SRGB);
+        if let Some(policy) = c.current_security().mem_budget_policy.as_ref() {
+            let est_fmt = if effective_grayscale && make_opaque && use_gray8 {
+                zenpixels::PixelFormat::GRAY8_SRGB
+            } else if effective_grayscale && !make_opaque && use_graya8 {
+                zenpixels::PixelFormat::GRAYA8_SRGB
+            } else if self.force_rgb24 || (make_opaque && use_rgb8) {
+                zenpixels::PixelFormat::RGB8_SRGB
+            } else {
+                zenpixels::PixelFormat::RGBA8_SRGB
+            };
+            let chars = zc::estimate::ImageCharacteristics::new(w, h, est_fmt);
             let mut env = zc::estimate::ComputeEnvironment::host();
             if let Some(n) = c.current_security().max_threads {
                 env = env.with_cores(n as usize);
             }
-            let est = config.estimate_encode_resources(&chars, &env);
-            let use_rgba =
-                config.supported_pixel_formats().contains(&zenpixels::PixelFormat::RGBA8_SRGB);
-            let use_rgbx = !self.force_rgba32
-                && config.supported_pixel_formats().contains(&zenpixels::PixelFormat::RGBX8_SRGB);
-            let use_rgb8 = !self.force_rgba32
-                && config.supported_pixel_formats().contains(&zenpixels::PixelFormat::RGB8_SRGB);
-            let can_stream_rows = !self.supports_animation && config.capabilities().push_rows();
+            let est = effective_config.estimate_encode_resources(&chars, &env);
+            let can_stream_rows =
+                !self.supports_animation && effective_config.capabilities().push_rows();
             let copy_bytes = predicted_prepare_copy_bytes(
                 w,
                 h,
-                src_alpha_meaningful,
+                actual_has_alpha,
                 self.matte.as_ref(),
                 self.force_rgb24,
+                effective_grayscale,
                 use_rgba,
                 use_rgbx,
                 use_rgb8,
-                config.capabilities().native_alpha(),
+                use_gray8,
+                use_graya8,
+                effective_config.capabilities().native_alpha(),
                 can_stream_rows,
+                prefer_streaming,
             );
             if let Err((name, limit, actual)) =
                 check_encode_stage_memory(policy, &est, w, h, copy_bytes)
@@ -1882,48 +2135,34 @@ impl Encoder for ZenEncoder {
         }
 
         // Single-frame encode. Never mutates shared bitmap storage.
-        let config = zencodec_config(&self.mode);
-        let use_rgba =
-            config.supported_pixel_formats().contains(&zenpixels::PixelFormat::RGBA8_SRGB);
-        let use_rgbx = !self.force_rgba32
-            && config.supported_pixel_formats().contains(&zenpixels::PixelFormat::RGBX8_SRGB);
-        let use_rgb8 = !self.force_rgba32
-            && config.supported_pixel_formats().contains(&zenpixels::PixelFormat::RGB8_SRGB);
-        let apply_matte_now = self.matte.is_some() && src_alpha_meaningful;
-        let opaque_matte = if apply_matte_now {
-            opaque_matte_to_zenpixels_color(self.matte.as_ref().unwrap())?
-        } else {
-            None
-        };
-        let effective_alpha_meaningful = if self.force_rgb24 {
-            false
-        } else if let Some(m) = self.matte.as_ref() {
-            if src_alpha_meaningful {
-                !m.is_opaque()
-            } else {
-                false
-            }
-        } else {
-            src_alpha_meaningful
-        };
-        let make_opaque = !effective_alpha_meaningful;
         let needs_alpha_fill =
-            make_opaque && config.capabilities().native_alpha() && !self.force_rgb24;
-        let can_borrow_zero_copy = (!apply_matte_now && make_opaque && use_rgbx)
-            || (!apply_matte_now
-                && !self.force_rgb24
-                && use_rgba
-                && (!needs_alpha_fill
-                    || all_alpha_opaque_strided(src_slice, w as usize, h as usize, src_stride)));
+            make_opaque && effective_config.capabilities().native_alpha() && !self.force_rgb24;
+        let wants_gray8 = effective_grayscale && make_opaque && use_gray8;
+        let wants_graya8 = effective_grayscale && !make_opaque && use_graya8;
+        let can_borrow_zero_copy = !wants_gray8
+            && !wants_graya8
+            && ((!apply_matte_now && make_opaque && use_rgbx)
+                || (!apply_matte_now
+                    && !self.force_rgb24
+                    && use_rgba
+                    && (!needs_alpha_fill
+                        || all_alpha_opaque_strided(
+                            src_slice, w as usize, h as usize, src_stride,
+                        ))));
 
-        // Stream directly through zpc RowPlan -> DynRowEncoder whenever a private copy
-        // would otherwise be allocated and the codec supports push_rows (e.g., zenpng,
-        // zenjxl, zenbitmaps), eliminating the full-frame 36-48 MiB matte/strip copy.
-        if !can_borrow_zero_copy
-            && config.capabilities().push_rows()
+        // Stream directly through zpc RowPlan -> DynRowEncoder whenever:
+        // - `prefer_streaming` is enabled (uncompressed PNG, large strip-capable PNGs, or tight budget),
+        // - a private copy or grayscale compaction would otherwise be needed,
+        // and the codec supports push_rows with an opaque or absent matte.
+        if (prefer_streaming || !can_borrow_zero_copy)
+            && effective_config.capabilities().push_rows()
             && (!apply_matte_now || opaque_matte.is_some())
         {
-            let (plan_dst_fmt, decl_fmt) = if self.force_rgb24 || (make_opaque && use_rgb8) {
+            let (plan_dst_fmt, decl_fmt) = if wants_gray8 {
+                (zenpixels::PixelFormat::GRAY8_SRGB, zenpixels::PixelFormat::GRAY8_SRGB)
+            } else if wants_graya8 {
+                (zenpixels::PixelFormat::GRAYA8_SRGB, zenpixels::PixelFormat::GRAYA8_SRGB)
+            } else if self.force_rgb24 || (make_opaque && use_rgb8) {
                 (zenpixels::PixelFormat::RGB8_SRGB, zenpixels::PixelFormat::RGB8_SRGB)
             } else if use_rgba && make_opaque {
                 let opaque_rgba = zenpixels::PixelFormat::new(
@@ -1957,24 +2196,42 @@ impl Encoder for ZenEncoder {
                 (zenpixels::PixelFormat::BGRA8_SRGB, zenpixels::PixelFormat::BGRA8_SRGB)
             };
 
-            let row_plan = build_encode_row_plan(src_alpha_meaningful, opaque_matte, plan_dst_fmt)?;
-            let mut job = config.dyn_job();
+            let plan_src_fmt =
+                if !actual_has_alpha && src_view_fmt.layout() == zenpixels::SampleLayout::RGBA8 {
+                    zenpixels::PixelFormat::RGBX8_SRGB
+                } else {
+                    src_view_fmt.clone()
+                };
+            let row_plan = build_encode_row_plan(
+                plan_src_fmt.clone(),
+                apply_matte_now,
+                opaque_matte,
+                plan_dst_fmt,
+            )?;
+            let reserve_hint = if self.is_uncompressed_png {
+                uncompressed_png_reserve_hint(w, h, decl_fmt.bytes_per_pixel())
+            } else {
+                0
+            };
+            let mut job = effective_config.dyn_job();
             job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
             if let Some(limits) = encode_limits_capped(c.current_security(), w, h) {
                 job.set_limits(limits);
             }
-            let bytes = encode_streaming_via_row_encoder(
+            encode_streaming_via_row_encoder(
                 job,
                 src_slice,
                 w,
                 h,
                 src_stride,
+                plan_src_fmt,
                 decl_fmt,
                 row_plan,
                 c.current_security().max_threads,
                 self.preferred_extension,
+                &mut self.io,
+                reserve_hint,
             )?;
-            Self::write_vec(&mut self.io, bytes)?;
             return Ok(EncodeResult {
                 w: w as i32,
                 h: h as i32,
@@ -1990,16 +2247,16 @@ impl Encoder for ZenEncoder {
             w,
             h,
             src_stride,
-            src_alpha_meaningful,
+            actual_has_alpha,
             self.matte.as_ref(),
             self.force_rgb24,
             use_rgba,
             use_rgbx,
             use_rgb8,
-            config.capabilities().native_alpha(),
+            effective_config.capabilities().native_alpha(),
         )?;
 
-        let mut job = config.dyn_job();
+        let mut job = effective_config.dyn_job();
         job.set_pulse(SharedPulse::new(StopOnly::new(c.cancellation_token())));
         if let Some(limits) = encode_limits_capped(c.current_security(), w, h) {
             job.set_limits(limits);
@@ -2840,8 +3097,13 @@ mod regression_tests {
             [srgb_u8_to_linear(240), srgb_u8_to_linear(220), srgb_u8_to_linear(180)],
             zenpixels::Primaries::Bt709,
         );
-        let plan =
-            build_encode_row_plan(true, Some(matte), zenpixels::PixelFormat::RGB8_SRGB).unwrap();
+        let plan = build_encode_row_plan(
+            zenpixels::PixelFormat::RGBA8_SRGB,
+            true,
+            Some(matte),
+            zenpixels::PixelFormat::RGB8_SRGB,
+        )
+        .unwrap();
         let max_s = evalchroma::PixelSize { cb: (2, 2), cr: (2, 2) };
 
         let cases: &[(&str, usize, usize, usize, bool)] = &[
@@ -3143,5 +3405,473 @@ mod regression_tests {
         assert!(p_jpg.0 > 240 && p_jpg.1 > 240 && p_jpg.2 > 240, "JPEG white matte: {p_jpg:?}");
         assert_eq!(p_png24, (255, 128, 32, 255), "PNG24 orange matte");
         assert_eq!(p_png_alpha.3, 0, "sibling PNG must still see alpha=0: {p_png_alpha:?}");
+    }
+
+    #[test]
+    fn compaction_prescan_gray_and_opaque_roundtrip_bit_exact() {
+        // 1. Verify all 256 gray levels 0..=255 round-trip bit-identically through RowPlan:
+        //    RGBX8 -> GRAY8, RGBA8(opaque) -> GRAY8, RGBA8 -> GRAYA8, and RGBA8 + gray matte -> GRAY8.
+        let mut rgbx_row = Vec::with_capacity(256 * 4);
+        let mut rgba_opaque_row = Vec::with_capacity(256 * 4);
+        let mut rgba_alpha_row = Vec::with_capacity(256 * 4);
+        for v in 0u8..=255 {
+            rgbx_row.extend_from_slice(&[v, v, v, 0]);
+            rgba_opaque_row.extend_from_slice(&[v, v, v, 255]);
+            rgba_alpha_row.extend_from_slice(&[v, v, v, v.wrapping_mul(37)]);
+        }
+
+        let plan_rgbx_gray = build_encode_row_plan(
+            zenpixels::PixelFormat::RGBX8_SRGB,
+            false,
+            None,
+            zenpixels::PixelFormat::GRAY8_SRGB,
+        )
+        .unwrap();
+        let mut out_gray = vec![0u8; 256];
+        plan_rgbx_gray.convert_row(&rgbx_row, &mut out_gray, 256).unwrap();
+        for v in 0u8..=255 {
+            assert_eq!(out_gray[v as usize], v, "RGBX8->GRAY8 mismatch at {v}");
+        }
+
+        plan_rgbx_gray.convert_row(&rgba_opaque_row, &mut out_gray, 256).unwrap();
+        for v in 0u8..=255 {
+            assert_eq!(out_gray[v as usize], v, "RGBA8(opaque)->GRAY8 mismatch at {v}");
+        }
+
+        let plan_rgba_graya = build_encode_row_plan(
+            zenpixels::PixelFormat::RGBA8_SRGB,
+            false,
+            None,
+            zenpixels::PixelFormat::GRAYA8_SRGB,
+        )
+        .unwrap();
+        let mut out_graya = vec![0u8; 256 * 2];
+        plan_rgba_graya.convert_row(&rgba_alpha_row, &mut out_graya, 256).unwrap();
+        for v in 0u8..=255 {
+            assert_eq!(out_graya[v as usize * 2], v, "RGBA8->GRAYA8 gray mismatch at {v}");
+            assert_eq!(
+                out_graya[v as usize * 2 + 1],
+                v.wrapping_mul(37),
+                "RGBA8->GRAYA8 alpha mismatch at {v}"
+            );
+        }
+
+        for matte_hex in ["FFFFFFFF", "000000FF", "808080FF"] {
+            let matte_col = s::Color::Srgb(s::ColorSrgb::Hex(matte_hex.to_owned()));
+            let (zpc_matte, is_gray) =
+                opaque_matte_to_zenpixels_color(&matte_col).unwrap().unwrap();
+            assert!(is_gray);
+            let plan_gray = build_encode_row_plan(
+                zenpixels::PixelFormat::RGBA8_SRGB,
+                true,
+                Some(zpc_matte),
+                zenpixels::PixelFormat::GRAY8_SRGB,
+            )
+            .unwrap();
+            let plan_rgb = build_encode_row_plan(
+                zenpixels::PixelFormat::RGBA8_SRGB,
+                true,
+                Some(zpc_matte),
+                zenpixels::PixelFormat::RGB8_SRGB,
+            )
+            .unwrap();
+            let mut out_g = vec![0u8; 256];
+            let mut out_rgb = vec![0u8; 256 * 3];
+            plan_gray.convert_row(&rgba_alpha_row, &mut out_g, 256).unwrap();
+            plan_rgb.convert_row(&rgba_alpha_row, &mut out_rgb, 256).unwrap();
+            for v in 0u8..=255 {
+                let r = out_rgb[v as usize * 3];
+                let g = out_rgb[v as usize * 3 + 1];
+                let b = out_rgb[v as usize * 3 + 2];
+                assert_eq!((r, g, b), (r, r, r), "gray matte {matte_hex} must stay neutral");
+                assert_eq!(
+                    out_g[v as usize], r,
+                    "RGBA8+{matte_hex}->GRAY8 must match RGB8 R at {v}"
+                );
+            }
+        }
+
+        // 2. End-to-end PNG IHDR color_type checks under streaming (`zlib_compression: 0`
+        //    and default `Fast` with `MemBudgetPolicy` forcing `prefer_streaming(true)`).
+        let encode_png = |fmt: s::PixelFormat,
+                          hex: &str,
+                          depth: Option<s::PngBitDepth>,
+                          zlib: Option<i32>,
+                          force_stream: bool|
+         -> Vec<u8> {
+            let mut ctx = Context::create().unwrap();
+            if force_stream {
+                let mut policy = s::MemBudgetPolicy::default();
+                policy.require_est_bytes_below = Some(64 * 1024 * 1024);
+                ctx.security.mem_budget_policy = Some(Box::new(policy));
+            }
+            ctx.add_output_buffer(1).unwrap();
+            ctx.execute_1(s::Execute001 {
+                graph_recording: Some(s::Build001GraphRecording::off()),
+                security: None,
+                job_options: None,
+                framewise: s::Framewise::Steps(vec![
+                    s::Node::CreateCanvas {
+                        w: 32,
+                        h: 32,
+                        format: fmt,
+                        color: s::Color::Srgb(s::ColorSrgb::Hex(hex.to_owned())),
+                    },
+                    s::Node::Encode {
+                        io_id: 1,
+                        preset: s::EncoderPreset::Libpng {
+                            depth,
+                            matte: None,
+                            zlib_compression: zlib,
+                        },
+                    },
+                ]),
+            })
+            .unwrap();
+            ctx.take_output_buffer(1).unwrap()
+        };
+
+        for (zlib, force_stream) in [(Some(0), false), (None, true)] {
+            // Opaque gray -> PNG color_type 0 (Grayscale)
+            let p_gray = encode_png(s::PixelFormat::Bgr32, "7A7A7AFF", None, zlib, force_stream);
+            assert_eq!(p_gray[25], 0, "opaque gray PNG (z={zlib:?}) expected color_type=0");
+            assert_eq!(decode_first_pixel_rgba(&p_gray), (0x7A, 0x7A, 0x7A, 255));
+
+            // Transparent gray -> PNG color_type 4 (GrayscaleAlpha)
+            let p_graya = encode_png(s::PixelFormat::Bgra32, "7A7A7A80", None, zlib, force_stream);
+            assert_eq!(p_graya[25], 4, "transparent gray PNG (z={zlib:?}) expected color_type=4");
+            assert_eq!(decode_first_pixel_rgba(&p_graya), (0x7A, 0x7A, 0x7A, 0x80));
+
+            // All-opaque Bgra32 color -> drops dead alpha -> PNG color_type 2 (RGB)
+            let p_rgb = encode_png(s::PixelFormat::Bgra32, "336699FF", None, zlib, force_stream);
+            assert_eq!(p_rgb[25], 2, "opaque Bgra32 color PNG (z={zlib:?}) expected color_type=2");
+            assert_eq!(decode_first_pixel_rgba(&p_rgb), (0x33, 0x66, 0x99, 255));
+
+            // Explicit Png24 on gray keeps color_type=2 (RGB)
+            let p_24 = encode_png(
+                s::PixelFormat::Bgr32,
+                "7A7A7AFF",
+                Some(s::PngBitDepth::Png24),
+                zlib,
+                force_stream,
+            );
+            assert_eq!(p_24[25], 2, "explicit Png24 must keep color_type=2");
+
+            // Explicit Png32 on opaque gray keeps color_type=6 (RGBA)
+            let p_32 = encode_png(
+                s::PixelFormat::Bgr32,
+                "7A7A7AFF",
+                Some(s::PngBitDepth::Png32),
+                zlib,
+                force_stream,
+            );
+            assert_eq!(p_32[25], 6, "explicit Png32 must keep color_type=6");
+        }
+    }
+
+    #[test]
+    fn streaming_png_writes_directly_to_file_io_and_matches_memory_buffer() {
+        let home = std::env::var_os("HOME").expect("HOME set");
+        let tmp_dir = std::path::PathBuf::from(home).join("tmp");
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let pid = std::process::id();
+
+        for (tag, zlib) in [("z0", Some(0)), ("fast", None)] {
+            let out_path = tmp_dir.join(format!("test_stream_png_{tag}_{pid}.png"));
+            let _ = std::fs::remove_file(&out_path);
+
+            let run = |to_file: bool| -> Vec<u8> {
+                let mut ctx = Context::create().unwrap();
+                ctx.set_allow_io_filename(true);
+                let mut policy = s::MemBudgetPolicy::default();
+                policy.require_est_bytes_below = Some(64 * 1024 * 1024);
+                ctx.security.mem_budget_policy = Some(Box::new(policy));
+                let io_obj = if to_file {
+                    s::IoObject {
+                        io_id: 1,
+                        direction: s::IoDirection::Out,
+                        io: s::IoEnum::Filename(out_path.to_string_lossy().into_owned()),
+                    }
+                } else {
+                    s::IoObject {
+                        io_id: 1,
+                        direction: s::IoDirection::Out,
+                        io: s::IoEnum::OutputBuffer,
+                    }
+                };
+                let req = s::Build001 {
+                    builder_config: None,
+                    io: vec![io_obj],
+                    framewise: s::Framewise::Steps(vec![
+                        s::Node::CreateCanvas {
+                            w: 96,
+                            h: 80,
+                            format: s::PixelFormat::Bgra32,
+                            color: s::Color::Srgb(s::ColorSrgb::Hex("33669980".to_owned())),
+                        },
+                        s::Node::Encode {
+                            io_id: 1,
+                            preset: s::EncoderPreset::Libpng {
+                                depth: Some(s::PngBitDepth::Png24),
+                                matte: Some(s::Color::Srgb(s::ColorSrgb::Hex(
+                                    "FFFFFFFF".to_owned(),
+                                ))),
+                                zlib_compression: zlib,
+                            },
+                        },
+                    ]),
+                };
+                let (resp, res) = ctx.message("v1/build", &serde_json::to_vec(&req).unwrap());
+                assert!(res.is_ok() && resp.status_code == 200, "{tag}: {:?}", resp);
+                if to_file {
+                    drop(ctx);
+                    let bytes = std::fs::read(&out_path).unwrap();
+                    let _ = std::fs::remove_file(&out_path);
+                    bytes
+                } else {
+                    ctx.take_output_buffer(1).unwrap()
+                }
+            };
+
+            let mem_bytes = run(false);
+            let file_bytes = run(true);
+            assert_eq!(
+                file_bytes, mem_bytes,
+                "{tag}: direct WriteFile streaming PNG must match WriteVec byte-for-byte"
+            );
+            let px = decode_first_pixel_rgba(&file_bytes);
+            assert!(px.0 > 180 && px.1 > 190 && px.2 > 200 && px.3 == 255, "{tag}: {px:?}");
+        }
+    }
+
+    #[test]
+    fn opaque_bgra32_skips_matte_via_compaction_prescan() {
+        let magenta = s::Color::Srgb(s::ColorSrgb::Hex("FF00FFFF".to_owned()));
+        let presets = [
+            (
+                "native_jpeg",
+                s::EncoderPreset::LibjpegTurbo {
+                    quality: Some(85),
+                    progressive: Some(false),
+                    optimize_huffman_coding: Some(true),
+                    matte: Some(magenta.clone()),
+                },
+            ),
+            (
+                "mozjpeg_rs",
+                s::EncoderPreset::Mozjpeg {
+                    quality: Some(85),
+                    progressive: Some(false),
+                    matte: Some(magenta),
+                },
+            ),
+        ];
+        for (label, preset) in presets {
+            let run = |fmt: s::PixelFormat| -> Vec<u8> {
+                let mut ctx = Context::create().unwrap();
+                ctx.add_output_buffer(1).unwrap();
+                ctx.execute_1(s::Execute001 {
+                    graph_recording: Some(s::Build001GraphRecording::off()),
+                    security: None,
+                    job_options: None,
+                    framewise: s::Framewise::Steps(vec![
+                        s::Node::CreateCanvas {
+                            w: 48,
+                            h: 32,
+                            format: fmt,
+                            color: s::Color::Srgb(s::ColorSrgb::Hex("224466FF".to_owned())),
+                        },
+                        s::Node::Encode { io_id: 1, preset: preset.clone() },
+                    ]),
+                })
+                .unwrap();
+                ctx.take_output_buffer(1).unwrap()
+            };
+            let bgra_bytes = run(s::PixelFormat::Bgra32);
+            let bgr_bytes = run(s::PixelFormat::Bgr32);
+            assert_eq!(
+                bgra_bytes, bgr_bytes,
+                "{label}: all-opaque Bgra32 must skip matte and match Bgr32 byte-for-byte"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "manual 12 MP wall-time microbenchmark (run with --release --ignored --nocapture)"]
+    fn bench_12mp_uncompressed_png_vs_bmp() {
+        use crate::graphics::bitmaps::{Bitmap, BitmapCompositing, PixelLayout};
+        use std::time::Instant;
+
+        let (w, h) = (4000u32, 3000u32);
+        let home = std::env::var_os("HOME").expect("HOME set");
+        let tmp_dir = std::path::PathBuf::from(home).join("tmp");
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let pid = std::process::id();
+
+        let make_ctx_and_bitmap = |alpha_meaningful: bool, px: [u8; 4]| {
+            let ctx = Context::create().unwrap();
+            let mut bmp = Bitmap::create_u8(
+                w,
+                h,
+                PixelLayout::RGBA,
+                alpha_meaningful,
+                BitmapCompositing::ReplaceSelf,
+            )
+            .unwrap();
+            {
+                let (bytes, stride) = bmp.as_strided_mut();
+                for y in 0..h as usize {
+                    let row = &mut bytes[y * stride..y * stride + (w as usize) * 4];
+                    for dst in row.as_chunks_mut::<4>().0 {
+                        *dst = px;
+                    }
+                }
+            }
+            let key = ctx.borrow_bitmaps_mut().unwrap().insert_bitmap(bmp);
+            (ctx, key)
+        };
+
+        fn time_case(label: &str, mut f: impl FnMut() -> usize) {
+            let _ = f(); // warmup
+            let mut times_ms = Vec::with_capacity(5);
+            let mut out_len = 0usize;
+            for _ in 0..5 {
+                let t0 = Instant::now();
+                out_len = f();
+                times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            times_ms.sort_by(|a, b| a.total_cmp(b));
+            eprintln!(
+                "{label:<46} min={:6.2}ms  med={:6.2}ms  size={:>10} B",
+                times_ms[0], times_ms[2], out_len
+            );
+        }
+
+        let preset_dummy =
+            s::EncoderPreset::Libpng { depth: None, matte: None, zlib_compression: None };
+        let white = s::Color::Srgb(s::ColorSrgb::Hex("FFFFFFFF".to_owned()));
+
+        // 1. Opaque color 12 MP: BMP vs uncompressed PNG24 (mem & file) vs Fast PNG (file)
+        let (ctx_col, key_col) = make_ctx_and_bitmap(false, [0x33, 0x66, 0x99, 0xFF]);
+        let file_bmp = tmp_dir.join(format!("bench_12mp_{pid}.bmp"));
+        let file_png = tmp_dir.join(format!("bench_12mp_{pid}.png"));
+
+        time_case("opaque_color_12mp_bmp_mem", || {
+            let io = IoProxy::create_output_buffer(&ctx_col, 1).unwrap();
+            let mut enc = ZenEncoder::create_bmp(&ctx_col, io, None).unwrap();
+            enc.write_frame(&ctx_col, &preset_dummy, key_col, &[]).unwrap();
+            let io = Box::new(enc).into_io().unwrap();
+            io.into_output_vec().unwrap().len()
+        });
+        time_case("opaque_color_12mp_bmp_file", || {
+            let io = IoProxy::write_file(&ctx_col, file_bmp.clone(), 1).unwrap();
+            let mut enc = ZenEncoder::create_bmp(&ctx_col, io, None).unwrap();
+            enc.write_frame(&ctx_col, &preset_dummy, key_col, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_bmp).unwrap().len() as usize
+        });
+        time_case("opaque_color_12mp_png24_z0_mem", || {
+            let io = IoProxy::create_output_buffer(&ctx_col, 1).unwrap();
+            let mut enc = ZenEncoder::create_png_with_options(
+                &ctx_col,
+                io,
+                Some(s::PngBitDepth::Png24),
+                Some(0),
+                None,
+                None,
+            )
+            .unwrap();
+            enc.write_frame(&ctx_col, &preset_dummy, key_col, &[]).unwrap();
+            let io = Box::new(enc).into_io().unwrap();
+            io.into_output_vec().unwrap().len()
+        });
+        time_case("opaque_color_12mp_png24_z0_file", || {
+            let io = IoProxy::write_file(&ctx_col, file_png.clone(), 1).unwrap();
+            let mut enc = ZenEncoder::create_png_with_options(
+                &ctx_col,
+                io,
+                Some(s::PngBitDepth::Png24),
+                Some(0),
+                None,
+                None,
+            )
+            .unwrap();
+            enc.write_frame(&ctx_col, &preset_dummy, key_col, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_png).unwrap().len() as usize
+        });
+        time_case("opaque_color_12mp_png_fast_stream_file", || {
+            let io = IoProxy::write_file(&ctx_col, file_png.clone(), 1).unwrap();
+            let mut enc =
+                ZenEncoder::create_png_with_options(&ctx_col, io, None, None, None, None).unwrap();
+            enc.write_frame(&ctx_col, &preset_dummy, key_col, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_png).unwrap().len() as usize
+        });
+        drop(ctx_col);
+
+        // 2. Opaque gray 12 MP: uncompressed GRAY8 PNG (auto via CompactionReport)
+        let (ctx_gray, key_gray) = make_ctx_and_bitmap(false, [0x80, 0x80, 0x80, 0xFF]);
+        time_case("opaque_gray_12mp_png_auto_z0_file", || {
+            let io = IoProxy::write_file(&ctx_gray, file_png.clone(), 1).unwrap();
+            let mut enc =
+                ZenEncoder::create_png_with_options(&ctx_gray, io, None, Some(0), None, None)
+                    .unwrap();
+            enc.write_frame(&ctx_gray, &preset_dummy, key_gray, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_png).unwrap().len() as usize
+        });
+        drop(ctx_gray);
+
+        // 3. Transparent 12 MP + white matte: z0 PNG, Fast PNG, zenjpeg q85
+        let (ctx_alpha, key_alpha) = make_ctx_and_bitmap(true, [0x33, 0x66, 0x99, 0x80]);
+        time_case("alpha_matte_12mp_png24_z0_file", || {
+            let io = IoProxy::write_file(&ctx_alpha, file_png.clone(), 1).unwrap();
+            let mut enc = ZenEncoder::create_png_with_options(
+                &ctx_alpha,
+                io,
+                Some(s::PngBitDepth::Png24),
+                Some(0),
+                None,
+                Some(white.clone()),
+            )
+            .unwrap();
+            enc.write_frame(&ctx_alpha, &preset_dummy, key_alpha, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_png).unwrap().len() as usize
+        });
+        time_case("alpha_matte_12mp_png24_fast_stream_file", || {
+            let io = IoProxy::write_file(&ctx_alpha, file_png.clone(), 1).unwrap();
+            let mut enc = ZenEncoder::create_png_with_options(
+                &ctx_alpha,
+                io,
+                Some(s::PngBitDepth::Png24),
+                None,
+                None,
+                Some(white.clone()),
+            )
+            .unwrap();
+            enc.write_frame(&ctx_alpha, &preset_dummy, key_alpha, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_png).unwrap().len() as usize
+        });
+        time_case("alpha_matte_12mp_zenjpeg_q85_file", || {
+            let io = IoProxy::write_file(&ctx_alpha, file_png.clone(), 1).unwrap();
+            let mut enc = ZenEncoder::create_jpeg_libjpeg_turbo_style(
+                &ctx_alpha,
+                io,
+                Some(85),
+                None,
+                None,
+                Some(white.clone()),
+            )
+            .unwrap();
+            enc.write_frame(&ctx_alpha, &preset_dummy, key_alpha, &[]).unwrap();
+            let _ = Box::new(enc).into_io().unwrap();
+            std::fs::metadata(&file_png).unwrap().len() as usize
+        });
+        drop(ctx_alpha);
+        let _ = std::fs::remove_file(&file_bmp);
+        let _ = std::fs::remove_file(&file_png);
     }
 }
