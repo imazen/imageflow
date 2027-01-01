@@ -77,3 +77,27 @@ Or just ignore color profile errors.
     }
 }
 ```
+
+### HDR CICP Tone Mapping
+
+HDR inputs tagged with CICP PQ (transfer 16) or HLG (transfer 18) — including 16-bit `cICP` PNG, 10-bit PQ AVIF, and Rec.2100 PQ/HLG JXL — are automatically decoded at native high precision and tone-mapped to SDR sRGB via ITU-R BT.2446A and OKLch soft gamut compression. Pass `"discard_color_profile"` to bypass tone mapping.
+
+### Opt-in Neural JPEG Artifact Restoration (`restore_jpeg`)
+
+Requires the default-on `zensr` feature and respects `ExecutionSecurity.allow_jpeg_restoration`. No-op on non-JPEG inputs. Accepted values: `"off"` (default), `"fast"` (realtime ×1 restoration with DCT consistency projection), and `"smart"` (learned pixel + coefficient smart routing).
+
+```json
+{
+    "decode": {
+      "io_id": 0,
+      "commands": [
+        { "restore_jpeg": "fast" }
+      ]
+    }
+}
+```
+
+### Orientation & Animation Frame Selection
+
+* `"ignore_exif_orientation"` — disable automatic EXIF/container orientation correction during decode.
+* `{ "select_frame": 2 }` — decode a specific 0-based frame from an animated input.

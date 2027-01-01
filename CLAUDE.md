@@ -1,5 +1,14 @@
 # Imageflow Project Instructions
 
+## Workspace Features & Architecture (Pure safe-Rust / ABI 3.3)
+
+- `imageflow_core` is unconditionally `#![forbid(unsafe_code)]` with zero C/C++ codec dependencies (`zen-codecs`: `zenjpeg`, `mozjpeg-rs`, `zenpng`+`zenquant`, `zenwebp`, `zengif`, `zenavif`, `zenjxl`, `zenbitmaps`).
+- Default features across `imageflow_core`, `imageflow`, `imageflow_abi`, and `imageflow_tool`: `zen-codecs`, `smart-crop` (`zensally 0.2` + `zensally-micro 0.2`, Pure safe-Rust, zero `tract`), and `zensr` (`zensr 0.1` `upscale-x4` + `zenjpeg` `fast-restoration` / `smart-restoration`).
+- Optional features: `moxcms` (alternative CMS backend alongside default `lcms`), `forbid-unsafe` (Pure safe-Rust across every non-FFI workspace crate), `schema-export`, `json-schema`, `mimalloc`, `process-testing`.
+- HDR PQ/HLG inputs (CICP transfer 16/18) decode at native U16/F32 precision and tone-map to `RGBA8_SRGB` via `zenpixels-convert/bt2446a` (`PixelPlan`, `PeakSource::Measured`, OKLch soft gamut compression).
+- Whenever `imageflow_types/src/**/*.rs` or `imageflow_core/src/json/**/*.rs` change, regenerate `openapi_schema_v1.json` + `.hash` with:
+  `cargo test -p imageflow_core --features schema-export,json-schema --lib hash_files_relevant_to_schema_and_compare`
+
 ## SIMD & Dispatch Crates
 
 `multiversion` is allowed in this project for autovectorization dispatch on scalar loops (e.g., `scaling.rs`). Prefer the defaults provided by `multiversed` for new code — use `multiversion` only where `multiversed` doesn't fit.

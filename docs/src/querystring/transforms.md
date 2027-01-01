@@ -25,6 +25,18 @@ view (it is clamped to the image, never padded). `c.gravity` overrides `anchor`.
 `w=300&h=300&mode=crop&c.gravity=80,20` keeps the upper-right area of a landscape photo.
 * `c=x1,y1,x2,y2` crops the source image using percentages (equivalent to `crop=` with 
 `cropxunits=100&cropyunits=100`).
+* `c.focus` enables content-aware smart cropping (requires the default-on `smart-crop` feature and both `w` and `h` to establish target aspect ratio; compatible with ImageResizer `CropAround`/`Faces` URLs):
+    * `c.focus=auto` — fuses visual saliency, person segmentation, and face/landmark detection.
+    * `c.focus=faces` — prioritizes detected faces with eye/chin margin protection, falling back to `auto` if no faces are found.
+    * `c.focus=saliency` — uses lightweight general visual saliency (faster than `auto`).
+    * `c.focus=x,y` — sets a percentage focal point (alias for `c.gravity=x,y`).
+    * `c.focus=x1,y1,x2,y2[,...]` — one or more manual focus rectangles in percentage coordinates (`0..100`, up to 128 rects), solved directly without neural inference.
+* `c.salientareas=x1,y1,x2,y2,weight[,...]` specifies weighted manual salient rectangles in percentage coordinates (`weight >= 0`), or accepts keywords (`auto`, `faces`, `saliency`).
+* `c.zoom=true|false` controls smart-crop tightness: `false` (default) uses minimal content removal; `true` zooms tightly around the primary subject or focus region.
+* `c.finalmode=crop|pad|max|stretch` sets the post-smart-crop fit mode (defaults to `crop` when `mode` is omitted).
+* `up.filter` selects the resampling filter when upscaling (`scale=both` or `scale=up`), including `up.filter=sr` (aliases: `superres`, `zensr`) for Pure safe-Rust neural ×4 super-resolution (requires the default-on `zensr` feature; input capped by `max_sr_input_megapixels`, default `2.0` MP).
+* `down.filter` selects the resampling filter when downscaling (`sr` is not valid for downscaling).
+* `jpeg.restore=off|fast|smart` enables opt-in Pure safe-Rust neural JPEG artifact restoration during decode (default `off`; no-op on non-JPEG inputs; requires the default-on `zensr` feature).
 * `sflip` flips the source image in the `x`, `y`, or `xy` dimensions. 
 * `flip` flips the result image in the `x`, `y`, or `xy` dimensions. 
 * `srotate` rotates the source image `90`, `180`, or `270` degrees. 
