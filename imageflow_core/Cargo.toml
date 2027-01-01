@@ -50,6 +50,8 @@ imageflow_types = { path = "../imageflow_types", version = "*", default-features
 imageflow_helpers = { path = "../imageflow_helpers", version = "*" }
 imageflow_riapi = { path = "../imageflow_riapi", version = "*" }
 zenresize = { version = "0.5.0", git = "https://github.com/imazen/zenresize.git", rev = "2313c95c2d9a899f8068789f598079f08d6053df", features = ["std"] }
+linear-srgb = { version = "0.7.1", default-features = false, features = ["std", "iec"] }
+zenblend = { version = "0.2.0", git = "https://github.com/imazen/zenblend.git", rev = "5ba566411eae23fb1ebc0960abce84ee71870dd1" }
 whereat = "0.1.5"
 
 evalchroma = { version = "1", optional = true }
@@ -84,7 +86,6 @@ imageflow_http_helpers = { path = "../imageflow_http_helpers", version = "*" }
 criterion = "0.8"
 include_dir = { version = "0.7.4", features = ["glob"] }
 rayon = "1"
-colorutils-rs = "0.8"
 zensim-regress = "0.3.2"
 zensim = "0.2.7"
 fast-ssim2 = "0.10.1"

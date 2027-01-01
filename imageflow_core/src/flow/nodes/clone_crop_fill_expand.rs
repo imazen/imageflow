@@ -1,5 +1,5 @@
 use super::internal_prelude::*;
-use crate::graphics::{bitmaps::BitmapCompositing, color};
+use crate::graphics::bitmaps::BitmapCompositing;
 
 pub static COPY_RECT: CopyRectNodeDef = CopyRectNodeDef {};
 pub static FILL_RECT: FillRectNodeDef = FillRectNodeDef {};

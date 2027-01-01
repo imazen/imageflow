@@ -213,7 +213,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_003
 tolerance off-by-one
-= edgy-fire-8777be6fb7:xxh3  x86_64-avx512  @ff289211  human-verified (png 1964B enc:b489d5d29c28c42f)
+x edgy-fire-8777be6fb7:xxh3  x86_64-avx512  @ff289211  superseded
+= icy-ox-6181c40460:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1981B enc:2f2516bc2ce8af31)
 
 ## graph_random l4_rand_dag_005
 tolerance off-by-one
@@ -241,11 +242,13 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_011
 tolerance off-by-one
-= modal-snail-66c5b64237:xxh3  x86_64-avx512  @ff289211  human-verified (png 1130B enc:eba515d6ac2432bb)
+x modal-snail-66c5b64237:xxh3  x86_64-avx512  @ff289211  superseded
+= sheer-bass-0fca293f82:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1128B enc:bcee0b26484ba09c)
 
 ## graph_random l4_rand_dag_013#100
 tolerance off-by-one
-= slow-viper-11804a15e8:xxh3  x86_64-avx512  @ff289211  human-verified (png 717B enc:2ab2d3eb06920749)
+x slow-viper-11804a15e8:xxh3  x86_64-avx512  @ff289211  superseded
+= few-snake-afc68ea30e:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 708B enc:2b8910bf28cf3704)
 
 ## graph_random l4_rand_dag_013#101
 tolerance off-by-one
@@ -326,7 +329,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_035
 tolerance off-by-one
-= royal-bow-1df3409f34:xxh3  x86_64-avx512  @ff289211  human-verified (png 2452B enc:dbd88b27656678d3)
+x royal-bow-1df3409f34:xxh3  x86_64-avx512  @ff289211  superseded
+= fixed-lily-33ef88feca:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 2478B enc:ca824b63a86bf513)
 
 ## graph_random l4_rand_dag_037
 tolerance off-by-one
@@ -350,7 +354,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_042#100
 tolerance off-by-one
-= lunar-fish-2e8eaa9407:xxh3  x86_64-avx512  @ff289211  human-verified (png 850B enc:5fd094f023f4c562)
+x lunar-fish-2e8eaa9407:xxh3  x86_64-avx512  @ff289211  superseded
+= loud-cave-be6693ad68:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 845B enc:855df36248961b74)
 
 ## graph_random l4_rand_dag_042#101
 tolerance off-by-one
@@ -382,7 +387,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_051
 tolerance off-by-one
-= oily-dew-a3de6bdb5c:xxh3  x86_64-avx512  @ff289211  human-verified (png 1281B enc:619659d39512fbd9)
+x oily-dew-a3de6bdb5c:xxh3  x86_64-avx512  @ff289211  superseded
+= last-gull-87604dbf2a:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1281B enc:d1c00b53af7a82f1)
 
 ## graph_random l4_rand_dag_053
 tolerance off-by-one
@@ -427,8 +433,9 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_063
 tolerance off-by-one
-= quiet-dove-578120db8d:xxh3  x86_64-avx512  @ff289211  human-verified (png 879B enc:b27d991399909c92)
-~ noble-kelp-70bcee29ff:xxh3  x86_64-sse2  @ff289211  auto-accepted (off-by-one) vs quiet-dove-578120db8d:xxh3 (vis:1 max_ch:[0, 1, 1, 0] zs:98.09)
+x quiet-dove-578120db8d:xxh3  x86_64-avx512  @ff289211  superseded
+= rapid-brick-9f577679ec:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 871B enc:9f0edb5eda2b7282)
+~ glad-duck-9983e2cd8e:xxh3  x86_64-sse2  @1d08deb4  auto-accepted (off-by-one) vs rapid-brick-9f577679ec:xxh3 (vis:1 max_ch:[0, 1, 1, 0] zs:98.09)
 
 ## graph_random l4_rand_dag_065
 tolerance off-by-one
@@ -478,7 +485,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_078
 tolerance off-by-one
-= high-forge-5410637818:xxh3  x86_64-avx512  @ff289211  human-verified (png 663B enc:1c4c9305cb515440)
+x high-forge-5410637818:xxh3  x86_64-avx512  @ff289211  superseded
+= edgy-sloth-44cc9c1d89:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 659B enc:2697950459242268)
 
 ## graph_random l4_rand_dag_079
 tolerance off-by-one
@@ -494,11 +502,13 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_083#100
 tolerance off-by-one
-= civil-buck-68649ae6dc:xxh3  x86_64-avx512  @ff289211  human-verified (png 1798B enc:96a20282bebe2c7c)
+x civil-buck-68649ae6dc:xxh3  x86_64-avx512  @ff289211  superseded
+= early-wolf-4a8b189179:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1798B enc:f7183ca68f8d2a80)
 
 ## graph_random l4_rand_dag_083#101
 tolerance off-by-one
-= fit-mare-988ef1a255:xxh3  x86_64-avx512  @ff289211  human-verified (png 344B enc:035f3f27577d02ca)
+x fit-mare-988ef1a255:xxh3  x86_64-avx512  @ff289211  superseded
+= great-clam-aaac24d650:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 348B enc:299a569b7bc23a0e)
 
 ## graph_random l4_rand_dag_085
 tolerance off-by-one
@@ -644,7 +654,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_129
 tolerance off-by-one
-= rare-gate-c28463e934:xxh3  x86_64-avx512  @ff289211  human-verified (png 1643B enc:72fc7436fbc3f741)
+x rare-gate-c28463e934:xxh3  x86_64-avx512  @ff289211  superseded
+= small-slate-da374465ea:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1631B enc:842298e4fe56e7ac)
 
 ## graph_random l4_rand_dag_130
 tolerance off-by-one
@@ -690,7 +701,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_141#100
 tolerance off-by-one
-= solid-yew-12e9409bc5:xxh3  x86_64-avx512  @ff289211  human-verified (png 665B enc:35f4dbb5abc0b73d)
+x solid-yew-12e9409bc5:xxh3  x86_64-avx512  @ff289211  superseded
+= big-jay-40c0c9b14d:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 673B enc:3c42fc001c5b3b60)
 
 ## graph_random l4_rand_dag_141#101
 tolerance off-by-one
@@ -715,7 +727,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_146
 tolerance off-by-one
-= rare-mast-cfb5bd4556:xxh3  x86_64-avx512  @ff289211  human-verified (png 1228B enc:a2d74db81c6831ee)
+x rare-mast-cfb5bd4556:xxh3  x86_64-avx512  @ff289211  superseded
+= mixed-bass-5bd9cdc940:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1219B enc:f4a3b41383e1c28b)
 
 ## graph_random l4_rand_dag_147
 tolerance off-by-one
@@ -752,7 +765,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_158
 tolerance off-by-one
-= stark-bass-b315bd0d4d:xxh3  x86_64-avx512  @ff289211  human-verified (png 1314B enc:60b7640b5b1c3547)
+x stark-bass-b315bd0d4d:xxh3  x86_64-avx512  @ff289211  superseded
+= oral-deer-f1c40eb333:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1296B enc:3b96b93dca9ea6e3)
 
 ## graph_random l4_rand_dag_159
 tolerance off-by-one
@@ -760,8 +774,9 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_161
 tolerance off-by-one
-= ionic-spire-8e36e52091:xxh3  x86_64-avx512  @ff289211  human-verified (png 2574B enc:a000d234c100fe17)
-~ gold-shell-4ea8d841fb:xxh3  x86_64-sse2  @ff289211  auto-accepted (off-by-one) vs ionic-spire-8e36e52091:xxh3 (vis:1 max_ch:[0, 1, 1, 0] zs:99.08)
+x ionic-spire-8e36e52091:xxh3  x86_64-avx512  @ff289211  superseded
+= south-ember-798e661f18:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 2560B enc:16b2d86cd5e9e819)
+~ steep-mesa-3ad93cbe7c:xxh3  x86_64-sse2  @1d08deb4  auto-accepted (off-by-one) vs south-ember-798e661f18:xxh3 (vis:1 max_ch:[0, 1, 1, 0] zs:99.07)
 
 ## graph_random l4_rand_dag_162
 tolerance off-by-one
@@ -769,11 +784,13 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_163
 tolerance off-by-one
-= own-zone-b0381065c3:xxh3  x86_64-avx512  @ff289211  human-verified (png 1065B enc:5300d4d0c02e498a)
+x own-zone-b0381065c3:xxh3  x86_64-avx512  @ff289211  superseded
+= lofty-cod-482ae78751:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1065B enc:eaa9bd18833cf83e)
 
 ## graph_random l4_rand_dag_165
 tolerance off-by-one
-= ruby-mace-7ffd973bdb:xxh3  x86_64-avx512  @ff289211  human-verified (png 1161B enc:f32621f5163d05ad)
+x ruby-mace-7ffd973bdb:xxh3  x86_64-avx512  @ff289211  superseded
+= elfin-dune-4c681ac5f8:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1149B enc:b25eb2f16ee9afb3)
 
 ## graph_random l4_rand_dag_166
 tolerance off-by-one
@@ -789,7 +806,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_170
 tolerance off-by-one
-= meek-bird-e5b51f7084:xxh3  x86_64-avx512  @ff289211  human-verified (png 423B enc:6682765d0345a036)
+x meek-bird-e5b51f7084:xxh3  x86_64-avx512  @ff289211  superseded
+= fancy-lime-a17f1c67bc:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 422B enc:54b91e768360ad39)
 
 ## graph_random l4_rand_dag_171
 tolerance off-by-one
@@ -837,7 +855,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_183
 tolerance off-by-one
-= dizzy-bow-64b086e5b6:xxh3  x86_64-avx512  @ff289211  human-verified (png 1163B enc:f90b4e678ef00b84)
+x dizzy-bow-64b086e5b6:xxh3  x86_64-avx512  @ff289211  superseded
+= local-deer-d368db8fe6:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 1162B enc:4a633460d9ada87e)
 
 ## graph_random l4_rand_dag_185
 tolerance off-by-one
@@ -889,7 +908,8 @@ tolerance off-by-one
 
 ## graph_random l4_rand_dag_198
 tolerance off-by-one
-= long-edge-a3d1e3e347:xxh3  x86_64-avx512  @ff289211  human-verified (png 563B enc:52355b90bcb3a55f)
+x long-edge-a3d1e3e347:xxh3  x86_64-avx512  @ff289211  superseded
+= firm-storm-4724649565:xxh3  x86_64-avx512  @1d08deb4  human-verified (png 562B enc:b12f84c4ed68a530)
 
 ## graph_random l4_rand_dag_199
 tolerance off-by-one

@@ -1,6 +1,5 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use imageflow_core::graphics::bitmaps::*;
-use imageflow_core::graphics::color::WorkingFloatspace;
 use imageflow_core::graphics::scaling::ScaleAndRenderParams;
 use imageflow_types::*;
 use std::time::Duration;
@@ -121,7 +120,7 @@ fn benchmark_flip_h(ctx: &mut Criterion) {
 
 fn benchmark_scale_2d(ctx: &mut Criterion) {
     let fmts = [PixelLayout::RGBA];
-    let float_spaces = [WorkingFloatspace::LinearRGB, WorkingFloatspace::StandardRGB];
+    let float_spaces = [ScalingFloatspace::Linear, ScalingFloatspace::Srgb];
     for &float_space in float_spaces.iter() {
         for &fmt in fmts.iter() {
             for w in (500u32..4000u32).step_by(2400) {
@@ -256,14 +255,8 @@ fn benchmark_downscaling(ctx: &mut Criterion) {
         });
     }
 }
-// Micro-benchmarks for optimization targets
+// Micro-benchmarks for sRGB <-> linear transfer via `linear-srgb`
 fn benchmark_color_conversion(ctx: &mut Criterion) {
-    use imageflow_core::graphics::color::{ColorContext, WorkingFloatspace};
-
-    let cc_linear = ColorContext::new(WorkingFloatspace::LinearRGB, 0.0);
-    let cc_srgb = ColorContext::new(WorkingFloatspace::StandardRGB, 0.0);
-
-    // Test data: 1000x1000 pixels worth of color values
     let pixel_count = 1000 * 1000;
     let u8_values: Vec<u8> = (0..pixel_count).map(|i| (i % 256) as u8).collect();
     let f32_values: Vec<f32> = (0..pixel_count).map(|i| (i % 256) as f32 / 255.0).collect();
@@ -271,45 +264,21 @@ fn benchmark_color_conversion(ctx: &mut Criterion) {
     let mut group = ctx.benchmark_group("color_conversion");
     group.throughput(criterion::Throughput::Elements(pixel_count as u64));
 
-    // sRGB u8 -> linear f32 (uses LUT)
-    group.bench_function("srgb_to_floatspace_linear", |b| {
+    group.bench_function("srgb_u8_to_linear", |b| {
         b.iter(|| {
             let mut sum = 0.0f32;
             for &v in &u8_values {
-                sum += cc_linear.srgb_to_floatspace(v);
+                sum += linear_srgb::default::srgb_u8_to_linear(v);
             }
             std::hint::black_box(sum)
         })
     });
 
-    // sRGB u8 -> sRGB f32 (no conversion, uses LUT)
-    group.bench_function("srgb_to_floatspace_srgb", |b| {
-        b.iter(|| {
-            let mut sum = 0.0f32;
-            for &v in &u8_values {
-                sum += cc_srgb.srgb_to_floatspace(v);
-            }
-            std::hint::black_box(sum)
-        })
-    });
-
-    // linear f32 -> sRGB u8 (uses fastpow - HOT PATH)
-    group.bench_function("floatspace_to_srgb_linear", |b| {
+    group.bench_function("linear_to_srgb_u8", |b| {
         b.iter(|| {
             let mut sum = 0u32;
             for &v in &f32_values {
-                sum += cc_linear.floatspace_to_srgb(v) as u32;
-            }
-            std::hint::black_box(sum)
-        })
-    });
-
-    // sRGB f32 -> sRGB u8 (no gamma, just scale)
-    group.bench_function("floatspace_to_srgb_srgb", |b| {
-        b.iter(|| {
-            let mut sum = 0u32;
-            for &v in &f32_values {
-                sum += cc_srgb.floatspace_to_srgb(v) as u32;
+                sum += linear_srgb::default::linear_to_srgb_u8(v) as u32;
             }
             std::hint::black_box(sum)
         })
@@ -363,7 +332,7 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
             h: dst_h,
             sharpen_percent_goal: 0.0,
             interpolation_filter: imageflow_types::Filter::Robidoux,
-            scale_in_colorspace: WorkingFloatspace::LinearRGB,
+            scale_in_colorspace: ScalingFloatspace::Linear,
             orientation: zenpixels::Orientation::Identity,
         };
 

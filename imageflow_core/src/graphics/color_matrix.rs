@@ -2,6 +2,11 @@ use rgb::RGBA8;
 
 use crate::graphics::prelude::*;
 
+#[inline]
+fn uchar_clamp_ff(v: f32) -> u8 {
+    v.clamp(0.0, 255.0).round() as u8
+}
+
 pub fn bitmap_rgba32_apply_color_matrix(
     bitmap: &mut Bitmap,
     m: &[[f32; 5]; 5],

@@ -1,6 +1,6 @@
 use crate::graphics::bitmaps::BitmapCompositing;
-use crate::graphics::color::{self, ColorContext, WorkingFloatspace};
 use crate::graphics::prelude::*;
+use imageflow_types::ScalingFloatspace;
 use zenpixels::{Orientation, PixelRect, PixelView, PixelViewMut};
 use zenresize::{
     AlphaMode, ChannelOrder, ColorSpace, Filter as ZenFilter, PixelFormat, ResizeConfig,
@@ -15,7 +15,7 @@ pub struct ScaleAndRenderParams {
     pub h: u32,
     pub sharpen_percent_goal: f32,
     pub interpolation_filter: imageflow_types::Filter,
-    pub scale_in_colorspace: WorkingFloatspace,
+    pub scale_in_colorspace: ScalingFloatspace,
     pub orientation: Orientation,
 }
 
@@ -46,7 +46,7 @@ pub fn scale_and_render(
 
     let alpha_meaningful = input.alpha_meaningful();
     let canvas_alpha_meaningful = canvas.alpha_meaningful();
-    let linear = info.scale_in_colorspace == WorkingFloatspace::LinearRGB;
+    let linear = info.scale_in_colorspace == ScalingFloatspace::Linear;
     let zen_filter = map_filter(info.interpolation_filter);
 
     let input_view = input.as_pixel_view();
@@ -241,8 +241,6 @@ fn resize_and_composite(
         stream = stream.with_orientation(info.orientation);
     }
 
-    let cc = ColorContext::new(info.scale_in_colorspace, 0f32);
-
     let mut out_y = 0u32;
 
     for y in 0..input.height() {
@@ -252,7 +250,7 @@ fn resize_and_composite(
         while let Some(f32_row) = stream.next_output_row_f32() {
             let canvas_row = canvas.row_mut(out_y);
             composite_f32_over_srgb_u8(
-                &cc,
+                linear,
                 f32_row,
                 canvas_row,
                 alpha_meaningful,
@@ -268,7 +266,7 @@ fn resize_and_composite(
             .ok_or_else(|| nerror!(ErrorKind::InvalidState, "finish promised rows but got none"))?;
         let canvas_row = canvas.row_mut(out_y);
         composite_f32_over_srgb_u8(
-            &cc,
+            linear,
             f32_row,
             canvas_row,
             alpha_meaningful,
@@ -322,56 +320,119 @@ fn drain_resize_u8<B: zenresize::Background>(
     Ok(())
 }
 
-/// Composite a linear f32 row (RGBA order, straight alpha) over a sRGB u8 canvas row.
+/// Composite a float row (RGBA order, straight alpha, linear or sRGB) over an sRGB u8 canvas row
+/// using `linear-srgb` + `zenblend` on stack-only 64-pixel tiles.
 ///
 /// When the source has no meaningful alpha its pixels replace the canvas. When the canvas has
 /// none it is opaque, whatever value its unused alpha byte holds.
 fn composite_f32_over_srgb_u8(
-    cc: &ColorContext,
+    linear: bool,
     src: &[f32],
     canvas: &mut [u8],
     src_alpha_meaningful: bool,
     canvas_alpha_meaningful: bool,
 ) {
-    let dest_alpha_coeff = if canvas_alpha_meaningful { 1.0f32 / 255.0f32 } else { 0.0f32 };
-    let dest_alpha_offset = if canvas_alpha_meaningful { 0.0f32 } else { 1.0f32 };
+    const TILE_PX: usize = 64;
+    let len = src.len().min(canvas.len()) & !3;
+    let src = &src[..len];
+    let canvas = &mut canvas[..len];
 
-    for (src_px, canvas_px) in src.as_chunks::<4>().0.iter().zip(canvas.as_chunks_mut::<4>().0) {
-        if !src_alpha_meaningful {
-            canvas_px[0] = cc.floatspace_to_srgb(src_px[0]);
-            canvas_px[1] = cc.floatspace_to_srgb(src_px[1]);
-            canvas_px[2] = cc.floatspace_to_srgb(src_px[2]);
-            canvas_px[3] = 255;
-            continue;
-        }
-        let src_a = src_px[3];
-        let [src_r, src_g, src_b] = [src_px[0] * src_a, src_px[1] * src_a, src_px[2] * src_a];
-        if src_a > 0.994f32 {
-            canvas_px[0] = cc.floatspace_to_srgb(src_r);
-            canvas_px[1] = cc.floatspace_to_srgb(src_g);
-            canvas_px[2] = cc.floatspace_to_srgb(src_b);
-            canvas_px[3] = 255;
+    if !src_alpha_meaningful {
+        if linear {
+            let mut tile = [0.0f32; TILE_PX * 4];
+            for (s_chunk, c_chunk) in src.chunks(TILE_PX * 4).zip(canvas.chunks_mut(TILE_PX * 4)) {
+                let n = s_chunk.len();
+                let buf = &mut tile[..n];
+                buf.copy_from_slice(s_chunk);
+                linear_srgb::default::linear_to_srgb_rgba_slice(buf);
+                for (f_px, c_px) in
+                    buf.as_chunks::<4>().0.iter().zip(c_chunk.as_chunks_mut::<4>().0)
+                {
+                    c_px[0] = (f_px[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    c_px[1] = (f_px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    c_px[2] = (f_px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    c_px[3] = 255;
+                }
+            }
         } else {
-            let dest_a = canvas_px[3];
-            let dest_coeff =
-                (1.0f32 - src_a) * (dest_alpha_coeff * dest_a as i32 as f32 + dest_alpha_offset);
-            let final_alpha = src_a + dest_coeff;
-            canvas_px[0] = cc.floatspace_to_srgb(
-                (src_r + dest_coeff * cc.srgb_to_floatspace(canvas_px[0])) / final_alpha,
-            );
-            canvas_px[1] = cc.floatspace_to_srgb(
-                (src_g + dest_coeff * cc.srgb_to_floatspace(canvas_px[1])) / final_alpha,
-            );
-            canvas_px[2] = cc.floatspace_to_srgb(
-                (src_b + dest_coeff * cc.srgb_to_floatspace(canvas_px[2])) / final_alpha,
-            );
-            canvas_px[3] = uchar_clamp_ff(final_alpha * 255_f32);
+            for (s_px, c_px) in src.as_chunks::<4>().0.iter().zip(canvas.as_chunks_mut::<4>().0) {
+                c_px[0] = (s_px[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                c_px[1] = (s_px[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                c_px[2] = (s_px[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                c_px[3] = 255;
+            }
+        }
+        return;
+    }
+
+    const UNPREMUL_THRESH: f32 = 1.0 / 1024.0;
+    let mut fg_tile = [0.0f32; TILE_PX * 4];
+    let mut bg_tile = [0.0f32; TILE_PX * 4];
+    for (s_chunk, c_chunk) in src.chunks(TILE_PX * 4).zip(canvas.chunks_mut(TILE_PX * 4)) {
+        let n = s_chunk.len();
+        let fg = &mut fg_tile[..n];
+        let bg = &mut bg_tile[..n];
+
+        for (s_px, f_px) in s_chunk.as_chunks::<4>().0.iter().zip(fg.as_chunks_mut::<4>().0) {
+            let raw_a = s_px[3];
+            if raw_a > UNPREMUL_THRESH {
+                f_px[0] = s_px[0] * raw_a;
+                f_px[1] = s_px[1] * raw_a;
+                f_px[2] = s_px[2] * raw_a;
+                f_px[3] = raw_a.min(1.0);
+            } else if raw_a > 0.0 {
+                // zenresize skips unpremultiplication at or below 1/1024, so s_px[0..3]
+                // is already premultiplied; clamp negative ringing on sub-LSB alpha.
+                f_px[0] = s_px[0].max(0.0);
+                f_px[1] = s_px[1].max(0.0);
+                f_px[2] = s_px[2].max(0.0);
+                f_px[3] = raw_a;
+            } else {
+                *f_px = [0.0; 4];
+            }
+        }
+
+        if linear {
+            if canvas_alpha_meaningful {
+                linear_srgb::default::srgb_u8_to_linear_premultiply_rgba_slice(c_chunk, bg);
+            } else {
+                linear_srgb::default::srgb_u8_to_linear_rgba_slice(c_chunk, bg);
+                for b_px in bg.as_chunks_mut::<4>().0 {
+                    b_px[3] = 1.0;
+                }
+            }
+            zenblend::blend_row(fg, bg, zenblend::BlendMode::SrcOver);
+            linear_srgb::default::unpremultiply_linear_to_srgb_rgba_slice(fg);
+            for (f_px, c_px) in fg.as_chunks::<4>().0.iter().zip(c_chunk.as_chunks_mut::<4>().0) {
+                c_px[0] = (f_px[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                c_px[1] = (f_px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                c_px[2] = (f_px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                c_px[3] = (f_px[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
+        } else {
+            const INV_255: f32 = 1.0 / 255.0;
+            for (c_px, b_px) in c_chunk.as_chunks::<4>().0.iter().zip(bg.as_chunks_mut::<4>().0) {
+                let a = if canvas_alpha_meaningful { f32::from(c_px[3]) * INV_255 } else { 1.0 };
+                b_px[0] = f32::from(c_px[0]) * INV_255 * a;
+                b_px[1] = f32::from(c_px[1]) * INV_255 * a;
+                b_px[2] = f32::from(c_px[2]) * INV_255 * a;
+                b_px[3] = a;
+            }
+            zenblend::blend_row(fg, bg, zenblend::BlendMode::SrcOver);
+            for (f_px, c_px) in fg.as_chunks::<4>().0.iter().zip(c_chunk.as_chunks_mut::<4>().0) {
+                let a = f_px[3].clamp(0.0, 1.0);
+                if a <= UNPREMUL_THRESH {
+                    *c_px = [0, 0, 0, 0];
+                } else {
+                    let inv_a = 1.0 / a;
+                    c_px[0] = ((f_px[0] * inv_a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    c_px[1] = ((f_px[1] * inv_a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    c_px[2] = ((f_px[2] * inv_a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    c_px[3] = (a * 255.0).round() as u8;
+                }
+            }
         }
     }
-}
-
-fn uchar_clamp_ff(clr: f32) -> u8 {
-    color::uchar_clamp_ff(clr)
 }
 
 /// Build the PixelFormat for RGBA u8 sRGB with the right alpha mode.
@@ -454,7 +515,7 @@ mod composite_tests {
             h: SIZE,
             sharpen_percent_goal: 0.0,
             interpolation_filter: imageflow_types::Filter::Robidoux,
-            scale_in_colorspace: WorkingFloatspace::LinearRGB,
+            scale_in_colorspace: ScalingFloatspace::Linear,
             orientation: Orientation::Identity,
         };
         scale_and_render(&source, &mut canvas, BitmapCompositing::BlendWithSelf, &params).unwrap();
@@ -464,11 +525,10 @@ mod composite_tests {
 
     /// Blend a source channel over a canvas channel in linear light, returning sRGB.
     fn expected_over_opaque(source: u8, source_alpha: u8, canvas: u8) -> u8 {
-        let cc = ColorContext::new(WorkingFloatspace::LinearRGB, 0f32);
         let alpha = source_alpha as f32 / 255.0;
-        cc.floatspace_to_srgb(
-            cc.srgb_to_floatspace(source) * alpha + cc.srgb_to_floatspace(canvas) * (1.0 - alpha),
-        )
+        let lin = linear_srgb::default::srgb_u8_to_linear(source) * alpha
+            + linear_srgb::default::srgb_u8_to_linear(canvas) * (1.0 - alpha);
+        (linear_srgb::default::linear_to_srgb(lin).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
     }
 
     fn assert_close(actual: [u8; 4], expected: [u8; 4]) {
@@ -501,6 +561,22 @@ mod composite_tests {
     #[test]
     fn source_without_meaningful_alpha_replaces_the_canvas() {
         assert_close(composite(([10, 20, 30, 0], false), (WHITE, true)), [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn negative_ringing_alpha_does_not_corrupt_canvas_or_erase_low_alpha() {
+        let src = [-0.15f32, -0.15, -0.15, -0.15, -0.02, -0.02, -0.02, -0.02];
+        let mut canvas = [32u8, 48, 80, 255, 255, 40, 10, 1];
+        composite_f32_over_srgb_u8(true, &src, &mut canvas, true, true);
+        assert_eq!(canvas, [32, 48, 80, 255, 255, 40, 10, 1]);
+    }
+
+    #[test]
+    fn near_opaque_alpha_254_is_not_snapped_to_255() {
+        let src = [0.5f32, 0.5, 0.5, 254.0 / 255.0];
+        let mut canvas = [0u8, 0, 0, 0];
+        composite_f32_over_srgb_u8(true, &src, &mut canvas, true, true);
+        assert_eq!(canvas[3], 254);
     }
 
     #[test]
@@ -579,7 +655,7 @@ mod composite_tests {
                     h: dst_h,
                     sharpen_percent_goal: 0.0,
                     interpolation_filter: imageflow_types::Filter::Robidoux,
-                    scale_in_colorspace: WorkingFloatspace::LinearRGB,
+                    scale_in_colorspace: ScalingFloatspace::Linear,
                     orientation: Orientation::Identity,
                 };
                 let fused_params = ScaleAndRenderParams { orientation: orient, ..ref_params };

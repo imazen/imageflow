@@ -608,17 +608,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
-name = "colorutils-rs"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69abc9a8ed011e2b7946769f460b9e76e8b659ece9ef4001b9d8bba3489f796d"
-dependencies = [
- "erydanos",
- "half",
- "num-traits",
-]
-
-[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -832,15 +821,6 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "erydanos"
-version = "0.2.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cbdc4987ed8e9ece64845393c2d53596b3a4ccbfb3948d799d58f6450e89fb1"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -1370,7 +1350,6 @@ dependencies = [
  "archmage",
  "base64 0.23.1",
  "bytemuck",
- "colorutils-rs",
  "criterion",
  "daggy",
  "enough",
@@ -1384,6 +1363,7 @@ dependencies = [
  "imageflow_types",
  "imgref",
  "include_dir",
+ "linear-srgb 0.7.1",
  "mozjpeg-rs",
  "petgraph",
  "rayon",
@@ -1400,6 +1380,7 @@ dependencies = [
  "zenavif",
  "zenbench",
  "zenbitmaps",
+ "zenblend",
  "zencodec",
  "zenflate",
  "zengif",

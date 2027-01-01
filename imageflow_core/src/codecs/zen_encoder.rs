@@ -559,20 +559,9 @@ const ENCODE_STREAM_STRIP_ROWS: usize = 32;
 /// while imageflow pre-scans opacity and grayscale via `CompactionReport`.
 const PNG_STREAMING_PIXEL_THRESHOLD: u64 = 1_048_576;
 
-/// Exact IEC 61966-2-1 sRGB u8 → linear f32 transfer for matte colors.
-#[inline]
-fn srgb_u8_to_linear(v: u8) -> f32 {
-    let s = f32::from(v) / 255.0;
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 /// Convert an opaque `imageflow_types::Color` matte to `(linear_color, is_grayscale)`.
 /// Returns `Ok(None)` for semi-transparent mattes (`alpha < 255`), which retain output alpha
-/// and use `blend::apply_matte_rgba_bytes` instead.
+/// and use `bitmaps::apply_matte_rgba_bytes` instead.
 fn opaque_matte_to_zenpixels_color(
     matte: &imageflow_types::Color,
 ) -> Result<Option<(zenpixels::Color, bool)>> {
@@ -583,7 +572,11 @@ fn opaque_matte_to_zenpixels_color(
     let is_gray = rgba.r == rgba.g && rgba.g == rgba.b;
     Ok(Some((
         zenpixels::Color::linear(
-            [srgb_u8_to_linear(rgba.r), srgb_u8_to_linear(rgba.g), srgb_u8_to_linear(rgba.b)],
+            [
+                linear_srgb::iec::srgb_to_linear(f32::from(rgba.r) / 255.0),
+                linear_srgb::iec::srgb_to_linear(f32::from(rgba.g) / 255.0),
+                linear_srgb::iec::srgb_to_linear(f32::from(rgba.b) / 255.0),
+            ],
             zenpixels::Primaries::Bt709,
         ),
         is_gray,
@@ -1200,7 +1193,7 @@ fn prepare_encoder_pixels<'a>(
     let mut owned = copy_packed_4bpp(src, w_usize, h_usize, src_stride)?;
     let stride = w_usize * 4;
     if apply_matte_now {
-        crate::graphics::blend::apply_matte_rgba_bytes(&mut owned, matte.unwrap().clone())
+        crate::graphics::bitmaps::apply_matte_rgba_bytes(&mut owned, matte.unwrap().clone())
             .map_err(|e| e.at(here!()))?;
     }
     if force_rgb24 {
@@ -1347,7 +1340,7 @@ impl Encoder for ZenEncoder {
             let private_matted: Option<Vec<u8>> = if needs_matte_copy && stream_matte_plan.is_none()
             {
                 let mut owned = copy_packed_4bpp(src_slice, w, h, src_stride)?;
-                crate::graphics::blend::apply_matte_rgba_bytes(&mut owned, matte_color.clone())
+                crate::graphics::bitmaps::apply_matte_rgba_bytes(&mut owned, matte_color.clone())
                     .map_err(|e| e.at(here!()))?;
                 Some(owned)
             } else {
@@ -2931,7 +2924,7 @@ mod regression_tests {
         assert_eq!(rgb_fmt, zenpixels::PixelFormat::RGB8_SRGB);
         // Exact IEC linear-sRGB blend via zpc matches legacy 16K LUT within <=1 LSB.
         let mut expected = vec![200u8, 100, 0, 128];
-        crate::graphics::blend::apply_matte_rgba_bytes(&mut expected, white).unwrap();
+        crate::graphics::bitmaps::apply_matte_rgba_bytes(&mut expected, white).unwrap();
         for ch in 0..3 {
             assert!(
                 rgb[ch].abs_diff(expected[ch]) <= 1,
@@ -3091,7 +3084,11 @@ mod regression_tests {
     #[test]
     fn evalchroma_matted_streaming_matches_materialized_evalchroma() {
         let matte = zenpixels::Color::linear(
-            [srgb_u8_to_linear(240), srgb_u8_to_linear(220), srgb_u8_to_linear(180)],
+            [
+                linear_srgb::iec::srgb_to_linear(240.0 / 255.0),
+                linear_srgb::iec::srgb_to_linear(220.0 / 255.0),
+                linear_srgb::iec::srgb_to_linear(180.0 / 255.0),
+            ],
             zenpixels::Primaries::Bt709,
         );
         let plan = build_encode_row_plan(
