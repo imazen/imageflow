@@ -27,228 +27,215 @@ use url::Url;
 /// (`c.focus`); fixed-arity fields still enforce their exact length (2 or 4).
 const MAX_RIAPI_LIST_VALUES: usize = 512;
 
-macro_attr! {
+macro_rules! riapi_enum {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $(
+                $(#[$vmeta:meta])*
+                $variant:ident
+            ),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+        pub enum $name {
+            $(
+                $(#[$vmeta])*
+                $variant,
+            )+
+        }
 
+        impl $name {
+            pub const VARIANTS: &'static [Self] = &[$(Self::$variant),+];
+            pub const VARIANT_NAMES: &'static [&'static str] = &[$(stringify!($variant)),+];
 
-#[derive(Debug,Copy, Clone,PartialEq,
-IterVariants!(SharpenWhenVariants), IterVariantNames!(SharpenWhenNames))]
-pub enum SharpenWhen {
-    Downscaling,
-    SizeDiffers,
-    Always
+            pub fn iter_variants() -> std::iter::Copied<std::slice::Iter<'static, Self>> {
+                Self::VARIANTS.iter().copied()
+            }
+
+            pub fn iter_variant_names() -> std::iter::Copied<std::slice::Iter<'static, &'static str>> {
+                Self::VARIANT_NAMES.iter().copied()
+            }
+        }
+    };
 }
 
+riapi_enum! {
+    pub enum SharpenWhen {
+        Downscaling,
+        SizeDiffers,
+        Always,
+    }
 }
 
-macro_attr! {
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(FlipStringsVariants), IterVariantNames!(FlipStringsNames))]
-pub enum FlipStrings{
-    None,
-    H,
-    X,
-    V,
-    Y,
-    Both,
-    XY
+riapi_enum! {
+    pub enum FlipStrings {
+        None,
+        H,
+        X,
+        V,
+        Y,
+        Both,
+        XY,
+    }
 }
 
+riapi_enum! {
+    pub enum OutputFormatStrings {
+        Jpg,
+        Jpe,
+        Jif,
+        Jfif,
+        Jfi,
+        Exif,
+        Jpeg,
+        Png,
+        Gif,
+        Webp,
+        Avif,
+        Jxl,
+        Jpegxl,
+        Auto,
+        Keep,
+    }
 }
 
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(OutputFormatStringsVariants), IterVariantNames!(OutputFormatStringsNames))]
-pub enum OutputFormatStrings {
-    Jpg,
-    Jpe,
-    Jif,
-    Jfif,
-    Jfi,
-    Exif,
-    Jpeg,
-    Png,
-    Gif,
-    Webp,
-    Avif,
-    Jxl,
-    Jpegxl,
-    Auto,
-    Keep,
-}
+riapi_enum! {
+    pub enum ScaleModeStrings {
+        Down,
+        DownscaleOnly,
+        Up,
+        UpscaleOnly,
+        Both,
+        Canvas,
+        UpscaleCanvas,
+    }
 }
 
-macro_attr! {
+riapi_enum! {
+    /// How to resolve aspect ratio differences between the requested size and the original image's size.
+    pub enum FitModeStrings {
+        /// Fit mode will be determined by other settings, such as &amp;carve=true, &amp;stretch=fill, and &amp;crop=auto. If none are specified and width/height are specified , &amp;mode=pad will be used. If maxwidth/maxheight are used, &amp;mode=max will be used.
+        None,
 
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(ScaleModeStringsVariants), IterVariantNames!(ScaleModeStringsNames))]
-pub enum ScaleModeStrings{
-    Down,
-    DownscaleOnly,
-    Up,
-    UpscaleOnly,
-    Both,
-    Canvas,
-    UpscaleCanvas
-}
-}
-
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(FitModeVariants), IterVariantNames!(FitModeNames))]
-/// How to resolve aspect ratio differences between the requested size and the original image's size.
-pub enum FitModeStrings {
-    /// Fit mode will be determined by other settings, such as &amp;carve=true, &amp;stretch=fill, and &amp;crop=auto. If none are specified and width/height are specified , &amp;mode=pad will be used. If maxwidth/maxheight are used, &amp;mode=max will be used.
-    None,
-
-    /// Width and height are considered maximum values. The resulting image may be smaller to maintain its aspect ratio. The image may also be smaller if the source image is smaller
-    Max,
-    /// Width and height are considered exact values - padding is used if there is an aspect ratio difference. Use &amp;anchor to override the MiddleCenter default.
-    Pad,
-    /// Width and height are considered exact values - cropping is used if there is an aspect ratio difference. Use &amp;anchor to override the MiddleCenter default.
-    Crop,
-    /// Width and height are considered exact values - seam carving is used if there is an aspect ratio difference. Requires the SeamCarving plugin to be installed, otherwise behaves like 'pad'.
-    Carve,
-    /// Width and height are considered exact values - if there is an aspect ratio difference, the image is stretched.
-    Stretch,
-    AspectCrop
-}
+        /// Width and height are considered maximum values. The resulting image may be smaller to maintain its aspect ratio. The image may also be smaller if the source image is smaller
+        Max,
+        /// Width and height are considered exact values - padding is used if there is an aspect ratio difference. Use &amp;anchor to override the MiddleCenter default.
+        Pad,
+        /// Width and height are considered exact values - cropping is used if there is an aspect ratio difference. Use &amp;anchor to override the MiddleCenter default.
+        Crop,
+        /// Width and height are considered exact values - seam carving is used if there is an aspect ratio difference. Requires the SeamCarving plugin to be installed, otherwise behaves like 'pad'.
+        Carve,
+        /// Width and height are considered exact values - if there is an aspect ratio difference, the image is stretched.
+        Stretch,
+        AspectCrop,
+    }
 }
 
-macro_attr! {
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(QualityProfileVariants), IterVariantNames!(QualityProfileNames))]
-pub enum QualityProfileStrings {
+riapi_enum! {
+    pub enum QualityProfileStrings {
         Lowest,
-    Low,
+        Low,
         Med,
-    Medium, //med
-    Good,
-    High,
-    Highest,
-    Lossless,
-}
-}
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(ServerCacheModeVariants), IterVariantNames!(ServerCacheModeNames))]
-/// When to disk cache the image
-pub enum ServerCacheMode {
-    /// Request no disk caching of the resulting image.
-    No,
-    /// Request that the resulting image always be disk cached on the server, even if no modifications are made.
-    Always,
-    /// Default caching behavior. Modified images are disk cached, unmodified images are not.
-    Default
-
-}}
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(ProcessWhenVariants), IterVariantNames!(ProcessWhenNames))]
-/// When to process and re-encode the file.
-pub enum ProcessWhen {
-    /// Request no processing of the image or file (generally used with cache=always).
-    /// The file contents will be used as-is.
-    No,
-    /// Require the file or image to be processed. Will cause non-image files to fail with an ImageCorruptedException.
-    Always,
-    /// Default. Only files with both a supported image extension and resizing settings specified in the querystring will be processed.
-    Default
+        Medium, //med
+        Good,
+        High,
+        Highest,
+        Lossless,
+    }
 }
 
-
-}
-macro_attr! {
-
-
-#[allow(non_camel_case_types)]
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(FilterVariants), IterVariantNames!(FilterNames))]
-pub enum FilterStrings {
-    Robidoux,
-    Robidoux_Fast,
-    RobidouxFast,
-    Robidoux_Sharp,
-    RobidouxSharp,
-    Ginseng,
-    GinsengSharp,
-    Ginseng_Sharp,
-    Lanczos,
-    LanczosSharp,
-    Lanczos_Sharp,
-    Lanczos2,
-    Lanczos_2,
-    Lanczos2Sharp,
-    Lanczos_2_Sharp,
-    Cubic,
-    CubicSharp,
-    Cubic_Sharp,
-    CatmullRom,
-    Catmull_Rom,
-    Mitchell,
-    CubicBSpline,
-    Cubic_B_Spline,
-    Hermite,
-    Jinc,
-    Triangle,
-    Linear,
-    Box,
-    Fastest,
-    NCubic,
-    N_Cubic,
-    NCubicSharp,
-    N_Cubic_Sharp,
-}
+riapi_enum! {
+    /// When to disk cache the image
+    pub enum ServerCacheMode {
+        /// Request no disk caching of the resulting image.
+        No,
+        /// Request that the resulting image always be disk cached on the server, even if no modifications are made.
+        Always,
+        /// Default caching behavior. Modified images are disk cached, unmodified images are not.
+        Default,
+    }
 }
 
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(HistogramThresholdAlgorithmVariants), IterVariantNames!(HistogramThresholdAlgorithmNames))]
-
-pub enum HistogramThresholdAlgorithm {
-    Simple,
-    Area,
-    True,
-    Gimp
+riapi_enum! {
+    /// When to process and re-encode the file.
+    pub enum ProcessWhen {
+        /// Request no processing of the image or file (generally used with cache=always).
+        /// The file contents will be used as-is.
+        No,
+        /// Require the file or image to be processed. Will cause non-image files to fail with an ImageCorruptedException.
+        Always,
+        /// Default. Only files with both a supported image extension and resizing settings specified in the querystring will be processed.
+        Default,
+    }
 }
 
-
+riapi_enum! {
+    #[allow(non_camel_case_types)]
+    pub enum FilterStrings {
+        Robidoux,
+        Robidoux_Fast,
+        RobidouxFast,
+        Robidoux_Sharp,
+        RobidouxSharp,
+        Ginseng,
+        GinsengSharp,
+        Ginseng_Sharp,
+        Lanczos,
+        LanczosSharp,
+        Lanczos_Sharp,
+        Lanczos2,
+        Lanczos_2,
+        Lanczos2Sharp,
+        Lanczos_2_Sharp,
+        Cubic,
+        CubicSharp,
+        Cubic_Sharp,
+        CatmullRom,
+        Catmull_Rom,
+        Mitchell,
+        CubicBSpline,
+        Cubic_B_Spline,
+        Hermite,
+        Jinc,
+        Triangle,
+        Linear,
+        Box,
+        Fastest,
+        NCubic,
+        N_Cubic,
+        NCubicSharp,
+        N_Cubic_Sharp,
+    }
 }
 
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(GrayscaleAlgorithmVariants), IterVariantNames!(GrayscaleAlgorithmNames))]
-
-pub enum GrayscaleAlgorithm {
-    Ntsc,
-    True,
-    Y,
-    Ry,
-    Flat,
-    Bt709
+riapi_enum! {
+    pub enum HistogramThresholdAlgorithm {
+        Simple,
+        Area,
+        True,
+        Gimp,
+    }
 }
 
-
+riapi_enum! {
+    pub enum GrayscaleAlgorithm {
+        Ntsc,
+        True,
+        Y,
+        Ry,
+        Flat,
+        Bt709,
+    }
 }
 
-macro_attr! {
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq,
-IterVariants!(ScalingColorspaceVariants), IterVariantNames!(ScalingColorspaceNames))]
-
-pub enum ScalingColorspace {
-    Srgb,
-    Linear,
-    Gamma
-}
-
-
+riapi_enum! {
+    pub enum ScalingColorspace {
+        Srgb,
+        Linear,
+        Gamma,
+    }
 }
 #[rustfmt::skip]
 pub static IR4_KEYS: [&str;102] = [
