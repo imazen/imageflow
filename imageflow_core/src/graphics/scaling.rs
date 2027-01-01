@@ -473,6 +473,8 @@ fn map_filter(f: imageflow_types::Filter) -> ZenFilter {
         Filter::Fastest => ZenFilter::Fastest,
         Filter::NCubic => ZenFilter::NCubic,
         Filter::NCubicSharp => ZenFilter::NCubicSharp,
+        // SuperRes is intercepted in `scale_render.rs` before calling `map_filter`.
+        Filter::SuperRes => ZenFilter::Ginseng,
     }
 }
 

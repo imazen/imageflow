@@ -1833,6 +1833,19 @@
             "enum": [
               "ignore_exif_orientation"
             ]
+          },
+          {
+            "type": "object",
+            "description": "Opt-in neural JPEG artifact restoration during decode (no-op on non-JPEG inputs).",
+            "required": [
+              "restore_jpeg"
+            ],
+            "properties": {
+              "restore_jpeg": {
+                "$ref": "#/components/schemas/JpegRestorationMode",
+                "description": "Opt-in neural JPEG artifact restoration during decode (no-op on non-JPEG inputs)."
+              }
+            }
           }
         ]
       },
@@ -2545,6 +2558,13 @@
             ],
             "description": "Whether `IoEnum::Filename` (filesystem reads/writes from JSON) is permitted.\n\n`IoEnum::Filename` opens any path the imageflow process can read or\nwrite — there is no path-traversal protection by design. Denied by\ndefault (`Some(false)`) in `sane_defaults()` so server frontends\naccepting untrusted JSON cannot accidentally expose arbitrary file\nreads or writes. Trusted CLI callers (such as `imageflow_tool`) opt in\nexplicitly on the `Context` via `Context::set_allow_io_filename(true)`.\n\nJSON jobs may narrow `Some(true)` to `Some(false)`, but can never\nwiden a denied context back to `Some(true)`."
           },
+          "allow_jpeg_restoration": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether neural JPEG artifact restoration (`DecoderCommand::RestoreJpeg`,\nRIAPI `jpeg.restore=fast|smart`) is permitted.\n\nAllowed by default (`None`). Set to `Some(false)` to deny restoration\nrequests (strictly monotonic: an inline job policy can narrow to\n`Some(false)` but can never widen a denied context back to `Some(true)`)."
+          },
           "allow_smart_crop": {
             "type": [
               "boolean",
@@ -2609,6 +2629,14 @@
             "description": "Maximum bytes for a JSON API payload before deserialization.\nDefault: 64 MB. Set to `None` to disable.",
             "minimum": 0
           },
+          "max_sr_input_megapixels": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Maximum input image megapixels permitted for neural super-resolution\n(`Filter::SuperRes` / `up.filter=sr`). Defaults to `2.0` MP in\n`sane_defaults()`. Set to `Some(0.0)` to disable neural super-resolution."
+          },
           "max_threads": {
             "type": [
               "integer",
@@ -2665,7 +2693,8 @@
           "box",
           "fastest",
           "n_cubic",
-          "n_cubic_sharp"
+          "n_cubic_sharp",
+          "sr"
         ]
       },
       "FocusRegion": {
@@ -3233,6 +3262,15 @@
             "format": "int64"
           }
         }
+      },
+      "JpegRestorationMode": {
+        "type": "string",
+        "description": "Neural JPEG artifact restoration mode (`DecoderCommand::RestoreJpeg` /\nRIAPI `jpeg.restore=off|fast|smart`).",
+        "enum": [
+          "off",
+          "fast",
+          "smart"
+        ]
       },
       "JsonAnswer_BuildV1Response": {
         "type": "object",

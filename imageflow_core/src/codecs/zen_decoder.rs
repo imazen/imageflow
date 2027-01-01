@@ -172,6 +172,8 @@ pub struct ZenDecoder {
     has_more: Option<bool>,
     // Target frame index for SelectFrame command
     target_frame: Option<u32>,
+    // Opt-in neural JPEG artifact restoration mode (`DecoderCommand::RestoreJpeg`)
+    jpeg_restoration: Option<s::JpegRestorationMode>,
 }
 
 /// Map imageflow `ExecutionSecurity` decode caps → zencodec `ResourceLimits`
@@ -342,6 +344,7 @@ impl ZenDecoder {
             format,
             has_more: None,
             target_frame: None,
+            jpeg_restoration: None,
         }
     }
 
@@ -421,6 +424,53 @@ impl ZenDecoder {
         match self.format {
             ZenFormat::Gif => ErrorKind::GifDecodingError,
             _ => ErrorKind::ImageDecodingError,
+        }
+    }
+
+    /// Apply opt-in neural JPEG restoration configured via `DecoderCommand::RestoreJpeg`.
+    /// No-op for non-JPEG formats or `JpegRestorationMode::Off`.
+    fn apply_jpeg_restoration(&mut self, c: &Context) -> Result<()> {
+        let Some(mode) = self.jpeg_restoration else {
+            return Ok(());
+        };
+        if matches!(mode, s::JpegRestorationMode::Off) || self.format != ZenFormat::Jpeg {
+            return Ok(());
+        }
+        if c.current_security().allow_jpeg_restoration == Some(false) {
+            return Err(nerror!(
+                ErrorKind::InvalidOperation,
+                "JPEG artifact restoration is disabled by ExecutionSecurity.allow_jpeg_restoration"
+            )
+            .with_reason("jpeg_restoration_denied"));
+        }
+        #[cfg(not(all(feature = "zen-codecs", feature = "zensr")))]
+        {
+            let _ = mode;
+            return Err(nerror!(
+                ErrorKind::CodecDisabledError,
+                "JPEG artifact restoration requires the 'zensr' and 'zen-codecs' features"
+            )
+            .with_reason("feature_disabled"));
+        }
+        #[cfg(all(feature = "zen-codecs", feature = "zensr"))]
+        {
+            let restoration = match mode {
+                s::JpegRestorationMode::Fast => zenjpeg::decoder::Restoration::fast(),
+                s::JpegRestorationMode::Smart => zenjpeg::decoder::Restoration::smart(),
+                s::JpegRestorationMode::Off => unreachable!(),
+                other => {
+                    return Err(nerror!(
+                        ErrorKind::InvalidArgument,
+                        "Unsupported JpegRestorationMode: {:?}",
+                        other
+                    ));
+                }
+            };
+            let config = zenjpeg::JpegDecoderConfig::new()
+                .with_cmyk_handling(zenjpeg::CmykHandling::Passthrough)
+                .with_restoration(restoration);
+            self.config = Box::new(config);
+            Ok(())
         }
     }
 
@@ -1063,6 +1113,9 @@ impl Decoder for ZenDecoder {
             s::DecoderCommand::SelectFrame(frame) => {
                 self.target_frame = Some(frame.max(0) as u32);
             }
+            s::DecoderCommand::RestoreJpeg(mode) => {
+                self.jpeg_restoration = Some(mode);
+            }
             _ => {}
         }
         Ok(())
@@ -1070,6 +1123,7 @@ impl Decoder for ZenDecoder {
 
     fn read_frame(&mut self, c: &Context) -> Result<BitmapKey> {
         return_if_cancelled!(c);
+        self.apply_jpeg_restoration(c)?;
         self.ensure_data_available(c)?;
         self.ensure_info_probed(c)?;
 

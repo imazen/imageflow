@@ -27,9 +27,10 @@ doc = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["zen-codecs", "smart-crop"]
+default = ["zen-codecs", "smart-crop", "zensr"]
 zen-codecs = ["imageflow_core/zen-codecs"]
 smart-crop = ["imageflow_core/smart-crop"]
+zensr = ["imageflow_core/zensr"]
 forbid-unsafe = [
     "imageflow_core/forbid-unsafe",
     "imageflow_types/forbid-unsafe",

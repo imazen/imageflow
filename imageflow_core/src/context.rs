@@ -112,6 +112,18 @@ fn intersect_security(
              smart cropping is denied"
         ));
     }
+    if lower.allow_jpeg_restoration == Some(true) && upper.allow_jpeg_restoration == Some(false) {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Job security policy cannot enable allow_jpeg_restoration on a Context where \
+             JPEG restoration is denied"
+        ));
+    }
+    let max_sr_input_megapixels = intersect_opt_min_f32(
+        upper.max_sr_input_megapixels,
+        lower.max_sr_input_megapixels,
+        "max_sr_input_megapixels",
+    )?;
     if lower.max_threads == Some(0) {
         return Err(nerror!(
             ErrorKind::InvalidArgument,
@@ -125,6 +137,12 @@ fn intersect_security(
         (None, Some(true)) => unreachable!("rejected above"),
     };
     let allow_smart_crop = match (upper.allow_smart_crop, lower.allow_smart_crop) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (None, None) => None,
+    };
+    let allow_jpeg_restoration = match (upper.allow_jpeg_restoration, lower.allow_jpeg_restoration)
+    {
         (Some(false), _) | (_, Some(false)) => Some(false),
         (Some(true), _) | (_, Some(true)) => Some(true),
         (None, None) => None,
@@ -152,7 +170,38 @@ fn intersect_security(
     )?;
     out.allow_io_filename = allow_io_filename;
     out.allow_smart_crop = allow_smart_crop;
+    out.allow_jpeg_restoration = allow_jpeg_restoration;
+    out.max_sr_input_megapixels = max_sr_input_megapixels;
     Ok(out)
+}
+
+fn validate_non_negative_f32(val: Option<f32>, field_name: &'static str) -> Result<Option<f32>> {
+    if let Some(v) = val
+        && (!v.is_finite() || v < 0.0)
+    {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "{} must be finite and non-negative, got {}",
+            field_name,
+            v
+        ));
+    }
+    Ok(val)
+}
+
+fn intersect_opt_min_f32(
+    upper: Option<f32>,
+    lower: Option<f32>,
+    field_name: &'static str,
+) -> Result<Option<f32>> {
+    let u = validate_non_negative_f32(upper, field_name)?;
+    let l = validate_non_negative_f32(lower, field_name)?;
+    Ok(match (u, l) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    })
 }
 
 fn validate_frame_limit(
@@ -197,6 +246,17 @@ fn override_default_security(
              smart cropping is denied"
         ));
     }
+    if inline.allow_jpeg_restoration == Some(true) && defaults.allow_jpeg_restoration == Some(false)
+    {
+        return Err(nerror!(
+            ErrorKind::InvalidArgument,
+            "Job security policy cannot enable allow_jpeg_restoration on a Context where \
+             JPEG restoration is denied"
+        ));
+    }
+    let max_sr_input_megapixels =
+        validate_non_negative_f32(inline.max_sr_input_megapixels, "max_sr_input_megapixels")?
+            .or(defaults.max_sr_input_megapixels);
     if inline.max_threads == Some(0) {
         return Err(nerror!(
             ErrorKind::InvalidArgument,
@@ -214,6 +274,12 @@ fn override_default_security(
         (Some(true), _) | (_, Some(true)) => Some(true),
         (None, None) => None,
     };
+    let allow_jpeg_restoration =
+        match (defaults.allow_jpeg_restoration, inline.allow_jpeg_restoration) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (None, None) => None,
+        };
     let mut out = s::ExecutionSecurity::unspecified();
     out.max_decode_size = validate_frame_limit(inline.max_decode_size, "max_decode_size")?
         .or(defaults.max_decode_size);
@@ -235,6 +301,8 @@ fn override_default_security(
     )?;
     out.allow_io_filename = allow_io_filename;
     out.allow_smart_crop = allow_smart_crop;
+    out.allow_jpeg_restoration = allow_jpeg_restoration;
+    out.max_sr_input_megapixels = max_sr_input_megapixels;
     Ok(out)
 }
 
@@ -1081,6 +1149,14 @@ impl Context {
         if s.allow_smart_crop == Some(false) {
             self.security.allow_smart_crop = Some(false);
         }
+        if s.allow_jpeg_restoration == Some(false) {
+            self.security.allow_jpeg_restoration = Some(false);
+        }
+        if let Some(sr_mp) = s.max_sr_input_megapixels
+            && validate_non_negative_f32(Some(sr_mp), "max_sr_input_megapixels").is_ok()
+        {
+            self.security.max_sr_input_megapixels = Some(sr_mp);
+        }
     }
 
     pub fn configure_security(&mut self, s: s::ExecutionSecurity) {
@@ -1128,6 +1204,16 @@ impl Context {
             }
             if s.allow_smart_crop == Some(false) {
                 trusted.allow_smart_crop = Some(false);
+            }
+            if s.allow_jpeg_restoration == Some(false) {
+                trusted.allow_jpeg_restoration = Some(false);
+            }
+            if let Ok(merged) = intersect_opt_min_f32(
+                trusted.max_sr_input_megapixels,
+                s.max_sr_input_megapixels,
+                "max_sr_input_megapixels",
+            ) {
+                trusted.max_sr_input_megapixels = merged;
             }
         }
         self.apply_security_fields_to_default(s);

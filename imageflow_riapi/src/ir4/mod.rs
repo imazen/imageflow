@@ -106,6 +106,11 @@ impl Ir4Translate {
             if let Some(frame) = r.parsed.frame {
                 cmds.push(s::DecoderCommand::SelectFrame(frame));
             }
+            if let Some(mode @ (s::JpegRestorationMode::Fast | s::JpegRestorationMode::Smart)) =
+                r.parsed.jpeg_restore
+            {
+                cmds.push(s::DecoderCommand::RestoreJpeg(mode));
+            }
             if cmds.is_empty() {
                 None
             } else {
@@ -296,6 +301,11 @@ impl Ir4Expand {
         }
         if let Some(frame) = i.frame {
             vec.push(s::DecoderCommand::SelectFrame(frame));
+        }
+        if let Some(mode @ (s::JpegRestorationMode::Fast | s::JpegRestorationMode::Smart)) =
+            i.jpeg_restore
+        {
+            vec.push(s::DecoderCommand::RestoreJpeg(mode));
         }
 
         if vec.is_empty() {
