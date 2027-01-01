@@ -89,85 +89,41 @@ You also may find that `imageflow_tool` is quite fast enough for your needs.
 
 ### Crates within this project
 
-* imageflow_abi - The stable API of libimageflow/imageflow.dll.
-  Headers for libimageflow are located in `bindings/headers`
-* imageflow_tool - The command-line tool
-* c_components - A rust crate containing C source
-* c_components/tests - Tests for the C components
-* imageflow_types - Shared types used by most crates, with JSON serialization
-* imageflow_helpers - Common helper functions and utilities
-* imageflow_riapi - RIAPI and ImageResizer4 compatibility parsing/layout
-* imageflow_core - The main library and execution engine
+* `imageflow_abi` - The stable C ABI of `libimageflow`/`imageflow.dll` (ABI 3.3, backwards-compatible with 3.0–3.2).
+  Headers for `libimageflow` are located in `bindings/headers`.
+* `imageflow_tool` - The command-line tool (`imageflow_tool_lib` + `imageflow_tool` binary).
+* `imageflow` - Convenience crate aggregating the Rust API.
+* `imageflow_core` - The main Pure safe-Rust execution engine, graph optimizer, CMS/HDR pipeline, smart cropping, and neural super-resolution/restoration (`#![forbid(unsafe_code)]`).
+* `imageflow_types` - Shared JSON/OpenAPI types and security policy definitions.
+* `imageflow_helpers` - Common color parsing and utility helpers.
+* `imageflow_riapi` - RIAPI and ImageResizer 4 compatibility parsing/layout (zero proc-macro or git deps).
 
-# Building from Source without Docker
+### Key capabilities (ABI 3.3 / Pure safe-Rust)
 
-You'll need more than just Rust to compile Imageflow, as it has a couple C dependencies.
+* **Pure safe-Rust codec stack (zero C/C++ dependencies):** JPEG (`zenjpeg` + `mozjpeg-rs`), PNG (`zenpng` + `zenquant`), WebP (`zenwebp`), GIF (`zengif`), AVIF (`zenavif`), JPEG XL (`zenjxl`), and BMP (`zenbitmaps`). Build with `--no-default-features --features zen-codecs,smart-crop,zensr,forbid-unsafe` to keep `#![forbid(unsafe_code)]` active across every non-FFI workspace crate.
+* **HDR CICP tone mapping:** 10/12/16-bit and float PQ (CICP transfer 16) and HLG (transfer 18) inputs (PNG, AVIF, JXL) decode at native precision and tone-map to SDR sRGB via ITU-R BT.2446A and OKLch soft gamut compression (`zenpixels-convert`).
+* **Smart cropping (`smart-crop` feature, default on):** Pure safe-Rust saliency, person segmentation, YuNet face detection, and manual focus regions via `zensally` + `zensally-micro`, exposed through `Node::SmartCrop` and ImageResizer `CropAround`/`Faces` querystring keys (`c.focus`, `c.salientareas`, `c.zoom`, `c.finalmode`).
+* **Neural ×4 super-resolution & JPEG artifact restoration (`zensr` feature, default on):** Pure safe-Rust CPU ×4 super-resolution via `up.filter=sr` (`Filter::SuperRes`, gated by `max_sr_input_megapixels`, default 2.0 MP) and opt-in JPEG artifact removal via `jpeg.restore=fast|smart` (`DecoderCommand::RestoreJpeg`).
+* **Cargo features:** `zen-codecs` (default), `smart-crop` (default), `zensr` (default), `moxcms` (optional alternative pure-Rust CMS backend alongside default `lcms`), `forbid-unsafe`, `schema-export`, `json-schema`.
 
-1. **Install platform-specific prerequisites (find the right section below).**
-2. Clone and cd into this repository
-   E.g., `git clone git@github.com:imazen/imageflow.git && cd imageflow`)
+# Building from Source
 
-3. Run `cargo build --release --all`
-4. Look in `./target/release` for the binaries
+Imageflow compiles with a standard Rust toolchain — no C compiler, NASM, or external system image libraries are required for the Rust crates (`imageflow_core`, `imageflow_tool`, `imageflow`).
 
-If you are on Windows, only run build commands in the window created by `win_enter_env.bat`.
+1. Install [Rust](https://www.rust-lang.org/tools/install) (stable).
+2. Clone and enter this repository:
+   `git clone https://github.com/imazen/imageflow.git && cd imageflow`
+3. Run `cargo build --release --workspace`
+4. Find binaries in `./target/release`
 
-### Build using `cargo` directly, although this will place binaries in `./target/release` instead.
-    * `cargo test --all` to test Imageflow in debug (slooow) mode
-    * `cargo build --package imageflow_abi --release` to compile `libimageflow/imageflow.dll`
-    * `cargo build --package imageflow_tool --release` to compile `imageflow_tool(.exe)`
-    * `cargo build --all --release` to compile everything in release mode
-    * `cargo doc --no-deps --all --release` to generate documentation.
+### Useful `cargo` commands
 
+* `cargo test --workspace` — run the workspace test suite
+* `cargo build --package imageflow_abi --release` — compile `libimageflow`/`imageflow.dll`
+* `cargo build --package imageflow_tool --release` — compile `imageflow_tool(.exe)`
+* `cargo check -p imageflow_core --no-default-features --features zen-codecs,smart-crop,zensr,forbid-unsafe` — verify the Pure safe-Rust build
+* `cargo doc --no-deps --workspace --release` — generate Rust API docs
 
-## Linux Pre-requisites
-
-(tested on Ubuntu 20.04 and 22.04.)
-
-```bash
-#Install Rust by running
-curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain stable
-#Ensure build tools are installed (git, curl, wget, gcc, g++, nasm, pkg-config, openssl, ca-certificates)
-sudo apt-get install --no-install-recommends -y \
-  sudo build-essential nasm dh-autoreconf pkg-config ca-certificates \
-  git zip curl libpng-dev libssl-dev wget libc6-dbg  \
-  libcurl4-openssl-dev libelf-dev libdw-dev apt-transport-https
-```
-## Mac OS Pre-requisites
-
-1. Install [XCode Command-Line Tools](http://railsapps.github.io/xcode-command-line-tools.html) if you haven't already
-2. Install [Homebrew](https://brew.sh/) if you haven't already.
-3. Install nasm, pkg-config, and wget
-   `brew install nasm pkg-config wget`
-4. Install [Rust](https://www.rust-lang.org/en-US/install.html)
-
-
-## Windows WSL (Ubuntu) Pre-requisites
-
-1. Install Ubuntu from the Windows Store
-2. Run Ubuntu 22.04 and create your username/password
-3. `sudo apt-get update` to update available packages.
-4. Install Rust by running
-  `curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain stable`
-5. Ensure build tools are installed (git, curl, wget, gcc, g++, nasm, pkg-config, openssl, ca-certificates)
-    `sudo apt-get install git wget curl build-essential pkg-config libssl-dev libpng-dev nasm `
-6. (optional) To use a graphical text editor, you'll need to download imageflow to a "Windows" directory, then map it to a location in Ubuntu.
-   For example, if you cloned imageflow to Documents/imageflow, you would run:
-   `ln -s /mnt/c/Users/[YourWindowsUserName]/Documents/imageflow ~/win_imageflow`
-7. Close and re-open Ubuntu
-
-
-## Windows 10 Pre-requisites
-
-1. Install Visual Studio 2017 Build Tools ([separately](https://www.visualstudio.com/thank-you-downloading-visual-studio/?sku=BuildTools&rel=15) or as a VS component)
-2. Install [Git 64-bit](https://git-scm.com/download/win).
-3. `Run As Administrator` the [NASM 64-bit](https://www.nasm.us/pub/nasm/releasebuilds/2.14.02/win64/nasm-2.14.02-installer-x64.exe) installer - it will not prompt.
-4. Install [Rust 64-bit](https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe) if you want 64-bit Imageflow or [Rust 32-bit](https://static.rust-lang.org/rustup/dist/i686-pc-windows-msvc/rustup-init.exe) if you don't.
-Install toolchain `stable` as the default, and confirm adding it to `PATH`.
-5. Open the command line and switch to this repository's root directory
-5. Edit `ci/wintools/SETUP_PATH.bat` to ensure that rust/cargo, nasm, git, and Git/mingw64/bin are all in `%PATH%`.
-7. Run `win_enter_env.bat` to start a sub-shell (edit it if you want a 32-bit build)
-8. All build commands should be run in the sub-shell. Run `cmd.exe /c "ci\wintools\win_verify_tools.bat"` to check tools are present.
 
 ## How does one learn image processing for the web?
 

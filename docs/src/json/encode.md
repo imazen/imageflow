@@ -1,6 +1,6 @@
 # Encode Command
 
-When encoding, you'll need the `io_id` of the file you're encoding to, and a encoding preset. 
+When encoding, you'll need the `io_id` of the file you're encoding to, and an encoding preset. All legacy and modern presets are backed by Imageflow's Pure safe-Rust zen codecs (`zenjpeg`, `mozjpeg-rs`, `zenpng` + `zenquant`, `zenwebp`, `zengif`, `zenavif`, `zenjxl`, `zenbitmaps`) with zero C/C++ dependencies.
 
 ```json
 {
@@ -10,6 +10,10 @@ When encoding, you'll need the `io_id` of the file you're encoding to, and a enc
     }
 }
 ```
+
+### Auto / Modern Format Selection (`auto` / `format`)
+
+Use `"auto"` with `quality_profile`, `allowed_formats` (`webp`, `avif`, `jxl`, `jpeg`, `png`, `gif`), and `encoder_hints` (including `jpeg`, `png`, `webp`, `avif`, and `jxl` hints) to automatically pick the best enabled format, or `"format"` to target a specific format explicitly.
 ### Jpeg (MozJpeg encoder)
 
 * `quality: 0..100` controls the image quality. Consider 80 as a good starting point. 

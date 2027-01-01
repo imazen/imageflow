@@ -47,4 +47,5 @@ Resampling hints can be specified in constraint commands, scale commands, waterm
 * `box` 
 * `fastest` 
 * `n_cubic` 
-* `n_cubic_sharp` 
+* `n_cubic_sharp`
+* `sr` (`Filter::SuperRes`, upscaling only) — Pure safe-Rust neural ×4 super-resolution via `zensr` (requires the default-on `zensr` feature; input size capped by `ExecutionSecurity.max_sr_input_megapixels`, default `2.0` MP). Rejected if used as `down_filter` during downscaling.
