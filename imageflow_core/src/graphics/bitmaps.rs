@@ -10,6 +10,7 @@ use zenpixels::{
     PixelFormat as ZenPixelFormat, PixelRect, PixelView, PixelViewMut, RowAlign, Rows, RowsMut,
     SampleLayout, SampleType,
 };
+use zenpixels_convert::{ConvertPolicy, RowPlan};
 
 new_key_type! {
     pub struct BitmapKey;
@@ -127,82 +128,55 @@ fn make_zen_pixel_format(pixel_layout: PixelLayout, alpha_meaningful: bool) -> Z
     }
 }
 
-/// Convert one row of arbitrary U8 pixels into packed 4bpp RGBA.
-#[inline]
-pub(crate) fn row_to_rgba(
-    dst: &mut [u8],
-    src: &[u8],
-    width: usize,
-    order: ChannelOrder,
-    channels: usize,
-) {
-    match (channels, order) {
-        (4, ChannelOrder::Bgra | ChannelOrder::Bgrx) => {
-            garb::bytes::rgba_to_bgra(&src[..width * 4], &mut dst[..width * 4]).unwrap();
+/// Build a `RowPlan` that adapts `src_format`'s sample layout/depth/alpha into
+/// straight `RGBA8_SRGB` without applying ICC/CICP color transforms (CMS runs
+/// separately in `codecs::cms::transform_to_srgb`).
+pub(crate) fn layout_adapt_row_plan(src_format: &ZenPixelFormat) -> Result<RowPlan, FlowError> {
+    let layout = src_format.layout();
+    let alpha = if layout.order().has_alpha_slot() {
+        match src_format.color().alpha() {
+            AlphaMode::None => AlphaMode::Straight,
+            other => other,
         }
-        (4, _) => {
-            dst[..width * 4].copy_from_slice(&src[..width * 4]);
-        }
-        (3, ChannelOrder::Bgr) => {
-            // `rgb_to_bgra` swaps bytes 0 and 2 and appends alpha 255, which is
-            // symmetric and converts BGR -> RGBA in one pass.
-            garb::bytes::rgb_to_bgra(&src[..width * 3], &mut dst[..width * 4]).unwrap();
-        }
-        (3, _) => {
-            garb::bytes::rgb_to_rgba(&src[..width * 3], &mut dst[..width * 4]).unwrap();
-        }
-        (2, _) => {
-            garb::bytes::gray_alpha_to_rgba(&src[..width * 2], &mut dst[..width * 4]).unwrap();
-        }
-        (1, _) => {
-            garb::bytes::gray_to_rgba(&src[..width], &mut dst[..width * 4]).unwrap();
-        }
-        _ => {
-            for x in 0..width {
-                let si = x * channels;
-                let di = x * 4;
-                if channels >= 4 {
-                    dst[di] = src[si];
-                    dst[di + 1] = src[si + 1];
-                    dst[di + 2] = src[si + 2];
-                    dst[di + 3] = src[si + 3];
-                } else {
-                    let v = src[si];
-                    dst[di] = v;
-                    dst[di + 1] = v;
-                    dst[di + 2] = v;
-                    dst[di + 3] = 255;
-                }
-            }
-        }
-    }
+    } else {
+        AlphaMode::None
+    };
+    let srgb_cs = match layout.order() {
+        ChannelOrder::Gray | ChannelOrder::GrayAlpha => ZenColorSpace::GRAY_SRGB.with_alpha(alpha),
+        _ => ZenColorSpace::SRGB.with_alpha(alpha),
+    };
+    let relabeled = ZenPixelFormat::new(layout, srgb_cs).map_err(|e| {
+        FlowError::from_at_error(ErrorKind::ImageDecodingError, "layout adapt format", &e)
+    })?;
+    RowPlan::build(relabeled, ZenPixelFormat::RGBA8_SRGB, &ConvertPolicy::permissive(), None)
+        .map_err(|e| {
+            FlowError::from_at_error(ErrorKind::ImageDecodingError, "layout adapt RowPlan", &e)
+        })
 }
 
 /// Copy decoded pixels from a `PixelView` into a strided 4bpp RGBA destination buffer.
-fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &PixelView<'_>) {
+fn copy_pixel_view_to_bitmap(
+    dst: &mut [u8],
+    dst_stride: usize,
+    ps: &PixelView<'_>,
+) -> Result<(), FlowError> {
     let w = ps.width();
     let h = ps.height();
     let layout = ps.format().layout();
-
-    let is_u8 = layout.sample() == SampleType::U8;
-    let is_rgba = is_u8 && matches!(layout.order(), ChannelOrder::Rgba | ChannelOrder::Rgbx);
-    let is_bgra = is_u8 && matches!(layout.order(), ChannelOrder::Bgra | ChannelOrder::Bgrx);
-    // Inverted CMYK (Adobe/libjpeg convention): pass through bytes verbatim into
-    // the 4bpp bitmap slot — the downstream CMS stage (SourceProfile::CmykIcc,
-    // using lcms TYPE_CMYK_8_REV) interprets the inverted CMYK bytes directly.
-    let is_cmyk_inverted = is_u8 && layout.order() == ChannelOrder::CmykInverted;
-    let is_cmyk = is_u8 && layout.order() == ChannelOrder::Cmyk;
-
     let row_bytes = w as usize * 4;
 
-    if is_rgba || is_cmyk_inverted {
+    // Inverted CMYK (Adobe/libjpeg convention): pass through bytes verbatim into
+    // the 4bpp bitmap slot — the downstream CMS stage (`SourceProfile::CmykIcc`)
+    // interprets the inverted CMYK bytes directly.
+    if layout.sample() == SampleType::U8 && layout.order() == ChannelOrder::CmykInverted {
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
             dst[dst_start..dst_start + row_bytes].copy_from_slice(&src_row[..row_bytes]);
         }
-    } else if is_cmyk {
-        // Non-inverted CMYK -> invert to match Adobe/libjpeg convention expected by CmykIcc.
+        return Ok(());
+    }
+    if layout.sample() == SampleType::U8 && layout.order() == ChannelOrder::Cmyk {
         for y in 0..h {
             let src_row = ps.row(y);
             let dst_start = y as usize * dst_stride;
@@ -212,31 +186,18 @@ fn copy_pixel_view_to_bitmap(dst: &mut [u8], dst_stride: usize, ps: &PixelView<'
                 *d = 255 - s;
             }
         }
-    } else if is_bgra {
-        for y in 0..h {
-            let src_row = ps.row(y);
-            let dst_start = y as usize * dst_stride;
-            garb::bytes::rgba_to_bgra(
-                &src_row[..row_bytes],
-                &mut dst[dst_start..dst_start + row_bytes],
-            )
-            .unwrap();
-        }
-    } else {
-        let channels = layout.channels();
-        let order = layout.order();
-        for y in 0..h {
-            let src_row = ps.row(y);
-            let dst_start = y as usize * dst_stride;
-            row_to_rgba(
-                &mut dst[dst_start..dst_start + w as usize * 4],
-                src_row,
-                w as usize,
-                order,
-                channels,
-            );
-        }
+        return Ok(());
     }
+
+    let plan = layout_adapt_row_plan(ps.format())?;
+    for y in 0..h {
+        let src_row = ps.row(y);
+        let dst_start = y as usize * dst_stride;
+        plan.convert_row(src_row, &mut dst[dst_start..dst_start + row_bytes], w).map_err(|e| {
+            FlowError::from_at_error(ErrorKind::ImageDecodingError, "decode row adapt", &e)
+        })?;
+    }
+    Ok(())
 }
 
 pub struct Bitmap {
@@ -673,7 +634,7 @@ impl Bitmap {
         let mut bitmap =
             Bitmap::create_u8(w, h, PixelLayout::RGBA, has_alpha, BitmapCompositing::ReplaceSelf)?;
         let (dst, dst_stride) = bitmap.as_strided_mut();
-        copy_pixel_view_to_bitmap(dst, dst_stride, &buf.as_view());
+        copy_pixel_view_to_bitmap(dst, dst_stride, &buf.as_view())?;
         Ok(bitmap)
     }
 

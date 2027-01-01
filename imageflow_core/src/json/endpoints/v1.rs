@@ -14,7 +14,8 @@ use std::io::Write;
 use std::io::{self, Read};
 use std::path::Path;
 use std::path::PathBuf;
-use twox_hash::xxhash3_128;
+#[cfg(test)]
+use zenhash::Xxh3;
 
 #[cfg(feature = "json-schema")]
 use schemars::{schema_for, JsonSchema};
@@ -800,16 +801,16 @@ static SCHEMA_SET_2: include_dir::Dir =
 
 #[cfg(test)]
 fn hash_files_relevant_to_schema() -> String {
-    let mut hasher = xxhash3_128::Hasher::new();
+    let mut hasher = Xxh3::new();
     // Also include this file in the hash
-    hasher.write(include_str!("v1.rs").as_bytes());
+    hasher.update(include_str!("v1.rs").as_bytes());
     for file in SCHEMA_SET_1.find("**/*.rs").unwrap() {
-        hasher.write(file.as_file().unwrap().contents());
+        hasher.update(file.as_file().unwrap().contents());
     }
     for file in SCHEMA_SET_2.find("**/*.rs").unwrap() {
-        hasher.write(file.as_file().unwrap().contents());
+        hasher.update(file.as_file().unwrap().contents());
     }
-    format!("{:x}", hasher.finish_128())
+    format!("{:x}", hasher.digest128())
 }
 
 #[test]

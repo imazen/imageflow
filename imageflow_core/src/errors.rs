@@ -365,15 +365,6 @@ impl FlowError {
         }
     }
 
-    pub fn from_lcms_error(e: impl std::fmt::Display) -> Self {
-        FlowError::without_location(ErrorKind::ColorProfileError, format!("lcms: {}", e))
-    }
-
-    #[cfg(feature = "moxcms")]
-    pub fn from_cms_error(e: impl std::fmt::Display) -> Self {
-        FlowError::without_location(ErrorKind::ColorProfileError, format!("moxcms: {}", e))
-    }
-
     /// Bridge a codec error into a `FlowError`, preserving the Display headline,
     /// depth-bounded `source()` chain, and `Debug` representation plus the
     /// `#[track_caller]` imageflow call site.

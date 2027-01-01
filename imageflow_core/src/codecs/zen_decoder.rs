@@ -4,7 +4,7 @@ use crate::{Context, Result};
 use super::*;
 use crate::codecs::cms;
 use crate::codecs::source_profile::SourceProfile;
-use crate::graphics::bitmaps::{row_to_rgba, Bitmap, BitmapCompositing};
+use crate::graphics::bitmaps::{layout_adapt_row_plan, Bitmap, BitmapCompositing};
 use crate::io::IoProxy;
 use imageflow_types::PixelLayout;
 use std::any::Any;
@@ -734,6 +734,8 @@ struct BitmapRowSink<'a> {
     is_4bpp: bool,
     /// True if output is BGRA and needs RGBA swizzle in finish().
     needs_swizzle: bool,
+    /// Row converter for non-4bpp strips (`RGB8`, `BGR8`, `GRAY8`, `GRAYA8`, etc.).
+    row_plan: Option<zenpixels_convert::RowPlan>,
     /// Metadata of the previous non-4bpp strip (for deferred conversion).
     prev_strip: Option<StripMeta>,
 }
@@ -743,7 +745,7 @@ struct StripMeta {
     y: u32,
     height: u32,
     width: u32,
-    layout: zenpixels::SampleLayout,
+    bpp: usize,
 }
 
 impl BitmapRowSink<'_> {
@@ -756,29 +758,31 @@ impl BitmapRowSink<'_> {
             temp: Vec::new(),
             is_4bpp: false,
             needs_swizzle: false,
+            row_plan: None,
             prev_strip: None,
         }
     }
 
-    /// Convert a non-4bpp U8 strip from `self.temp` into the bitmap.
-    fn convert_strip(&mut self, meta: StripMeta) {
-        let bpp = meta.layout.bytes_per_pixel();
-        let src_stride = meta.width as usize * bpp;
-        let channels = meta.layout.channels();
-        let order = meta.layout.order();
+    /// Convert a non-4bpp U8 strip from `self.temp` into the bitmap via `RowPlan`.
+    fn convert_strip(&mut self, meta: StripMeta) -> std::result::Result<(), SinkError> {
+        let plan = self
+            .row_plan
+            .as_ref()
+            .ok_or_else(|| SinkError::from("BitmapRowSink convert_strip called without RowPlan"))?;
+        let src_stride = meta.width as usize * meta.bpp;
+        let dst_row_bytes = meta.width as usize * 4;
 
         for row in 0..meta.height as usize {
             let src_start = row * src_stride;
             let dst_start = (meta.y as usize + row) * self.stride;
-            let w = meta.width as usize;
-            row_to_rgba(
-                &mut self.data[dst_start..dst_start + w * 4],
-                &self.temp[src_start..src_start + w * channels],
-                w,
-                order,
-                channels,
-            );
+            plan.convert_row(
+                &self.temp[src_start..src_start + src_stride],
+                &mut self.data[dst_start..dst_start + dst_row_bytes],
+                meta.width,
+            )
+            .map_err(|e| SinkError::from(format!("BitmapRowSink RowPlan: {}", e.full_trace())))?;
         }
+        Ok(())
     }
 }
 
@@ -791,7 +795,10 @@ impl DecodeRowSink for BitmapRowSink<'_> {
     ) -> std::result::Result<(), SinkError> {
         let layout = format.layout();
         if layout.sample() != zenpixels::SampleType::U8
-            || layout.order() == zenpixels::ChannelOrder::Cmyk
+            || matches!(
+                layout.order(),
+                zenpixels::ChannelOrder::Cmyk | zenpixels::ChannelOrder::CmykInverted
+            )
             || format.color().alpha() == zenpixels::AlphaMode::Premultiplied
         {
             return Err(
@@ -803,6 +810,14 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         self.is_4bpp = layout.bytes_per_pixel() == 4;
         self.needs_swizzle =
             matches!(layout.order(), zenpixels::ChannelOrder::Bgra | zenpixels::ChannelOrder::Bgrx);
+        self.row_plan = if self.is_4bpp {
+            None
+        } else {
+            Some(
+                layout_adapt_row_plan(&format)
+                    .map_err(|e| SinkError::from(format!("BitmapRowSink plan: {e}")))?,
+            )
+        };
         Ok(())
     }
 
@@ -860,7 +875,7 @@ impl DecodeRowSink for BitmapRowSink<'_> {
         } else {
             // Non-4bpp U8: convert the previous strip before reusing temp buffer
             if let Some(meta) = self.prev_strip.take() {
-                self.convert_strip(meta);
+                self.convert_strip(meta)?;
             }
 
             let layout = format.layout();
@@ -869,7 +884,7 @@ impl DecodeRowSink for BitmapRowSink<'_> {
             let needed = height as usize * src_stride;
             self.temp.resize(needed, 0);
 
-            self.prev_strip = Some(StripMeta { y, height, width, layout });
+            self.prev_strip = Some(StripMeta { y, height, width, bpp });
 
             PixelViewMut::new(&mut self.temp, width, height, src_stride, format.clone()).map_err(
                 |e| -> SinkError {
@@ -886,7 +901,7 @@ impl DecodeRowSink for BitmapRowSink<'_> {
     fn finish(&mut self) -> std::result::Result<(), SinkError> {
         // Flush last non-4bpp strip
         if let Some(meta) = self.prev_strip.take() {
-            self.convert_strip(meta);
+            self.convert_strip(meta)?;
         }
         // Swizzle BGRA→RGBA in-place
         if self.needs_swizzle {
