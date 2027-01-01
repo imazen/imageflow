@@ -2545,6 +2545,13 @@
             ],
             "description": "Whether `IoEnum::Filename` (filesystem reads/writes from JSON) is permitted.\n\n`IoEnum::Filename` opens any path the imageflow process can read or\nwrite — there is no path-traversal protection by design. Denied by\ndefault (`Some(false)`) in `sane_defaults()` so server frontends\naccepting untrusted JSON cannot accidentally expose arbitrary file\nreads or writes. Trusted CLI callers (such as `imageflow_tool`) opt in\nexplicitly on the `Context` via `Context::set_allow_io_filename(true)`.\n\nJSON jobs may narrow `Some(true)` to `Some(false)`, but can never\nwiden a denied context back to `Some(true)`."
           },
+          "allow_smart_crop": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether content-aware smart cropping (`Node::SmartCrop`, RIAPI `c.focus` /\n`c.salientareas`) is permitted.\n\nAllowed by default (`None`). Set to `Some(false)` to deny smart crop\nrequests (strictly monotonic: an inline job policy can narrow to\n`Some(false)` but can never widen a denied context back to `Some(true)`)."
+          },
           "codec_restrictions": {
             "oneOf": [
               {
@@ -2660,6 +2667,46 @@
           "n_cubic",
           "n_cubic_sharp"
         ]
+      },
+      "FocusRegion": {
+        "type": "object",
+        "description": "A user-specified focus rectangle in percentage coordinates (`0.0..=100.0`).",
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "properties": {
+          "weight": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Optional relative importance weight (positive; defaults to `1.0`)."
+          },
+          "x1": {
+            "type": "number",
+            "format": "float",
+            "description": "Left edge as percentage of image width (`0.0..=100.0`)."
+          },
+          "x2": {
+            "type": "number",
+            "format": "float",
+            "description": "Right edge as percentage of image width (`0.0..=100.0`)."
+          },
+          "y1": {
+            "type": "number",
+            "format": "float",
+            "description": "Top edge as percentage of image height (`0.0..=100.0`)."
+          },
+          "y2": {
+            "type": "number",
+            "format": "float",
+            "description": "Bottom edge as percentage of image height (`0.0..=100.0`)."
+          }
+        }
       },
       "FormatCapability": {
         "type": "object",
@@ -4252,6 +4299,47 @@
                     "type": "integer",
                     "format": "int32",
                     "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "smart_crop"
+            ],
+            "properties": {
+              "smart_crop": {
+                "type": "object",
+                "required": [
+                  "aspect_w",
+                  "aspect_h",
+                  "focus",
+                  "mode"
+                ],
+                "properties": {
+                  "aspect_h": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  },
+                  "aspect_w": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  },
+                  "focus": {
+                    "$ref": "#/components/schemas/SmartCropFocus"
+                  },
+                  "manual_focus": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/FocusRegion"
+                    }
+                  },
+                  "mode": {
+                    "$ref": "#/components/schemas/SmartCropMode"
                   }
                 }
               }
@@ -5937,6 +6025,24 @@
           "upscaling",
           "size_differs",
           "always"
+        ]
+      },
+      "SmartCropFocus": {
+        "type": "string",
+        "description": "Detection strategy for [`Node::SmartCrop`].",
+        "enum": [
+          "auto",
+          "faces",
+          "saliency",
+          "manual_only"
+        ]
+      },
+      "SmartCropMode": {
+        "type": "string",
+        "description": "Crop tightness strategy for [`Node::SmartCrop`].",
+        "enum": [
+          "minimal",
+          "maximal"
         ]
       },
       "TellDecoder001": {

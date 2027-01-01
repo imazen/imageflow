@@ -1361,6 +1361,14 @@ pub struct ExecutionSecurity {
     /// widen a denied context back to `Some(true)`.
     #[serde(default)]
     pub allow_io_filename: Option<bool>,
+    /// Whether content-aware smart cropping (`Node::SmartCrop`, RIAPI `c.focus` /
+    /// `c.salientareas`) is permitted.
+    ///
+    /// Allowed by default (`None`). Set to `Some(false)` to deny smart crop
+    /// requests (strictly monotonic: an inline job policy can narrow to
+    /// `Some(false)` but can never widen a denied context back to `Some(true)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_smart_crop: Option<bool>,
 }
 
 impl ExecutionSecurity {
@@ -1378,6 +1386,7 @@ impl ExecutionSecurity {
             mem_budget_policy: None,
             codec_restrictions: None,
             allow_io_filename: Some(false),
+            allow_smart_crop: None,
         }
     }
     pub fn unspecified() -> Self {
@@ -1392,8 +1401,64 @@ impl ExecutionSecurity {
             mem_budget_policy: None,
             codec_restrictions: None,
             allow_io_filename: None,
+            allow_smart_crop: None,
         }
     }
+}
+
+/// Detection strategy for [`Node::SmartCrop`].
+#[non_exhaustive]
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+pub enum SmartCropFocus {
+    /// Fuse visual saliency, person segmentation, face/landmark detection, and
+    /// any supplied `manual_focus` regions.
+    #[serde(rename = "auto")]
+    Auto,
+    /// Prioritize detected faces (with landmark protection), falling back to
+    /// `Auto` when no faces are found.
+    #[serde(rename = "faces")]
+    Faces,
+    /// Use lightweight general visual saliency (faster than `Auto`, skips face
+    /// and person-segmentation models).
+    #[serde(rename = "saliency")]
+    Saliency,
+    /// Solve purely from `manual_focus` regions without running neural models.
+    #[serde(rename = "manual_only")]
+    ManualOnly,
+}
+
+/// Crop tightness strategy for [`Node::SmartCrop`].
+#[non_exhaustive]
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+pub enum SmartCropMode {
+    /// Largest crop matching the target aspect ratio ("minimum content removal").
+    #[serde(rename = "minimal")]
+    Minimal,
+    /// Tighter zoom around the primary subject or focus region (`c.zoom=true`).
+    #[serde(rename = "maximal")]
+    Maximal,
+}
+
+/// A user-specified focus rectangle in percentage coordinates (`0.0..=100.0`).
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "json-schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema-export", derive(ToSchema))]
+pub struct FocusRegion {
+    /// Left edge as percentage of image width (`0.0..=100.0`).
+    pub x1: f32,
+    /// Top edge as percentage of image height (`0.0..=100.0`).
+    pub y1: f32,
+    /// Right edge as percentage of image width (`0.0..=100.0`).
+    pub x2: f32,
+    /// Bottom edge as percentage of image height (`0.0..=100.0`).
+    pub y2: f32,
+    /// Optional relative importance weight (positive; defaults to `1.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Debug)]
@@ -1427,6 +1492,15 @@ pub enum Node {
     Crop { x1: u32, y1: u32, x2: u32, y2: u32 },
     #[serde(rename = "crop_whitespace")]
     CropWhitespace { threshold: u32, percent_padding: f32 },
+    #[serde(rename = "smart_crop")]
+    SmartCrop {
+        aspect_w: u32,
+        aspect_h: u32,
+        focus: SmartCropFocus,
+        mode: SmartCropMode,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        manual_focus: Vec<FocusRegion>,
+    },
 
     #[serde(rename = "create_canvas")]
     CreateCanvas { format: PixelFormat, w: usize, h: usize, color: Color },

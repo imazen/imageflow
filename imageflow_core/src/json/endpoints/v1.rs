@@ -713,6 +713,7 @@ pub(super) fn validate_riapi_query_string(
             ResampleHints, Filter, ScalingFloatspace, ResampleWhen, SharpenWhen,
             Watermark, WatermarkConstraintBox, WatermarkConstraintMode,
             CompositingMode, RoundCornersMode, CommandStringKind, PixelFormat,
+            SmartCropFocus, SmartCropMode, FocusRegion,
             ColorFilterSrgb,
             EncoderPreset, QualityProfile, BoolKeep, AllowedFormats, EncoderHints,
             JpegEncoderHints, JpegEncoderStyle, PngEncoderHints, PngEncoderStyle, PngBitDepth,

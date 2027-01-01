@@ -513,6 +513,7 @@ impl From<s::Node> for Node {
             s::Node::CropWhitespace { .. } => {
                 Node::n(&nodes::CROP_WHITESPACE, NodeParams::Json(node))
             }
+            s::Node::SmartCrop { .. } => Node::n(&nodes::SMART_CROP, NodeParams::Json(node)),
             s::Node::Decode { .. } => Node::n(&nodes::DECODER, NodeParams::Json(node)),
             s::Node::CaptureBitmapKey { .. } => {
                 Node::n(&nodes::CAPTURE_BITMAP_KEY, NodeParams::Json(node))

@@ -19,5 +19,6 @@ mod quirks;
 mod robustness;
 mod schema;
 mod small_stack;
+mod smart_crop;
 mod sync;
 mod visuals;

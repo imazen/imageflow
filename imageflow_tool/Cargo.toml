@@ -38,8 +38,9 @@ imageflow_http_helpers = { path = "../imageflow_http_helpers", version = "*" }
 zip = { version = "9.10", default-features = false }
 
 [features]
-default = ["zen-codecs", "schema-export", "json-schema"]
+default = ["zen-codecs", "smart-crop", "schema-export", "json-schema"]
 zen-codecs = ["imageflow_core/zen-codecs"]
+smart-crop = ["imageflow_core/smart-crop"]
 forbid-unsafe = [
     "imageflow_core/forbid-unsafe",
     "imageflow_types/forbid-unsafe",
