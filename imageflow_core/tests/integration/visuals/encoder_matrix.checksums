@@ -101,7 +101,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_cmd_png_quant_q75_s4_alpha
 tolerance off-by-one
-= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3118B enc:79d33c0e5db705b1) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+= calm-foam-743e095f26:xxh3  x86_64-avx512  @1a46a5c8  human-verified (png 3064B enc:6fc7eff41a6c4c4a) vs src:enc_alpha (s2:77.46 zs:87.99 d:21)
+x fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  retired (superseded by zenquant#37 opaque-alpha dither fix)
 
 ## encoder_matrix l6_cmd_qp_good_dpr2_webp_alpha
 tolerance off-by-one
@@ -297,7 +298,8 @@ tolerance identical
 
 ## encoder_matrix l6_format_png_pngquant_q75_min40_s4_alpha
 tolerance off-by-one
-= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3009B enc:64bf3c67bed8e044) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+= calm-foam-743e095f26:xxh3  x86_64-avx512  @1a46a5c8  human-verified (png 3014B enc:3fad63a3f70cbd1c) vs src:enc_alpha (s2:77.46 zs:87.99 d:21)
+x fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  retired (superseded by zenquant#37 opaque-alpha dither fix)
 
 ## encoder_matrix l6_format_png_qp_good_ui
 tolerance off-by-one
@@ -609,7 +611,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_pngquant_default_alpha
 tolerance off-by-one
-= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3118B enc:79d33c0e5db705b1) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+= calm-foam-743e095f26:xxh3  x86_64-avx512  @1a46a5c8  human-verified (png 3064B enc:6fc7eff41a6c4c4a) vs src:enc_alpha (s2:77.46 zs:87.99 d:21)
+x fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  retired (superseded by zenquant#37 opaque-alpha dither fix)
 
 ## encoder_matrix l6_pngquant_default_photo
 tolerance off-by-one
@@ -633,7 +636,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_pngquant_q60_min30_s10_alpha
 tolerance off-by-one
-= fuzzy-plum-bfa0b30245:xxh3  x86_64-avx512  @ff289211  human-verified (png 3325B enc:3425b78dc57eae39) vs src:enc_alpha (s2:77.78 zs:89.16 d:19)
+= bald-rust-0ad58cf599:xxh3  x86_64-avx512  @1a46a5c8  human-verified (png 3303B enc:95f8fc1613ea7100) vs src:enc_alpha (s2:75.52 zs:88.23 d:22)
+x fuzzy-plum-bfa0b30245:xxh3  x86_64-avx512  @ff289211  retired (superseded by zenquant#37 opaque-alpha dither fix)
 
 ## encoder_matrix l6_pngquant_q60_min30_s10_photo
 tolerance off-by-one
@@ -645,7 +649,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_pngquant_q85_min50_s4_alpha
 tolerance off-by-one
-= fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  human-verified (png 3118B enc:79d33c0e5db705b1) vs src:enc_alpha (s2:79.09 zs:89.05 d:16)
+= calm-foam-743e095f26:xxh3  x86_64-avx512  @1a46a5c8  human-verified (png 3064B enc:6fc7eff41a6c4c4a) vs src:enc_alpha (s2:77.46 zs:87.99 d:21)
+x fine-cave-63109e1c20:xxh3  x86_64-avx512  @ff289211  retired (superseded by zenquant#37 opaque-alpha dither fix)
 
 ## encoder_matrix l6_pngquant_q85_min50_s4_photo
 tolerance off-by-one
