@@ -37,6 +37,10 @@ impl NodeDefOneInputExpand for WatermarkRedDotDef {
                         )),
                     })],
                 );
+            } else {
+                // Remove the node when the canvas is too small so graph_pre_optimize_flatten
+                // does not re-expand it indefinitely.
+                ctx.delete_node_and_snap_together(ix);
             }
             Ok(())
         } else {

@@ -30,7 +30,7 @@ fn area_threshold(
     area = 0u64;
     for (ix, value) in histogram.iter().enumerate().rev() {
         area += *value;
-        if area as f64 / pixel_count > low_threshold {
+        if area as f64 / pixel_count > high_threshold {
             high = ix;
             break;
         }
@@ -41,6 +41,9 @@ fn area_threshold(
 
 #[allow(clippy::manual_clamp)]
 fn create_byte_mapping(low: usize, high: usize) -> Vec<u8> {
+    if high <= low {
+        return (0u8..=255).collect();
+    }
     let scale = 255.0 / ((high - low) as f64);
 
     (0..256usize)

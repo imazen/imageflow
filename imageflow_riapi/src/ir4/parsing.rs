@@ -251,8 +251,8 @@ pub enum ScalingColorspace {
 
 }
 #[rustfmt::skip]
-pub static IR4_KEYS: [&str;100] = [
-    "mode", "anchor", "flip", "sflip", "scale", "cache", "process",
+pub static IR4_KEYS: [&str;102] = [
+    "mode", "anchor", "flip", "sflip", "sourceflip", "scale", "cache", "process",
     "quality", "jpeg.quality", "zoom", "crop", "cropxunits", "cropyunits",
     "w", "h", "width", "height", "maxwidth", "maxheight", "format", "thumbnail",
      "autorotate", "srotate", "rotate", "ignoreicc", "ignore_icc_errors", //really? : "precise_scaling_ratio",
@@ -265,7 +265,7 @@ pub static IR4_KEYS: [&str;100] = [
     "jpeg.turbo", "encoder", "decoder", "builder", "s.roundcorners", "paddingwidth",
     "paddingheight", "margin", "borderwidth", "decoder.min_precise_scaling_ratio",
     "png.quality","png.min_quality", "png.quantization_speed", "png.libpng", "png.max_deflate",
-    "png.lossless", "up.filter", "down.filter", "dpr", "dppx", "up.colorspace", "srcset", "short","accept.webp",
+    "png.lossless", "up.filter", "down.filter", "fastscale", "dpr", "dppx", "up.colorspace", "srcset", "short","accept.webp",
     "accept.avif","accept.jxl", "accept.color_profiles", "c", "c.gravity", "qp", "qp.dpr", "qp.dppx",
     "avif.speed", "avif.quality", "jxl.effort", "jxl.distance", "jxl.quality", "jxl.lossless", "jpeg.li", "lossless"];
 
@@ -427,6 +427,7 @@ impl Instructions {
         add(&mut m, "s.alpha", self.s_alpha);
         add(&mut m, "s.brightness", self.s_brightness);
         add(&mut m, "s.saturation", self.s_saturation);
+        add(&mut m, "s.invert", self.s_invert);
         add(&mut m, "s.sepia", self.s_sepia);
         add(&mut m, "s.grayscale", self.s_grayscale.map(|v| format!("{:?}", v).to_lowercase()));
         add(
@@ -507,7 +508,7 @@ impl Instructions {
 
         //flip-rotate
         i.flip = p.parse_flip("flip").map(|v| v.clean());
-        i.sflip = p.parse_flip("sflip").or_else(|| p.parse_flip("sourceFlip")).map(|v| v.clean());
+        i.sflip = p.parse_flip("sflip").or_else(|| p.parse_flip("sourceflip")).map(|v| v.clean());
         i.srotate = p.parse_rotate("srotate");
         i.rotate = p.parse_rotate("rotate");
         i.autorotate = p.parse_bool("autorotate");
@@ -571,6 +572,7 @@ impl Instructions {
         i.s_alpha = p.parse_f32("s.alpha");
         i.s_saturation = p.parse_f32("s.saturation");
         i.s_brightness = p.parse_f32("s.brightness");
+        i.s_invert = p.parse_bool("s.invert");
         i.s_sepia = p.parse_bool("s.sepia");
         i.a_balance_white = match p.parse_white_balance("a.balancewhite") {
             Some(HistogramThresholdAlgorithm::True) | Some(HistogramThresholdAlgorithm::Area) => {
@@ -602,6 +604,9 @@ impl Instructions {
         // ignore deprecation warning
 
         i.jpeg_subsampling = p.parse_subsampling("subsampling");
+        if let Some(sub) = i.jpeg_subsampling {
+            p.warn(ParseWarning::KeyNotSupported(("subsampling".to_owned(), sub.to_string())));
+        }
         i.jpeg_progressive = p.parse_bool("jpeg.progressive");
         i.jpeg_turbo = p.parse_bool("jpeg.turbo");
         i.jpeg_li = p.parse_bool("jpeg.li");
@@ -981,8 +986,10 @@ impl<'a> Parser<'a> {
         self.warning_parse(key, |s| match s.parse::<f32>() {
             Ok(value) => {
                 let result = ((((value / 90f32).round() % 4f32) as i32 + 4) % 4) * 90;
-                if value % 90f32 > 0.1f32 {
-                    Ok((result, Some(ParseWarning::ValueInvalid((key, s.to_owned()))), false))
+                let rem = (value % 90f32).abs();
+                let dist = rem.min(90f32 - rem);
+                if dist > 0.1f32 {
+                    Ok((result, Some(ParseWarning::ValueInvalid((key, s.to_owned()))), true))
                 } else {
                     Ok((result, None, true))
                 }
@@ -1279,6 +1286,7 @@ pub struct Instructions {
     pub s_contrast: Option<f32>,
     pub s_saturation: Option<f32>,
     pub s_brightness: Option<f32>,
+    pub s_invert: Option<bool>,
     pub s_sepia: Option<bool>,
     pub s_grayscale: Option<GrayscaleAlgorithm>,
     pub min_precise_scaling_ratio: Option<f32>,
@@ -1525,7 +1533,7 @@ fn test_url_parsing() {
     t("sflip=None&flip=V", Instructions { sflip: Some((false,false)), flip: Some((false,true)), ..Default::default() }, vec![]);
     t("sflip=None&flip=V", Instructions { sflip: Some((false,false)), flip: Some((false,true)), ..Default::default() }, vec![]);
     t("srotate=360&rotate=-90", Instructions { srotate: Some(0), rotate: Some(270), ..Default::default() }, vec![]);
-    t("srotate=-20.922222&rotate=-46.2", Instructions { srotate: Some(0), rotate: Some(270), ..Default::default() }, vec![]);
+    t("srotate=-20.922222&rotate=-46.2", Instructions { srotate: Some(0), rotate: Some(270), ..Default::default() }, vec![ParseWarning::ValueInvalid(("srotate", "-20.922222".to_owned())), ParseWarning::ValueInvalid(("rotate", "-46.2".to_owned()))]);
     t("autorotate=false&ignoreicc=true", Instructions { autorotate: Some(false), ignoreicc: Some(true) , ..Default::default() }, vec![]);
     t("mode=aspectcrop", Instructions { mode: Some(FitMode::AspectCrop), ..Default::default() }, vec![]);
     t("mode=max&stretch=fill", Instructions { mode: Some(FitMode::Max), ..Default::default() }, vec![]);

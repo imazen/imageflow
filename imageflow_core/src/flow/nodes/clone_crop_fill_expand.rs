@@ -2,7 +2,9 @@ use super::internal_prelude::*;
 use crate::graphics::bitmaps::BitmapCompositing;
 
 pub static COPY_RECT: CopyRectNodeDef = CopyRectNodeDef {};
-pub static FILL_RECT: FillRectNodeDef = FillRectNodeDef {};
+pub static FILL_RECT: MutProtect<FillRectNodeDef> =
+    MutProtect { node: &FILL_RECT_MUTATE, fqn: "imazen.fill_rect" };
+pub static FILL_RECT_MUTATE: FillRectNodeDef = FillRectNodeDef {};
 pub static CROP: MutProtect<CropMutNodeDef> = MutProtect { node: &CROP_MUTATE, fqn: "imazen.crop" };
 pub static CROP_MUTATE: CropMutNodeDef = CropMutNodeDef {};
 pub static CLONE: CloneDef = CloneDef {};
@@ -274,10 +276,10 @@ impl RegionPercentDef {
             (info.h as f32 * bottom / 100f32).round() as i32,
         );
         //Round up to 1px if our percentages land on the same pixel
-        if x2 < x1 {
+        if x2 <= x1 {
             x2 = x1 + 1;
         }
-        if y2 < y1 {
+        if y2 <= y1 {
             y2 = y1 + 1;
         }
         //eprintln!("{}x{} {},{},{},{} -> {},{},{},{}", info.w, info.h, left, top, right, bottom, x1,y1,x2,y2);
@@ -390,7 +392,13 @@ impl NodeDefOneInputExpand for RegionDef {
                         y2
                     )
                 })?;
-                Ok(FrameInfo { w, h, fmt: info.fmt })
+                let outside_or_extends = x1 < 0 || y1 < 0 || x2 > info.w || y2 > info.h;
+                let fmt = if outside_or_extends && !background_color.is_opaque() {
+                    PixelFormat::Bgra32
+                } else {
+                    info.fmt
+                };
+                Ok(FrameInfo { w, h, fmt })
             })
         } else {
             Err(nerror!(crate::ErrorKind::NodeParamsMismatch, "Need Region, got {:?}", p))
@@ -437,7 +445,11 @@ impl NodeDefOneInputExpand for RegionDef {
                 let canvas_params = s::Node::CreateCanvas {
                     w: region_w as usize,
                     h: region_h as usize,
-                    format: input.fmt,
+                    format: if background_color.is_opaque() {
+                        input.fmt
+                    } else {
+                        PixelFormat::Bgra32
+                    },
                     color: background_color.clone(),
                 };
                 let canvas =

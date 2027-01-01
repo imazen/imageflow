@@ -92,7 +92,12 @@ pub struct Ir4Result {
 
 impl Ir4Translate {
     pub fn get_decode_node_without_commands(&self) -> Option<s::Node> {
-        self.decode_id.map(|id| s::Node::Decode { io_id: id, commands: None })
+        let commands = if self.i.parse().ok().is_some_and(|r| r.parsed.autorotate == Some(false)) {
+            Some(vec![s::DecoderCommand::IgnoreExifOrientation])
+        } else {
+            None
+        };
+        self.decode_id.map(|id| s::Node::Decode { io_id: id, commands })
     }
 
     pub fn translate(&self) -> sizing::Result<Ir4Result> {
@@ -186,6 +191,9 @@ impl Ir4Expand {
         }
         if i.ignore_icc_errors == Some(true) {
             vec.push(s::DecoderCommand::IgnoreColorProfileErrors);
+        }
+        if i.autorotate == Some(false) {
+            vec.push(s::DecoderCommand::IgnoreExifOrientation);
         }
 
         if preshrink_ratio < 1f64 {

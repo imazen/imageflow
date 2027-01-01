@@ -80,7 +80,11 @@ impl NodeDef for DecoderDef {
     }
 
     fn tell_decoder(&self, p: &NodeParams) -> Result<Option<(i32, Vec<s::DecoderCommand>)>> {
-        Ok(None)
+        if let NodeParams::Json(s::Node::Decode { io_id, ref commands }) = *p {
+            Ok(commands.as_ref().map(|v| (io_id, v.clone())))
+        } else {
+            Err(nerror!(crate::ErrorKind::NodeParamsMismatch, "Need Decode, got {:?}", p))
+        }
     }
 
     fn estimate(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<FrameEstimate> {
@@ -91,10 +95,32 @@ impl NodeDef for DecoderDef {
     }
 
     fn expand(&self, ctx: &mut OpCtxMut, ix: NodeIndex) -> Result<()> {
-        let io_id = decoder_get_io_id(&ctx.weight(ix).params)?;
+        let (io_id, ignore_orientation) = match ctx.weight(ix).params {
+            NodeParams::Json(s::Node::Decode { io_id, ref commands }) => (
+                io_id,
+                commands
+                    .as_ref()
+                    .is_some_and(|cmds| cmds.contains(&s::DecoderCommand::IgnoreExifOrientation)),
+            ),
+            ref other => {
+                return Err(nerror!(
+                    crate::ErrorKind::NodeParamsMismatch,
+                    "Need Decode, got {:?}",
+                    other
+                ));
+            }
+        };
+
+        if ignore_orientation {
+            ctx.c
+                .tell_decoder(io_id, s::DecoderCommand::IgnoreExifOrientation)
+                .map_err(|e| e.at(here!()))?;
+        }
 
         // Add the necessary rotation step afterwards
-        if let Some(exif_flag) = ctx.c.get_exif_rotation_flag(io_id).map_err(|e| e.at(here!()))?
+        if !ignore_orientation
+            && let Some(exif_flag) =
+                ctx.c.get_exif_rotation_flag(io_id).map_err(|e| e.at(here!()))?
             && exif_flag > 0
         {
             let new_node = ctx.graph.add_node(Node::n(

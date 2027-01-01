@@ -42,7 +42,8 @@ tolerance off-by-one
 
 ## test_white_balance_image_threshold_5 t0.5
 tolerance off-by-one
-= funny-ridge-b6510558f0:sea  x86_64-avx512  @8ca16e2d  human-verified
+x funny-ridge-b6510558f0:sea  x86_64-avx512  @8ca16e2d  superseded (old baseline was all-white from div-by-zero when low==high)
+= apt-lion-da943ad82f:sea  x86_64-avx512  @0255be42  human-verified (W8 white balance identity mapping when high<=low)
 
 ## test_simple_filters GrayscaleFlat
 tolerance off-by-one

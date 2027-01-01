@@ -22,14 +22,16 @@ impl CreateCanvasNodeDef {
                 Err(nerror!(
                     crate::ErrorKind::InvalidCoordinates,
                     "canvas height ({}) must be greater than zero and less than {}.",
-                    w,
+                    h,
                     max_dimension
                 ))
-            } else if h * w > 100_000_000 {
+            } else if w.checked_mul(h).is_none_or(|px| px > 100_000_000) {
                 Err(nerror!(
                     crate::ErrorKind::InvalidCoordinates,
-                    "canvas size ({}) cannot exceed 100 megapixels.",
-                    w
+                    "canvas size ({}x{} = {} pixels) cannot exceed 100 megapixels.",
+                    w,
+                    h,
+                    (w as u128) * (h as u128)
                 ))
             } else if format == ffi::PixelFormat::Gray8 {
                 Err(nerror!(crate::ErrorKind::InvalidNodeParams, "canvas format cannot be grayscale; single-channel grayscale bitmaps are not yet supported in Imageflow"))

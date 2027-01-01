@@ -221,10 +221,29 @@ pub fn global_manager() -> &'static ChecksumManager {
         // Never use update_mode — it prunes old baselines and replaces them.
         // WithinTolerance passes tests without writing to disk.
         // New baselines are created only via CREATE_BASELINES=1 (handled in handle_check_result).
-        ChecksumManager::with_modes(&checksums_dir, false)
+        let mut manager = ChecksumManager::with_modes(&checksums_dir, false)
             .with_remote_storage(remote)
             .with_diff_output(diff_dir)
-            .with_manifest_from_env()
+            .with_manifest_from_env();
+        // CI sets REGRESS_MANIFEST_DIR rather than REGRESS_MANIFEST_PATH.
+        // Fall back to `<REGRESS_MANIFEST_DIR>/integration.tsv` when
+        // REGRESS_MANIFEST_PATH is unset so CI manifests are actually written.
+        let has_manifest_path = std::env::var("REGRESS_MANIFEST_PATH").is_ok_and(|v| !v.is_empty());
+        if !has_manifest_path
+            && let Ok(dir) = std::env::var("REGRESS_MANIFEST_DIR")
+            && !dir.is_empty()
+        {
+            let path = PathBuf::from(dir).join("integration.tsv");
+            match zensim_regress::manifest::ManifestWriter::open(&path) {
+                Ok(writer) => {
+                    manager = manager.with_manifest(std::sync::Arc::new(writer));
+                }
+                Err(e) => {
+                    eprintln!("Warning: failed to open manifest at {}: {e}", path.display());
+                }
+            }
+        }
+        manager
     })
 }
 

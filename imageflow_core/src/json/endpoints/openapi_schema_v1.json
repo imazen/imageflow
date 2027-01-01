@@ -1806,6 +1806,13 @@
                 "format": "int32"
               }
             }
+          },
+          {
+            "type": "string",
+            "description": "Disable automatic EXIF / container orientation correction during decode.",
+            "enum": [
+              "ignore_exif_orientation"
+            ]
           }
         ]
       },
@@ -3065,6 +3072,12 @@
                 "type": "null"
               }
             ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryStringValidationIssue"
+            }
           }
         }
       },

@@ -106,8 +106,10 @@ impl NodeDefOneInputExpand for WatermarkDef {
         input: FrameInfo,
     ) -> Result<()> {
         if let NodeParams::Json(s::Node::Watermark(watermark)) = params {
-            let canvas_sufficient = (watermark.min_canvas_width.unwrap_or(0) as i32) < input.w
-                && (watermark.min_canvas_height.unwrap_or(0) as i32) < input.h;
+            let canvas_sufficient = input.w >= 0
+                && input.h >= 0
+                && u64::from(watermark.min_canvas_width.unwrap_or(0)) <= input.w as u64
+                && u64::from(watermark.min_canvas_height.unwrap_or(0)) <= input.h as u64;
             if canvas_sufficient
                 && let Some((box_x1, box_y1, box_x2, box_y2)) = WatermarkDef::get_bounding_box(
                     input.w as u32,
@@ -124,7 +126,7 @@ impl NodeDefOneInputExpand for WatermarkDef {
                     ),
                     w: Some(box_w),
                     h: Some(box_h),
-                    hints: None,
+                    hints: watermark.hints.clone(),
                     gravity: watermark.gravity,
                     canvas_color: None,
                 };
@@ -183,9 +185,18 @@ impl NodeDefOneInputExpand for WatermarkDef {
 
                 // Add the watermark chain
                 let (_, draw_image) = ctx.add_nodes(b).unwrap();
-                // Locate and add the canvas edge
+                // Locate and add the canvas edge. If the parent canvas is shared with
+                // sibling consumers, clone it first so drawing the watermark does not
+                // mutate or consume the shared bitmap.
                 let canvas = ctx.first_parent_input(ix).expect("watermark must have input node");
-                ctx.graph.add_edge(canvas, draw_image, EdgeKind::Canvas).unwrap();
+                let canvas_for_draw = if ctx.has_other_children(canvas, ix) {
+                    let clone_ix = ctx.graph.add_node(Node::n(&CLONE, NodeParams::None));
+                    ctx.graph.add_edge(canvas, clone_ix, EdgeKind::Input).unwrap();
+                    clone_ix
+                } else {
+                    canvas
+                };
+                ctx.graph.add_edge(canvas_for_draw, draw_image, EdgeKind::Canvas).unwrap();
                 // Add outbound nodes
                 ctx.copy_edges_to(ix, draw_image, EdgeDirection::Outgoing);
 

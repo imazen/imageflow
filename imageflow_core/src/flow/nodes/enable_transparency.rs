@@ -4,6 +4,8 @@ use crate::graphics::bitmaps::BitmapCompositing;
 use imageflow_types::{CompositingMode, PixelFormat};
 
 pub static ENABLE_TRANSPARENCY: EnableTransparencyDef = EnableTransparencyDef {};
+pub static ENABLE_TRANSPARENCY_PROTECTED: MutProtect<EnableTransparencyMutDef> =
+    MutProtect { node: &ENABLE_TRANSPARENCY_MUT, fqn: "imazen.enable_transparency_protected" };
 pub static ENABLE_TRANSPARENCY_MUT: EnableTransparencyMutDef = EnableTransparencyMutDef {};
 
 #[derive(Debug, Clone)]
@@ -28,7 +30,8 @@ impl NodeDefOneInputExpand for EnableTransparencyDef {
             ctx.delete_node_and_snap_together(ix);
             Ok(())
         } else if parent.fmt == PixelFormat::Bgr32 {
-            let mutate = ctx.graph.add_node(Node::n(&ENABLE_TRANSPARENCY_MUT, NodeParams::None));
+            let mutate =
+                ctx.graph.add_node(Node::n(&ENABLE_TRANSPARENCY_PROTECTED, NodeParams::None));
             ctx.replace_node_with_existing(ix, mutate);
             Ok(())
         } else {

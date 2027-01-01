@@ -3,12 +3,14 @@
 ## test_watermark_image_command_string dice_fitcrop_90pct
 tolerance zensim:98 (dissim 0.02)
 x ripe-marsh-dd75ce382a:sea  x86_64-avx512  @8ca16e2d  superseded
-= big-fig-9b69843bb6:sea  x86_64-avx512  @b2fa14d8  human-verified vs ripe-marsh-dd75ce382a:sea (zensim:97.9, max-delta:[4,2,2])
+x big-fig-9b69843bb6:sea  x86_64-avx512  @b2fa14d8  superseded (Watermark.hints sharpen_percent=15 was ignored before W12 fix)
+= base-ash-92c9dd0ea7:sea  x86_64-avx512  @0255be42  human-verified (W12 forwards Watermark.hints sharpen_percent=15)
 
 ## test_watermark_image dice_fitcrop_90pct
 tolerance zensim:98 (dissim 0.02)
 x ripe-marsh-dd75ce382a:sea  x86_64-avx512  @8ca16e2d  superseded
-= big-fig-9b69843bb6:sea  x86_64-avx512  @b2fa14d8  human-verified vs ripe-marsh-dd75ce382a:sea (zensim:97.9, max-delta:[4,2,2])
+x big-fig-9b69843bb6:sea  x86_64-avx512  @b2fa14d8  superseded (Watermark.hints sharpen_percent=15 was ignored before W12 fix)
+= base-ash-92c9dd0ea7:sea  x86_64-avx512  @0255be42  human-verified (W12 forwards Watermark.hints sharpen_percent=15)
 
 ## test_watermark_image_on_png shirt_with_webp
 tolerance off-by-one
@@ -30,7 +32,8 @@ x damp-maple-85c54bb4a8:sea  x86_64-avx512  @8ca16e2d  superseded
 ## test_watermark_image_command_string_with_bgcolor dice_aaeeff
 tolerance zensim:98 (dissim 0.02)
 x ripe-marsh-dd75ce382a:sea  x86_64-avx512  @8ca16e2d  superseded
-= ready-bull-ac13acff2d:sea  x86_64-avx512  @b2fa14d8  human-verified vs ripe-marsh-dd75ce382a:sea (zensim:97.9, max-delta:[4,2,2])
+x ready-bull-ac13acff2d:sea  x86_64-avx512  @b2fa14d8  superseded (Watermark.hints sharpen_percent=15 was ignored before W12 fix)
+= base-ash-92c9dd0ea7:sea  x86_64-avx512  @0255be42  human-verified (W12 forwards Watermark.hints sharpen_percent=15)
 
 ## test_watermark_image_pixel_margins webp_700px_offset
 tolerance zensim:98 (dissim 0.02)

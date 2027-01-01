@@ -157,6 +157,7 @@ pub struct ZenDecoder {
     ignore_color_profile_errors: bool,
     honor_gama_chrm: bool,
     honor_gama_only: bool,
+    ignore_exif_orientation: bool,
     // Cached max_threads-sized rayon pool, reused across animation frames so the
     // codec's internal par_iter is bounded without re-spawning a pool per frame.
     // Rebuilt lazily whenever the active job's `max_threads` changes.
@@ -332,6 +333,7 @@ impl ZenDecoder {
             ignore_color_profile_errors: false,
             honor_gama_chrm: true,
             honor_gama_only: false,
+            ignore_exif_orientation: false,
             thread_pool_threads: c.current_security().max_threads,
             thread_pool: build_pool(c.current_security().max_threads),
             format,
@@ -1010,7 +1012,7 @@ impl Decoder for ZenDecoder {
     }
 
     fn get_exif_rotation_flag(&mut self, c: &Context) -> Result<Option<i32>> {
-        if !has_exif_orientation(self.format) {
+        if self.ignore_exif_orientation || !has_exif_orientation(self.format) {
             return Ok(None);
         }
         self.ensure_info_probed(c)?;
@@ -1042,6 +1044,9 @@ impl Decoder for ZenDecoder {
             }
             s::DecoderCommand::HonorGamaOnly(honor) => {
                 self.honor_gama_only = honor;
+            }
+            s::DecoderCommand::IgnoreExifOrientation => {
+                self.ignore_exif_orientation = true;
             }
             s::DecoderCommand::SelectFrame(frame) => {
                 self.target_frame = Some(frame.max(0) as u32);
@@ -1105,6 +1110,26 @@ impl Decoder for ZenDecoder {
 
         // Animation path: use persistent full-frame decoder
         let is_animated = matches!(info.sequence, zc::ImageSequence::Animation { .. });
+        if let Some(t) = self.target_frame {
+            match info.sequence {
+                zc::ImageSequence::Animation { frame_count: Some(fc), .. } if t >= fc => {
+                    return Err(nerror!(
+                        ErrorKind::InvalidArgument,
+                        "Requested frame {} out of range (image has {} frames)",
+                        t,
+                        fc
+                    ));
+                }
+                zc::ImageSequence::Single if !always_use_frame_decoder(self.format) && t > 0 => {
+                    return Err(nerror!(
+                        ErrorKind::InvalidArgument,
+                        "Requested frame {} out of range (image has 1 frame)",
+                        t
+                    ));
+                }
+                _ => {}
+            }
+        }
         if always_use_frame_decoder(self.format) || is_animated || self.frame_dec.is_some() {
             self.refresh_thread_pool(c.current_security().max_threads);
             if self.frame_dec.is_none() {
@@ -1164,8 +1189,18 @@ impl Decoder for ZenDecoder {
                 .map_err(|e| map_codec_error(err_kind.clone(), "frame decode", &*e))?
             };
 
-            let frame = frame
-                .ok_or_else(|| nerror!(ErrorKind::InvalidOperation, "No more frames available"))?;
+            let frame = frame.ok_or_else(|| {
+                if let Some(t) = self.target_frame {
+                    nerror!(
+                        ErrorKind::InvalidArgument,
+                        "Requested frame {} out of range (no frame at index {})",
+                        t,
+                        t
+                    )
+                } else {
+                    nerror!(ErrorKind::InvalidOperation, "No more frames available")
+                }
+            })?;
 
             let (w, h) = {
                 let ps = frame.pixels();

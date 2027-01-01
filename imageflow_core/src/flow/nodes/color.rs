@@ -73,7 +73,7 @@ impl NodeDefOneInputExpand for ColorFilterSrgb {
                 nodes.push(Node::n(&ENABLE_TRANSPARENCY, NodeParams::None));
             }
             nodes.push(Node::n(
-                &COLOR_MATRIX_SRGB_MUTATE,
+                &COLOR_MATRIX_SRGB,
                 NodeParams::Json(s::Node::ColorMatrixSrgb { matrix }),
             ));
 

@@ -571,6 +571,9 @@ impl Ir4Layout {
         if let Some(c) = self.i.s_saturation {
             b.add(s::Node::ColorFilterSrgb(s::ColorFilterSrgb::Saturation(c)));
         }
+        if let Some(true) = self.i.s_invert {
+            b.add(s::Node::ColorFilterSrgb(s::ColorFilterSrgb::Invert));
+        }
         if let Some(true) = self.i.s_sepia {
             b.add(s::Node::ColorFilterSrgb(s::ColorFilterSrgb::Sepia));
         }

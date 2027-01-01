@@ -25,7 +25,7 @@ pub fn notify_graph_changed(
         // println!("record_graph_versions=true, current_graph_version={}", current_graph_version);
     }
     if r.current_graph_version == 0 {
-        job_delete_graphviz(r.debug_job_id).unwrap();
+        job_delete_graphviz(r.debug_job_id).map_err(FlowError::from_visualizer)?;
     }
 
     let prev_graph_version = r.current_graph_version - 1;
@@ -35,17 +35,15 @@ pub fn notify_graph_changed(
     let current_filename =
         format!("job_{}_graph_version_{}.dot", r.debug_job_id, r.current_graph_version);
     {
-        let mut f = File::create(&current_filename).unwrap();
-        print_graph(c, &mut f, graph_ref, Some(&frame_prefix)).unwrap();
+        let mut f = File::create(&current_filename).map_err(FlowError::from_visualizer)?;
+        print_graph(c, &mut f, graph_ref, Some(&frame_prefix))?;
         // eprintln!("Writing graph debug file {}", &current_filename);
     }
     if prev_graph_version >= 0 {
         let prev_filename =
             format!("job_{}_graph_version_{}.dot", r.debug_job_id, prev_graph_version);
-        if files_identical(&current_filename, &prev_filename).unwrap_or_else(|_| {
-            panic!("Comparison err'd for {} and {}", current_filename, prev_filename)
-        }) {
-            std::fs::remove_file(&current_filename).unwrap();
+        if files_identical(&current_filename, &prev_filename).map_err(FlowError::from_visualizer)? {
+            std::fs::remove_file(&current_filename).map_err(FlowError::from_visualizer)?;
 
             // Next time we will overwrite the duplicate graph. The last two graphs may
             // remain dupes

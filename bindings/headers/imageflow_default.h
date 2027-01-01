@@ -561,7 +561,10 @@ void imageflow_context_request_cancellation(struct imageflow_context *context);
 //
 // # Panics
 //
-// Internal panics are caught and converted to error responses. Check the response status code.
+// Internal panics are caught, poison the context, and are converted to a JSON error response
+// (HTTP 500) when allocation succeeds, or NULL if an error response cannot be allocated.
+// Always check the returned pointer for NULL before dereferencing, then inspect the response
+// status code.
 //
 // # Thread Safety
 //
