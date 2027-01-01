@@ -34,7 +34,7 @@ doctest = false
 libc = "0.2"
 imageflow_core = { path = "../imageflow_core", version = "*"}
 backtrace = "*"
-base64="0.22"
+base64="0.23"
 
 [build-dependencies]
 imageflow_helpers = { path = "../imageflow_helpers", version = "*"}
