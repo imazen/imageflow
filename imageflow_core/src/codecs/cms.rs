@@ -5,12 +5,14 @@ use crate::{FlowError, Result};
 use std::sync::{Arc, Mutex, PoisonError};
 use zenhash::Xxh3;
 use zenpixels::{
-    AlphaMode, ChannelOrder, ColorSpace, CustomPrimaries, Gamma, PixelFormat, Primaries,
-    RenderingIntent, SampleLayout, SampleType, SignalRange, Transfer,
+    AlphaMode, ChannelOrder, ColorSpace, CustomPrimaries, Gamma, PeakSource, PixelBuf, PixelFormat,
+    Primaries, RenderingIntent, SampleLayout, SampleType, SignalRange, Transfer,
 };
 #[cfg(feature = "moxcms")]
 use zenpixels_convert::MoxCms;
-use zenpixels_convert::{ColorServices, ConvertPolicy, Lcms, RowPlan};
+use zenpixels_convert::{
+    AlphaPolicy, ColorServices, ConvertPolicy, GamutPolicy, Lcms, PixelPlan, RowPlan,
+};
 
 /// Selects which Pure safe-Rust CMS backend to use for color profile transforms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,6 +133,12 @@ impl SingleBackend {
         }
     }
 
+    /// Rendering intent used for ICC profiles.
+    ///
+    /// Note (`#804`): `Lcms` uses `Perceptual` to preserve existing Imageflow
+    /// ICC visual baselines, while optional `Moxcms` uses `RelativeColorimetric`
+    /// (matching browsers/Skia for RGB profiles). Both backends share identical
+    /// CICP/BT.2446A HDR tone mapping.
     fn intent_for_icc(self) -> RenderingIntent {
         match self {
             SingleBackend::Lcms => RenderingIntent::Perceptual,
@@ -191,131 +199,156 @@ fn cache_key(backend: SingleBackend, profile: &SourceProfile) -> u64 {
     h.digest()
 }
 
+fn cicp_color_space(
+    color_primaries: u8,
+    transfer_characteristics: u8,
+    full_range: bool,
+    alpha: AlphaMode,
+) -> Result<ColorSpace> {
+    let primaries = if color_primaries == 2 {
+        Primaries::Bt709
+    } else {
+        Primaries::from_cicp(color_primaries).ok_or_else(|| {
+            nerror!(
+                ErrorKind::ColorProfileError,
+                "Unsupported CICP color primaries code: {}",
+                color_primaries
+            )
+        })?
+    };
+    let transfer = if transfer_characteristics == 2 {
+        Transfer::Srgb
+    } else {
+        Transfer::from_cicp(transfer_characteristics).ok_or_else(|| {
+            nerror!(
+                ErrorKind::ColorProfileError,
+                "Unsupported CICP transfer characteristics code: {}",
+                transfer_characteristics
+            )
+        })?
+    };
+    let range = if full_range { SignalRange::Full } else { SignalRange::Narrow };
+    Ok(ColorSpace::rgb(primaries, transfer, range, alpha, None))
+}
+
+fn hdr_display_policy(services: &ColorServices) -> ConvertPolicy {
+    ConvertPolicy::display_sdr_bt2408()
+        .with_gamut(GamutPolicy::SoftCompress)
+        .with_alpha(AlphaPolicy::DiscardUnchecked)
+        .with_icc_substitution(false)
+        .with_color_services(services)
+}
+
 fn build_plan(backend: SingleBackend, profile: &SourceProfile) -> Result<RowPlan> {
     let services = backend.color_services();
-    let policy = ConvertPolicy::permissive()
-        .with_icc_substitution(false)
-        .with_tone_mapping(false)
-        .with_color_services(&services);
+    let policy = if profile.is_hdr() {
+        hdr_display_policy(&services)
+    } else {
+        ConvertPolicy::permissive()
+            .with_icc_substitution(false)
+            .with_tone_mapping(false)
+            .with_color_services(&services)
+    };
 
-    let (src_fmt, dst_fmt) =
-        match profile {
-            SourceProfile::Srgb => (PixelFormat::RGBA8_SRGB, PixelFormat::RGBA8_SRGB),
-            SourceProfile::IccProfile(bytes) => {
-                let cs = ColorSpace::icc(
-                    Arc::from(bytes.as_slice()),
-                    3,
-                    AlphaMode::Straight,
-                    backend.intent_for_icc(),
-                );
-                let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
-                    FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC RGB format", &e)
-                })?;
-                (src, PixelFormat::RGBA8_SRGB)
-            }
-            SourceProfile::IccProfileGray(bytes) => {
-                let cs = ColorSpace::icc(
-                    Arc::from(bytes.as_slice()),
-                    1,
-                    AlphaMode::Straight,
-                    backend.intent_for_icc(),
-                );
-                let src = PixelFormat::new(SampleLayout::GRAYA8, cs).map_err(|e| {
-                    FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC Gray format", &e)
-                })?;
-                (src, PixelFormat::RGBA8_SRGB)
-            }
-            SourceProfile::CmykIcc(bytes) => {
-                let cs = ColorSpace::icc(
-                    Arc::from(bytes.as_slice()),
-                    4,
-                    AlphaMode::None,
-                    backend.intent_for_icc(),
-                );
-                let src = PixelFormat::new(
-                    SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted),
-                    cs,
-                )
-                .map_err(|e| {
-                    FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC CMYK format", &e)
-                })?;
-                let dst = PixelFormat::new(
-                    SampleLayout::RGBA8,
-                    ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
-                )
-                .map_err(|e| {
-                    FlowError::from_at_error(ErrorKind::ColorProfileError, "sRGB opaque dst", &e)
-                })?;
-                (src, dst)
-            }
-            SourceProfile::Cicp { color_primaries, transfer_characteristics, .. } => {
-                let primaries = if *color_primaries == 2 {
-                    Primaries::Bt709
-                } else {
-                    Primaries::from_cicp(*color_primaries).ok_or_else(|| {
-                        nerror!(
+    let (src_fmt, dst_fmt) = match profile {
+        SourceProfile::Srgb => (PixelFormat::RGBA8_SRGB, PixelFormat::RGBA8_SRGB),
+        SourceProfile::IccProfile(bytes) => {
+            let cs = ColorSpace::icc(
+                Arc::from(bytes.as_slice()),
+                3,
+                AlphaMode::Straight,
+                backend.intent_for_icc(),
+            );
+            let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC RGB format", &e)
+            })?;
+            (src, PixelFormat::RGBA8_SRGB)
+        }
+        SourceProfile::IccProfileGray(bytes) => {
+            let cs = ColorSpace::icc(
+                Arc::from(bytes.as_slice()),
+                1,
+                AlphaMode::Straight,
+                backend.intent_for_icc(),
+            );
+            let src = PixelFormat::new(SampleLayout::GRAYA8, cs).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "ICC Gray format", &e)
+            })?;
+            (src, PixelFormat::RGBA8_SRGB)
+        }
+        SourceProfile::CmykIcc(bytes) => {
+            let cs = ColorSpace::icc(
+                Arc::from(bytes.as_slice()),
+                4,
+                AlphaMode::None,
+                backend.intent_for_icc(),
+            );
+            let src =
+                PixelFormat::new(SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted), cs)
+                    .map_err(|e| {
+                        FlowError::from_at_error(
                             ErrorKind::ColorProfileError,
-                            "Unsupported CICP color primaries code: {}",
-                            color_primaries
+                            "ICC CMYK format",
+                            &e,
                         )
-                    })?
-                };
-                let transfer = if *transfer_characteristics == 2 {
-                    Transfer::Srgb
-                } else {
-                    Transfer::from_cicp(*transfer_characteristics).ok_or_else(|| {
-                        nerror!(
-                            ErrorKind::ColorProfileError,
-                            "Unsupported CICP transfer characteristics code: {}",
-                            transfer_characteristics
-                        )
-                    })?
-                };
-                let cs = ColorSpace::SRGB
-                    .with_primaries(primaries)
-                    .with_transfer(transfer)
-                    .with_alpha(AlphaMode::Straight);
-                let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
-                    FlowError::from_at_error(ErrorKind::ColorProfileError, "CICP format", &e)
-                })?;
-                (src, PixelFormat::RGBA8_SRGB)
-            }
-            SourceProfile::GammaPrimaries {
-                gamma,
-                white_x,
-                white_y,
-                red_x,
-                red_y,
-                green_x,
-                green_y,
-                blue_x,
-                blue_y,
-            } => {
-                let primaries = CustomPrimaries::new(
-                    (*red_x as f32, *red_y as f32),
-                    (*green_x as f32, *green_y as f32),
-                    (*blue_x as f32, *blue_y as f32),
-                    (*white_x as f32, *white_y as f32),
-                )
-                .ok_or_else(|| {
-                    nerror!(ErrorKind::ColorProfileError, "Invalid PNG cHRM chromaticities")
-                })?;
-                let decoded_gamma = Gamma::from_encoding_gamma(*gamma as f32).ok_or_else(|| {
-                    nerror!(ErrorKind::ColorProfileError, "Invalid PNG gAMA value: {}", gamma)
-                })?;
-                let cs = ColorSpace::rgb_custom(
-                    primaries,
-                    Transfer::Gamma(decoded_gamma),
-                    SignalRange::Full,
-                    AlphaMode::Straight,
-                    None,
-                );
-                let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
-                    FlowError::from_at_error(ErrorKind::ColorProfileError, "gAMA+cHRM format", &e)
-                })?;
-                (src, PixelFormat::RGBA8_SRGB)
-            }
-        };
+                    })?;
+            let dst = PixelFormat::new(
+                SampleLayout::RGBA8,
+                ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+            )
+            .map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "sRGB opaque dst", &e)
+            })?;
+            (src, dst)
+        }
+        SourceProfile::Cicp { color_primaries, transfer_characteristics, full_range, .. } => {
+            let cs = cicp_color_space(
+                *color_primaries,
+                *transfer_characteristics,
+                *full_range,
+                AlphaMode::Straight,
+            )?;
+            let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "CICP format", &e)
+            })?;
+            (src, PixelFormat::RGBA8_SRGB)
+        }
+        SourceProfile::GammaPrimaries {
+            gamma,
+            white_x,
+            white_y,
+            red_x,
+            red_y,
+            green_x,
+            green_y,
+            blue_x,
+            blue_y,
+        } => {
+            let primaries = CustomPrimaries::new(
+                (*red_x as f32, *red_y as f32),
+                (*green_x as f32, *green_y as f32),
+                (*blue_x as f32, *blue_y as f32),
+                (*white_x as f32, *white_y as f32),
+            )
+            .ok_or_else(|| {
+                nerror!(ErrorKind::ColorProfileError, "Invalid PNG cHRM chromaticities")
+            })?;
+            let decoded_gamma = Gamma::from_encoding_gamma(*gamma as f32).ok_or_else(|| {
+                nerror!(ErrorKind::ColorProfileError, "Invalid PNG gAMA value: {}", gamma)
+            })?;
+            let cs = ColorSpace::rgb_custom(
+                primaries,
+                Transfer::Gamma(decoded_gamma),
+                SignalRange::Full,
+                AlphaMode::Straight,
+                None,
+            );
+            let src = PixelFormat::new(SampleLayout::RGBA8, cs).map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "gAMA+cHRM format", &e)
+            })?;
+            (src, PixelFormat::RGBA8_SRGB)
+        }
+    };
 
     RowPlan::build(src_fmt, dst_fmt, &policy, None).map_err(|e| {
         FlowError::from_at_error(ErrorKind::ColorProfileError, "CMS RowPlan build", &e)
@@ -364,6 +397,88 @@ fn transform_with_backend(
         }
     }
     Ok(())
+}
+
+/// Tone-map a high-precision (or 8-bit) HDR CICP `PixelBuf` directly to an
+/// SDR `RGBA8_SRGB` [`Bitmap`] using ITU-R BT.2446 Method A (`bt2446a`) +
+/// OKLch soft gamut compression (`SoftCompress`) and streaming peak measurement.
+///
+/// Running on the codec's native `U16` / `F32` buffer avoids pre-quantizing
+/// 10/12/16-bit PQ or HLG highlights down to 8-bit before tone mapping.
+pub fn tone_map_hdr_buf_to_bitmap(
+    buf: PixelBuf,
+    profile: &SourceProfile,
+    has_alpha: bool,
+    pulse: Option<&dyn zc::how_far::Pulse>,
+) -> Result<Bitmap> {
+    let SourceProfile::Cicp { color_primaries, transfer_characteristics, full_range, .. } = profile
+    else {
+        return Bitmap::from_decoded_pixel_buf(buf, has_alpha);
+    };
+
+    let layout = buf.format().layout();
+    let src_alpha = if layout.order().has_alpha_slot() {
+        let existing = buf.format().color().alpha();
+        if existing == AlphaMode::None {
+            AlphaMode::Straight
+        } else {
+            existing
+        }
+    } else {
+        AlphaMode::None
+    };
+
+    let cs = if matches!(layout.order(), ChannelOrder::Gray | ChannelOrder::GrayAlpha) {
+        let transfer = Transfer::from_cicp(*transfer_characteristics).ok_or_else(|| {
+            nerror!(
+                ErrorKind::ColorProfileError,
+                "Unsupported CICP transfer characteristics code: {}",
+                transfer_characteristics
+            )
+        })?;
+        let range = if *full_range { SignalRange::Full } else { SignalRange::Narrow };
+        ColorSpace::gray(transfer, range, src_alpha, None)
+    } else {
+        cicp_color_space(*color_primaries, *transfer_characteristics, *full_range, src_alpha)?
+    };
+
+    let relabeled = buf.relabel_color(cs).map_err(|e| {
+        FlowError::from_at_error(ErrorKind::ColorProfileError, "HDR relabel color", &e)
+    })?;
+
+    let backend = match CmsBackend::default_for_context() {
+        #[cfg(feature = "moxcms")]
+        CmsBackend::Moxcms => SingleBackend::Moxcms,
+        _ => SingleBackend::Lcms,
+    };
+    let services = backend.color_services();
+    let policy = hdr_display_policy(&services);
+
+    let dst_fmt = if has_alpha {
+        PixelFormat::RGBA8_SRGB
+    } else {
+        PixelFormat::new(SampleLayout::RGBA8, ColorSpace::SRGB.with_alpha(AlphaMode::Opaque))
+            .map_err(|e| {
+                FlowError::from_at_error(ErrorKind::ColorProfileError, "SDR opaque dst", &e)
+            })?
+    };
+
+    let plan = PixelPlan::build_with_pulse(
+        relabeled.format(),
+        &dst_fmt,
+        &policy,
+        PeakSource::Measured,
+        pulse,
+    )
+    .map_err(|e| {
+        FlowError::from_at_error(ErrorKind::ColorProfileError, "HDR tone map plan build", &e)
+    })?;
+
+    let sdr_buf = plan.execute_with_pulse(&relabeled, pulse).map_err(|e| {
+        FlowError::from_at_error(ErrorKind::ColorProfileError, "HDR tone map execute", &e)
+    })?;
+
+    Bitmap::from_decoded_pixel_buf(sdr_buf, has_alpha)
 }
 
 /// Dispatch a source profile → sRGB transform to the selected native Rust backend.
