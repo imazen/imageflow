@@ -13,7 +13,7 @@ The querystring API is concise and compatible with ImageResizer 4 URLs, while th
 
 ### Highlights
 
-* **Pure safe-Rust codecs:** JPEG, PNG, WebP, GIF, AVIF, JPEG XL, and BMP decoding and encoding.
+* **Pure safe-Rust codecs:** JPEG, PNG, WebP, GIF, AVIF, JPEG XL, and BMP decoding and encoding by default, plus opt-in Pure safe-Rust decoding for TIFF/BigTIFF (`tiff`), ICO (`ico`), and DNG/Camera RAW (`raw`).
 * **Color management & HDR tone mapping:** ICC profiles (RGB, Grayscale, CMYK), PNG `cICP`/`sRGB`/`gAMA`+`cHRM`, and native high-bit-depth PQ/HLG HDR-to-SDR tone mapping via ITU-R BT.2446A + OKLch soft gamut compression.
 * **Smart cropping:** Content-aware saliency, person segmentation, face detection, and manual focus rectangles (`c.focus`, `c.salientareas`, `Node::SmartCrop`).
 * **Neural upscaling & JPEG restoration:** CPU ×4 super-resolution (`up.filter=sr`) and opt-in neural JPEG artifact removal (`jpeg.restore=fast|smart`).

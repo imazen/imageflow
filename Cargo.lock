@@ -1036,6 +1036,7 @@ version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
 dependencies = [
+ "bytemuck",
  "cfg-if",
  "crunchy",
  "zerocopy",
@@ -1359,12 +1360,14 @@ dependencies = [
  "zenpixels",
  "zenpixels-convert",
  "zenpng",
+ "zenraw",
  "zenresize",
  "zensally",
  "zensally-micro",
  "zensim",
  "zensim-regress",
  "zensr",
+ "zentiff",
  "zenwebp",
 ]
 
@@ -3914,19 +3917,17 @@ dependencies = [
 
 [[package]]
 name = "zenbitmaps"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60bcb4af6a714ce4c2cd383beb28c3695110ae3dddf9962aa026ed4a3ee5e810"
+version = "0.3.0"
+source = "git+https://github.com/imazen/zenbitmaps.git?rev=74bbd10bde8d2707afcbc04c0e8d308cc8bb7a21#74bbd10bde8d2707afcbc04c0e8d308cc8bb7a21"
 dependencies = [
  "bytemuck",
  "enough",
- "imgref",
- "rgb",
  "thiserror 2.0.28",
  "whereat",
  "zencodec",
  "zenpixels",
  "zenpixels-convert",
+ "zenpng",
 ]
 
 [[package]]
@@ -3967,6 +3968,18 @@ checksum = "7bcbf9ff2659ff4fef4867952c4471ef1c6b0e6580b88d99353df3b627feb01f"
 dependencies = [
  "enough",
  "spin",
+ "zencodec",
+ "zenpixels",
+]
+
+[[package]]
+name = "zencodec-io"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ef31d8edd15035b1fcf0d870854494c27589dea86f5d135dd4217c7f4186d45"
+dependencies = [
+ "enough",
+ "how-far",
  "zencodec",
  "zenpixels",
 ]
@@ -4282,6 +4295,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "zenraw"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32bb3fe46baaf8c9dad955b2778d6e662da87992aae7fe3fdc883e4f2f0e2c3a"
+dependencies = [
+ "enough",
+ "how-far",
+ "thiserror 2.0.28",
+ "whereat",
+ "zencodec",
+ "zenpixels",
+ "zenraw-cameras",
+ "zenraw-develop",
+ "zenraw-parse",
+]
+
+[[package]]
+name = "zenraw-cameras"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "106c0ee6e09013243c5cdca7d05ed95b6f130bd39078b7ada6d6f0cb544548d2"
+dependencies = [
+ "whereat",
+ "zenraw-parse",
+]
+
+[[package]]
+name = "zenraw-develop"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3835ae4c74bda4e6ae6a8c09b716bd1012150b977cd48236b6522ad27b420df"
+dependencies = [
+ "archmage",
+ "bytemuck",
+ "enough",
+ "how-far",
+ "linear-srgb 0.7.1",
+ "magemath",
+ "magetypes",
+ "thiserror 2.0.28",
+ "whereat",
+ "zenpixels",
+ "zenraw-parse",
+ "zentone",
+]
+
+[[package]]
+name = "zenraw-parse"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9bff8ba070135410409efb0c6d07ca614b040bc27f0b132f67024a7fbd5bc2c4"
+dependencies = [
+ "bytemuck",
+ "enough",
+ "how-far",
+ "memchr",
+ "thiserror 2.0.28",
+ "whereat",
+]
+
+[[package]]
 name = "zenresize"
 version = "0.5.0"
 source = "git+https://github.com/imazen/zenresize.git?rev=2313c95c2d9a899f8068789f598079f08d6053df#2313c95c2d9a899f8068789f598079f08d6053df"
@@ -4369,6 +4443,43 @@ dependencies = [
  "zenanalyze",
  "zenanalyze-api",
  "zenpixels",
+]
+
+[[package]]
+name = "zentiff"
+version = "0.2.0"
+source = "git+https://github.com/imazen/zentiff.git?rev=8dbf117acbfdc8a9f05c3cdde5feb65f11009343#8dbf117acbfdc8a9f05c3cdde5feb65f11009343"
+dependencies = [
+ "bytemuck",
+ "enough",
+ "half",
+ "how-far",
+ "quick-error",
+ "thiserror 2.0.28",
+ "weezl 0.2.1",
+ "whereat",
+ "zencodec",
+ "zencodec-io",
+ "zenflate 0.6.1",
+ "zenmeta",
+ "zenpixels",
+ "zenpixels-convert",
+]
+
+[[package]]
+name = "zentone"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aee5a9a853e87a344a28acef49ad9df13affad85820127d250cc515efe2130fd"
+dependencies = [
+ "archmage",
+ "how-far",
+ "libm",
+ "linear-srgb 0.7.1",
+ "magetypes",
+ "whereat",
+ "zenpixels",
+ "zenpixels-convert",
 ]
 
 [[package]]

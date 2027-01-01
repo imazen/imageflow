@@ -481,7 +481,14 @@ impl FlowError {
     /// `FlowError`. When the chain contains a `whereat::At<zencodec::CodecError>`,
     /// renders its crate metadata and `full_trace()` (retaining columns, crate
     /// boundaries, and skipped-frame contexts that `Debug` omits).
-    #[cfg(any(feature = "bmp", feature = "gif", feature = "zen-codecs"))]
+    #[cfg(any(
+        feature = "bmp",
+        feature = "gif",
+        feature = "tiff",
+        feature = "ico",
+        feature = "raw",
+        feature = "zen-codecs"
+    ))]
     #[track_caller]
     pub(crate) fn from_dyn_codec_error(
         kind: ErrorKind,

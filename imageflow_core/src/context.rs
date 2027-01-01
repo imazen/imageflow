@@ -694,7 +694,13 @@ impl Context {
     /// An owned, cloneable cancellation token for codec jobs that take ownership
     /// of a stop signal (zencodec `SharedPulse`). Shares the same atomic flag
     /// as [`Context::stop`] with zero extra allocations.
-    #[cfg(any(feature = "bmp", feature = "gif"))]
+    #[cfg(any(
+        feature = "bmp",
+        feature = "gif",
+        feature = "tiff",
+        feature = "ico",
+        feature = "raw"
+    ))]
     #[inline]
     pub(crate) fn cancellation_token(&self) -> impl Stop + Clone + 'static {
         self.cancellation_token.clone()

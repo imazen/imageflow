@@ -684,6 +684,33 @@ impl Bitmap {
         Ok(bitmap)
     }
 
+    /// Convert a borrowed decoded `zenpixels::PixelView` into an RGBA/RGBx `Bitmap`.
+    #[cfg(feature = "tiff")]
+    pub(crate) fn from_decoded_pixel_view(
+        view: &PixelView<'_>,
+        has_alpha: bool,
+    ) -> Result<Bitmap, FlowError> {
+        let w = view.width();
+        let h = view.height();
+        if w == 0 || h == 0 {
+            return Err(nerror!(ErrorKind::InvalidArgument, "Bitmap dimensions cannot be zero"));
+        }
+        if w > i32::MAX as u32 || h > i32::MAX as u32 {
+            return Err(nerror!(
+                ErrorKind::InvalidArgument,
+                "Bitmap dimensions {}x{} would cause i32 overflow (max i32 is {})",
+                w,
+                h,
+                i32::MAX
+            ));
+        }
+        let mut bitmap =
+            Bitmap::create_u8(w, h, PixelLayout::RGBA, has_alpha, BitmapCompositing::ReplaceSelf)?;
+        let (dst, dst_stride) = bitmap.as_strided_mut();
+        copy_pixel_view_to_bitmap(dst, dst_stride, view)?;
+        Ok(bitmap)
+    }
+
     pub fn crop(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> Result<(), FlowError> {
         let (w, h) = (self.w(), self.h());
         if x2 <= x1 || y2 <= y1 || x2 > w || y2 > h {
