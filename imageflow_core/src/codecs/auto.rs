@@ -443,14 +443,42 @@ fn create_encoder_auto(
             OutputImageFormat::Jxl => {
                 #[cfg(feature = "zen-codecs")]
                 {
-                    let generic_quality =
-                        details.quality_profile.map(|qp| zencodec_generic_quality(&qp));
-                    let lossless = details.needs_lossless.unwrap_or(false);
+                    let profile_hints = details
+                        .quality_profile
+                        .map(|qp| get_quality_hints_with_dpr(&qp, details.quality_profile_dpr));
+                    let jxl_hints = details.encoder_hints.and_then(|h| h.jxl);
+                    let manual_lossless = match jxl_hints.and_then(|h| h.lossless) {
+                        Some(s::BoolKeep::Keep) => Some(
+                            details.source_image_info.map(|info| info.lossless).unwrap_or(false),
+                        ),
+                        Some(s::BoolKeep::True) => Some(true),
+                        Some(s::BoolKeep::False) => Some(false),
+                        None => None,
+                    };
+                    let lossless = details.needs_lossless.or(manual_lossless).unwrap_or(false);
+                    // Explicit per-format hints (distance/quality) win over quality_profile.
+                    let manual_distance = jxl_hints.and_then(|h| h.distance);
+                    let manual_quality = jxl_hints.and_then(|h| h.quality);
+                    let (distance, generic_quality) = if lossless {
+                        (None, None)
+                    } else if let Some(d) = manual_distance {
+                        (Some(d), None)
+                    } else if let Some(q) = manual_quality {
+                        (None, Some(q))
+                    } else if let Some(hints) = profile_hints {
+                        (None, Some(hints.p))
+                    } else {
+                        (None, None)
+                    };
+                    let effort = jxl_hints
+                        .and_then(|h| h.effort)
+                        .or_else(|| profile_hints.map(|h| h.jxl_e).filter(|&e| e > 0));
                     Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_jxl(
                             ctx,
                             io,
-                            None,
+                            distance,
+                            effort,
                             lossless,
                             generic_quality,
                             details.matte.clone(),
@@ -469,18 +497,31 @@ fn create_encoder_auto(
             OutputImageFormat::Avif => {
                 #[cfg(feature = "zen-codecs")]
                 {
-                    // quality_profile drives zencodec's generic-quality knob with the
-                    // profile's libjpeg-turbo-scale quality (zenavif calibrates that to
-                    // a native AVIF quality internally) rather than the raw per-codec
-                    // avif column.
-                    let quality = details.quality_profile.map(|qp| zencodec_generic_quality(&qp));
-                    let speed = details.quality_profile.map(|qp| get_quality_hints(&qp).avif_s);
+                    let profile_hints = details
+                        .quality_profile
+                        .map(|qp| get_quality_hints_with_dpr(&qp, details.quality_profile_dpr));
+                    let avif_hints = details.encoder_hints.and_then(|h| h.avif);
+                    let manual_quality = avif_hints.and_then(|h| h.quality);
+                    let (native_quality, generic_quality) = if let Some(q) = manual_quality {
+                        (Some(q), None)
+                    } else if let Some(hints) = profile_hints {
+                        // quality_profile drives zencodec's generic-quality knob with the
+                        // DPR-adjusted libjpeg-turbo-scale quality (zenavif calibrates that
+                        // to native AVIF quality internally).
+                        (None, Some(hints.p))
+                    } else {
+                        (None, None)
+                    };
+                    let speed = avif_hints
+                        .and_then(|h| h.speed)
+                        .or_else(|| profile_hints.map(|h| h.avif_s));
                     let lossless = details.needs_lossless.unwrap_or(false);
                     Box::new(
                         crate::codecs::zen_encoder::ZenEncoder::create_avif(
                             ctx,
                             io,
-                            quality,
+                            native_quality,
+                            generic_quality,
                             speed,
                             lossless,
                             details.matte.clone(),
@@ -782,18 +823,21 @@ fn create_zen_jpeg_auto(
     let manual_quality = manual_and_default_hints.and_then(|hints| hints.quality);
     let mut progressive =
         manual_and_default_hints.and_then(|hints| hints.progressive).unwrap_or(true);
-    if details.allow.jpeg_progressive != Some(true) {
+    if details.allow.jpeg_progressive == Some(false) {
         progressive = false;
     }
     let style =
         manual_and_default_hints.and_then(|hints| hints.mimic).unwrap_or(JpegEncoderStyle::Default);
 
+    // Explicit per-format / manual quality always wins over quality_profile across all styles.
+    let ssim2_from_profile = profile_hints.map(|hints| libjpeg_turbo_quality_to_ssim2(hints.p));
+
     match style {
         JpegEncoderStyle::Jpegli => {
             let (native_quality, generic_quality) = match manual_quality {
                 Some(q) => (Some(q.clamp(0.0, 100.0) as u8), None),
-                None => match details.quality_profile {
-                    Some(qp) => (None, Some(generic_quality_ssim2(&qp))),
+                None => match ssim2_from_profile {
+                    Some(s2) => (None, Some(s2)),
                     None => (Some(90), None),
                 },
             };
@@ -810,9 +854,8 @@ fn create_zen_jpeg_auto(
             ))
         }
         JpegEncoderStyle::LibjpegTurbo => {
-            let q = profile_hints
-                .map(|hints| hints.moz)
-                .or(manual_quality)
+            let q = manual_quality
+                .or_else(|| profile_hints.map(|hints| hints.moz))
                 .unwrap_or(90.0)
                 .clamp(0.0, 100.0) as i32;
             Ok(Box::new(
@@ -828,14 +871,22 @@ fn create_zen_jpeg_auto(
             ))
         }
         JpegEncoderStyle::Default => {
-            let use_mozjpeg_rs = ctx
-                .enabled_codecs
-                .encoders
-                .contains(&crate::codecs::NamedEncoders::MozjpegRsEncoder);
+            // When Auto format selection chose JPEG over WebP on the jpegli premise
+            // (`details.format.is_none()`), encode with zenjpeg (jpegli) if enabled.
+            // Explicit `format=jpg` keeps mozjpeg-rs by default for legacy parity.
+            let prefer_zenjpeg = details.format.is_none()
+                && ctx
+                    .enabled_codecs
+                    .encoders
+                    .contains(&crate::codecs::NamedEncoders::ZenJpegEncoder);
+            let use_mozjpeg_rs = !prefer_zenjpeg
+                && ctx
+                    .enabled_codecs
+                    .encoders
+                    .contains(&crate::codecs::NamedEncoders::MozjpegRsEncoder);
             if use_mozjpeg_rs {
-                let moz_quality = profile_hints
-                    .map(|hints| hints.moz)
-                    .or(manual_quality)
+                let moz_quality = manual_quality
+                    .or_else(|| profile_hints.map(|hints| hints.moz))
                     .unwrap_or(90.0)
                     .clamp(0.0, 100.0) as u8;
                 Ok(Box::new(
@@ -849,13 +900,11 @@ fn create_zen_jpeg_auto(
                     .map_err(|e| e.at(here!()))?,
                 ))
             } else {
-                // Fall back to `zenjpeg` when `mozjpeg-rs` is denied so
-                // `Format { format: Jpeg }` matches `v1/capabilities`
-                // reporting `jpeg.can_encode == true`.
+                // Use `zenjpeg` (jpegli) for Auto-selected JPEG or when `mozjpeg-rs` is denied.
                 let (native_quality, generic_quality) = match manual_quality {
                     Some(q) => (Some(q.clamp(0.0, 100.0) as u8), None),
-                    None => match details.quality_profile {
-                        Some(qp) => (None, Some(generic_quality_ssim2(&qp))),
+                    None => match ssim2_from_profile {
+                        Some(s2) => (None, Some(s2)),
                         None => (Some(90), None),
                     },
                 };
@@ -873,9 +922,8 @@ fn create_zen_jpeg_auto(
             }
         }
         JpegEncoderStyle::Mozjpeg => {
-            let moz_quality = profile_hints
-                .map(|hints| hints.moz)
-                .or(manual_quality)
+            let moz_quality = manual_quality
+                .or_else(|| profile_hints.map(|hints| hints.moz))
                 .unwrap_or(90.0)
                 .clamp(0.0, 100.0) as u8;
             Ok(Box::new(
@@ -1039,8 +1087,29 @@ fn create_png_auto(
 
     let max_deflate = manual_and_default_hints.and_then(|hints| hints.hint_max_deflate);
 
-    if let Some(profile_hints) = profile_hints {
-        if profile_hints.png == 100 || lossless {
+    if lossless {
+        return create_lossless_png_auto(ctx, io, max_deflate, matte);
+    }
+
+    if manual_quality.is_some() {
+        let manual_quality = manual_quality.map(|s| s.clamp(0.0, 100.0) as u8);
+        let manual_min_quality = manual_and_default_hints
+            .and_then(|hints| hints.min_quality)
+            .map(|s| s.clamp(0.0, 100.0) as u8);
+        let manual_quantization_speed = manual_and_default_hints
+            .and_then(|hints| hints.quantization_speed)
+            .map(|s| s.clamp(1, 10));
+        create_quantized_png_auto(
+            ctx,
+            io,
+            manual_quantization_speed,
+            manual_quality,
+            manual_min_quality,
+            max_deflate,
+            matte,
+        )
+    } else if let Some(profile_hints) = profile_hints {
+        if profile_hints.png == 100 {
             create_lossless_png_auto(ctx, io, max_deflate, matte)
         } else {
             create_quantized_png_auto(
@@ -1055,8 +1124,7 @@ fn create_png_auto(
         }
     } else {
         match png_style {
-            PngEncoderStyle::Pngquant | PngEncoderStyle::Default if !lossless => {
-                let manual_quality = manual_quality.map(|s| s.clamp(0.0, 100.0) as u8);
+            PngEncoderStyle::Pngquant | PngEncoderStyle::Default => {
                 let manual_min_quality = manual_and_default_hints
                     .and_then(|hints| hints.min_quality)
                     .map(|s| s.clamp(0.0, 100.0) as u8);
@@ -1067,7 +1135,7 @@ fn create_png_auto(
                     ctx,
                     io,
                     manual_quantization_speed,
-                    manual_quality,
+                    None,
                     manual_min_quality,
                     max_deflate,
                     matte,
@@ -1311,7 +1379,7 @@ fn format_auto_select(details: &AutoEncoderDetails) -> Option<OutputImageFormat>
     // At high quality ~90+, mozjpeg falls behind webp. (not sure if our custom chrome does)
     // Also assuming if we can't do progressive jpeg, webp pulls ahead
     let approx_quality = approximate_quality_profile(quality_profile);
-    if approx_quality > 90.0 || allowed.jpeg_progressive != Some(true) {
+    if approx_quality > 90.0 || allowed.jpeg_progressive == Some(false) {
         // High quality lossy jxl-d1-e4 > avif-q80-s6 |> jpegli-q91 > webp-q93-m5 > avif-s9 > webp-q94-m2 > mozjpeg
         if allowed.webp == Some(true) {
             // At high quality, webp is the next best option to jpegli, followed by avif, then mozjpeg

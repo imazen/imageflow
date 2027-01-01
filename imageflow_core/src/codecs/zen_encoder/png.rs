@@ -20,8 +20,104 @@ use zc::how_far::StopOnly;
 /// Pixel-count threshold (1 MiPx = 1024×1024) above which `zenpng` enables
 /// `prefer_streaming(true)` (`DowncastFlags::none()`) for strip-capable efforts (0..=15)
 /// so `PngRowEncoder` streams in ~512 KiB strips instead of buffering the full frame,
-/// while imageflow pre-scans opacity and grayscale via `CompactionReport`.
+/// while imageflow pre-scans opacity, grayscale, and sub-byte/palette eligibility.
 pub(super) const PNG_STREAMING_PIXEL_THRESHOLD: u64 = 1_048_576;
+
+/// Fast, zero-heap early-exit check for whether a large PNG (`>= 1 MiPx`) can
+/// benefit from `zenpng`'s sub-byte grayscale (1/2/4-bit) or indexed palette
+/// (`<= 256` unique colors) downcasting.
+///
+/// Photographic images hit >256 unique colors (or a non-sub-byte gray value) in
+/// the first row and exit in microseconds, keeping low-RAM strip streaming active.
+/// B&W scans, line art, and `<= 256`-color graphics return `true` so `zenpng`
+/// runs full lossless packing instead of emitting uncompressed 8-bit grayscale/RGB.
+pub(super) fn png_benefits_from_downcast(
+    view: &zenpixels::PixelView<'_>,
+    actual_has_alpha: bool,
+    is_gray: bool,
+    pulse: Option<&dyn zc::Pulse>,
+) -> Result<bool> {
+    let w = view.width() as usize;
+    let h = view.height() as usize;
+    let bpp = view.format().bytes_per_pixel();
+    if bpp != 4 {
+        return Ok(false);
+    }
+
+    // For opaque grayscale images, streaming already emits 8-bit Gray8 (1 B/px).
+    // Downcasting only saves space when every gray value fits sub-byte gray
+    // (`v % 17 == 0`: 1-bit {0,255}, 2-bit {0,85,170,255}, 4-bit {0,17,...,255})
+    // or has <= 16 distinct shades (4-bit palette).
+    if is_gray && !actual_has_alpha {
+        let mut all_mul_17 = true;
+        let mut seen = [0u64; 4]; // 256-bit set for all u8 values
+        let mut unique = 0u32;
+        for y in 0..h {
+            if y & 63 == 0
+                && let Some(p) = pulse
+                && let Err(reason) = p.check()
+            {
+                return Err(FlowError::from(reason).at(here!()));
+            }
+            let row = &view.row(y as u32)[..w * 4];
+            for px in row.as_chunks::<4>().0 {
+                let g = px[0];
+                if all_mul_17 && g % 17 != 0 {
+                    all_mul_17 = false;
+                }
+                let word = (g >> 6) as usize;
+                let bit = 1u64 << (g & 63);
+                if (seen[word] & bit) == 0 {
+                    seen[word] |= bit;
+                    unique += 1;
+                }
+                if !all_mul_17 && unique > 16 {
+                    return Ok(false);
+                }
+            }
+        }
+        return Ok(all_mul_17 || unique <= 16);
+    }
+
+    // For color or alpha images, check whether <= 256 unique colors exist using
+    // a zero-heap 512-slot open-addressed table on the stack (4 KiB).
+    // Key encoding: (packed_rgba_or_rgb | (1 << 32)) so 0 marks empty slots.
+    const TABLE_SIZE: usize = 512;
+    const TABLE_MASK: usize = TABLE_SIZE - 1;
+    let mut table = [0u64; TABLE_SIZE];
+    let mut unique = 0u32;
+    for y in 0..h {
+        if y & 63 == 0
+            && let Some(p) = pulse
+            && let Err(reason) = p.check()
+        {
+            return Err(FlowError::from(reason).at(here!()));
+        }
+        let row = &view.row(y as u32)[..w * 4];
+        for px in row.as_chunks::<4>().0 {
+            let a = if actual_has_alpha { px[3] } else { 255 };
+            let raw = u32::from_le_bytes([px[0], px[1], px[2], a]);
+            let key = u64::from(raw) | (1u64 << 32);
+            let mut idx = (raw.wrapping_mul(0x9E37_79B1) as usize >> 23) & TABLE_MASK;
+            loop {
+                let slot = table[idx];
+                if slot == key {
+                    break;
+                }
+                if slot == 0 {
+                    unique += 1;
+                    if unique > 256 {
+                        return Ok(false);
+                    }
+                    table[idx] = key;
+                    break;
+                }
+                idx = (idx + 1) & TABLE_MASK;
+            }
+        }
+    }
+    Ok(true)
+}
 
 /// Exact output-size reservation hint for uncompressed PNG (`zlib_compression == 0`)
 /// when collecting into an in-memory `Vec<u8>`, avoiding repeated `Vec` doubling reallocs.

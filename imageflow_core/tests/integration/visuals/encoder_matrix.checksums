@@ -6,11 +6,13 @@
 ## encoder_matrix l6_auto_good_jpeg_only_alpha_matte
 tolerance off-by-one
 x petty-arc-fb6b964a90:xxh3  x86_64-avx512  @ff289211  superseded
-= high-mouse-698d3c0903:xxh3  x86_64-avx512  @421252ac  human-verified (jpg 951B enc:f73f2dd90b82a5c6) vs src:enc_alpha (s2:-288.35 zs:-115.15 d:255)
+x high-mouse-698d3c0903:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= kind-edge-7e6080b9a9:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_auto_good_modern_dpr2_photo
 tolerance off-by-one
-= clear-raven-33d95540dc:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 4432B enc:ebf391b5c3bbd677) vs src:enc_photo_png (s2:84.50 zs:92.94 d:32)
+x clear-raven-33d95540dc:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= first-newt-75d8036c54:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_auto_good_webp_only_gray
 tolerance off-by-one
@@ -26,7 +28,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_auto_high_websafe_jpg
 tolerance off-by-one
-= early-gate-e9a49e2d6f:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2753B enc:c251f351f097d12f) vs src:enc_photo_jpg (s2:86.37 zs:90.92 d:27)
+x early-gate-e9a49e2d6f:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= dire-flux-d5232bf2f9:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_auto_highest_modern_ui
 tolerance off-by-one
@@ -38,11 +41,13 @@ tolerance off-by-one
 
 ## encoder_matrix l6_auto_low_modern_photo
 tolerance off-by-one
-= brown-horn-836ee96e08:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1075B enc:f786748c98e4b768) vs src:enc_photo_png (s2:9.54 zs:38.89 d:137)
+x brown-horn-836ee96e08:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= idle-dock-92785bb1c9:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_auto_lowest_websafe_photo
 tolerance off-by-one
-= lucid-tide-f8afeddd2b:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 737B enc:c1bf35e729ea9100) vs src:enc_photo_png (s2:7.05 zs:25.75 d:143)
+x lucid-tide-f8afeddd2b:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= brisk-glow-b74db8769c:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_auto_medium_websafe_alpha
 tolerance off-by-one
@@ -70,7 +75,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_cmd_jpg_jpegli_q80_photo
 tolerance off-by-one
-= lucky-ark-1f57f5ce7b:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 1635B enc:a511b3685ca0515e) vs src:enc_photo_png (s2:33.78 zs:75.96 d:84)
+x lucky-ark-1f57f5ce7b:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= same-hive-ee130ae7af:xxh3  x86_64-avx512  @af7acde1  human-verified (W2 progressive JPEG default restored)
 
 ## encoder_matrix l6_cmd_jpg_q40_photo
 tolerance off-by-one
@@ -86,7 +92,8 @@ tolerance identical
 
 ## encoder_matrix l6_cmd_jxl_qp_high_photo
 tolerance off-by-one
-= like-fawn-0d13d008aa:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2158B enc:116594f49cb3581c) vs src:enc_photo_png (s2:47.96 zs:89.33 d:142)
+x like-fawn-0d13d008aa:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= aged-sand-314ef56d74:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_cmd_png_libpng_max_ui
 tolerance identical
@@ -111,11 +118,13 @@ tolerance off-by-one
 
 ## encoder_matrix l6_cmd_qp_high_keep_jpg
 tolerance off-by-one
-= early-gate-e9a49e2d6f:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 2753B enc:c251f351f097d12f) vs src:enc_photo_jpg (s2:86.37 zs:90.92 d:27)
+x early-gate-e9a49e2d6f:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= dire-flux-d5232bf2f9:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_cmd_qp_low_webp_photo
 tolerance off-by-one
-= brown-horn-836ee96e08:xxh3  x86_64-avx512  @ff289211  human-verified (jpg 819B enc:d224c98d4cfa31a6) vs src:enc_photo_png (s2:9.54 zs:38.89 d:137)
+x brown-horn-836ee96e08:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= idle-dock-92785bb1c9:xxh3  x86_64-avx512  @af7acde1  human-verified (W5/U7 Auto JPEG -> zenjpeg jpegli)
 
 ## encoder_matrix l6_cmd_webp_lossless_alpha
 tolerance identical
@@ -233,39 +242,48 @@ tolerance identical
 
 ## encoder_matrix l6_format_jxl_qp_good_alpha
 tolerance off-by-one
-= glad-dove-be882cae0b:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 798B enc:a75a5cf4ffbc3dd0) vs src:enc_alpha (s2:90.18 zs:94.52 d:15)
+x glad-dove-be882cae0b:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= cross-bear-af8a22d850:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_good_photo
 tolerance off-by-one
-= bold-frost-ad75fd078c:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1374B enc:378c5e5ba8d2be95) vs src:enc_photo_png (s2:40.71 zs:83.73 d:112)
+x bold-frost-ad75fd078c:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= done-petal-b42c255473:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_good_ui
 tolerance off-by-one
-= dim-flora-a811132f90:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2912B enc:f52d96510f670e42) vs src:enc_ui (s2:28.96 zs:79.59 d:85)
+x dim-flora-a811132f90:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= final-drum-cec79e3150:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_high_alpha
 tolerance off-by-one
-= naval-leaf-b31dfc4e86:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1019B enc:9a0a9550a2abf1f9) vs src:enc_alpha (s2:93.82 zs:96.28 d:8)
+x naval-leaf-b31dfc4e86:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= hazy-rust-4bfbc24723:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_high_photo
 tolerance off-by-one
-= like-fawn-0d13d008aa:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2158B enc:116594f49cb3581c) vs src:enc_photo_png (s2:47.96 zs:89.33 d:142)
+x like-fawn-0d13d008aa:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= aged-sand-314ef56d74:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_high_ui
 tolerance off-by-one
-= slow-sage-c2c21051ba:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 3959B enc:bdd4dd51418abcd9) vs src:enc_ui (s2:45.42 zs:84.92 d:92)
+x slow-sage-c2c21051ba:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= idle-gecko-70b4b0fcd8:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_medium_alpha
 tolerance off-by-one
-= pale-sage-245cf5f465:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 717B enc:b73f2d511aed6f5a) vs src:enc_alpha (s2:88.94 zs:93.17 d:25)
+x pale-sage-245cf5f465:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= bulk-pine-75b138b4fe:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_medium_photo
 tolerance off-by-one
-= lucky-bull-735cd420c2:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1016B enc:d1d1d71fcc725f64) vs src:enc_photo_png (s2:26.33 zs:78.40 d:142)
+x lucky-bull-735cd420c2:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= light-robin-2959dc099d:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_jxl_qp_medium_ui
 tolerance off-by-one
-= dim-glow-faf01e1cd0:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 2473B enc:5002c6d553e534bf) vs src:enc_ui (s2:19.41 zs:75.28 d:83)
+x dim-glow-faf01e1cd0:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= civil-spire-d36bc495e3:xxh3  x86_64-avx512  @af7acde1  human-verified (W3 JXL qp effort forwarding)
 
 ## encoder_matrix l6_format_keep_anim_gif#1@f0
 tolerance off-by-one
@@ -277,7 +295,8 @@ tolerance off-by-one
 
 ## encoder_matrix l6_format_keep_jpg
 tolerance off-by-one
-= dire-oat-1cd5ffdf77:xxh3  x86_64-avx512  @ff289211  human-verified (jxl 1992B enc:4f7280a6b68380cd) vs src:enc_photo_jpg (s2:56.03 zs:88.27 d:98)
+x dire-oat-1cd5ffdf77:xxh3  x86_64-avx512  @af7acde1  superseded (W2/W3/W5/U7 codec quirk fixes)
+= outer-sole-e6da9e1c93:xxh3  x86_64-avx512  @af7acde1  human-verified (W2 progressive JPEG default restored)
 
 ## encoder_matrix l6_format_keep_png
 tolerance off-by-one

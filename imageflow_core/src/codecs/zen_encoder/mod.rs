@@ -7,7 +7,9 @@ mod streaming;
 #[cfg(all(test, feature = "zen-codecs"))]
 mod tests;
 
-use self::png::{uncompressed_png_reserve_hint, PNG_STREAMING_PIXEL_THRESHOLD};
+use self::png::{
+    png_benefits_from_downcast, uncompressed_png_reserve_hint, PNG_STREAMING_PIXEL_THRESHOLD,
+};
 use self::streaming::{
     build_encode_row_plan, check_encode_stage_memory, encode_streaming_via_row_encoder,
     opaque_matte_to_zenpixels_color, predicted_prepare_copy_bytes, prepare_encoder_pixels,
@@ -321,7 +323,8 @@ impl ZenEncoder {
     pub(crate) fn create_avif(
         c: &Context,
         io: IoProxy,
-        quality: Option<f32>,
+        native_quality: Option<f32>,
+        generic_quality: Option<f32>,
         speed: Option<u8>,
         lossless: bool,
         matte: Option<imageflow_types::Color>,
@@ -332,15 +335,18 @@ impl ZenEncoder {
                 "The ZenAvif encoder has been disabled"
             ));
         }
+        use zc::encode::EncoderConfig as _;
         let mut config = zenavif::AvifEncoderConfig::new();
         if lossless {
-            config = config.with_lossless(true);
+            config = config.with_fidelity(Fidelity::Lossless);
+        } else if let Some(q) = native_quality {
+            config = config.with_quality(q.clamp(0.0, 100.0));
         } else {
-            let q = quality.unwrap_or(75.0).clamp(0.0, 100.0);
+            let q = generic_quality.unwrap_or(75.0).clamp(0.0, 100.0);
             config = config.with_generic_quality(q);
         }
         if let Some(s) = speed {
-            config = config.with_effort_u32(s as u32);
+            config = config.with_effort_u32(u32::from(s.clamp(1, 10)));
         }
 
         // AVIF doesn't support alpha in lossy mode without extra work — apply matte if set
@@ -395,6 +401,7 @@ impl ZenEncoder {
         c: &Context,
         io: IoProxy,
         distance: Option<f32>,
+        effort: Option<u8>,
         lossless: bool,
         generic_quality: Option<f32>,
         matte: Option<imageflow_types::Color>,
@@ -406,15 +413,20 @@ impl ZenEncoder {
             ));
         }
         use zc::encode::EncoderConfig as _;
-        let config = if lossless {
+        let mut config = if lossless {
             zenjxl::JxlEncoderConfig::new().with_fidelity(Fidelity::Lossless)
+        } else if let Some(d) = distance {
+            zenjxl::JxlEncoderConfig::new().with_distance(d.clamp(0.0, 25.0))
         } else if let Some(gq) = generic_quality {
-            // quality_profile → calibrated quality via zencodec Fidelity.
-            zenjxl::JxlEncoderConfig::new().with_fidelity(Fidelity::codec_quality(gq))
+            // quality / quality_profile → calibrated quality via zencodec Fidelity.
+            zenjxl::JxlEncoderConfig::new()
+                .with_fidelity(Fidelity::codec_quality(gq.clamp(0.0, 100.0)))
         } else {
-            let d = distance.unwrap_or(1.0).clamp(0.0, 25.0);
-            zenjxl::JxlEncoderConfig::new().with_distance(d)
+            zenjxl::JxlEncoderConfig::new().with_distance(1.0)
         };
+        if let Some(e) = effort {
+            config = config.with_generic_effort(i32::from(e.clamp(1, 10)));
+        }
         Ok(Self::new_zencodec(Box::new(config), io, matte, false, "jxl", "image/jxl"))
     }
 
@@ -659,25 +671,7 @@ impl Encoder for ZenEncoder {
         let src_view_fmt = src_view.format().clone();
 
         // For single-frame Zencodec, pre-scan actual opacity and grayscale via
-        // zenpixels-convert CompactionReport (zero-alloc SIMD early-exit) and
-        // enable codec strip streaming (`prefer_streaming(true)`) for uncompressed
-        // PNG, large strip-capable PNGs (>= 1 MiPx), or tight MemBudgetPolicy.
-        let prefer_streaming = !self.supports_animation
-            && (self.is_uncompressed_png
-                || (self.png_can_strip_stream
-                    && (u64::from(w).saturating_mul(u64::from(h))
-                        >= PNG_STREAMING_PIXEL_THRESHOLD
-                        || c.current_security().mem_budget_policy.is_some())));
-        let streaming_cfg = if prefer_streaming {
-            zencodec_config(&self.mode)
-                .dyn_with_params(&EncodeParams::new().with_prefer_streaming(true))
-                .ok()
-        } else {
-            None
-        };
-        let effective_config: &dyn DynEncoderConfig =
-            streaming_cfg.as_deref().unwrap_or_else(|| zencodec_config(&self.mode));
-
+        // zenpixels-convert CompactionReport (zero-alloc SIMD early-exit).
         let (actual_has_alpha, src_is_gray) = if !self.supports_animation {
             let stop = c.cancellation_token();
             let pulse = StopOnly::borrowed(&stop);
@@ -692,6 +686,41 @@ impl Encoder for ZenEncoder {
         } else {
             (src_alpha_meaningful, false)
         };
+
+        // Enable codec strip streaming (`prefer_streaming(true)`) for uncompressed
+        // PNG, tight MemBudgetPolicy, or large strip-capable PNGs (>= 1 MiPx) that
+        // do NOT benefit from sub-byte grayscale (1/2/4-bit) or <=256-color palette
+        // packing. Photos bail out of the palette scan in row 1 (<10 us) and keep
+        // streaming (~36-48 MiB less RAM); scans and line art stay on the full-frame
+        // `into_encoder()` path so `zenpng` runs sub-byte gray and PLTE packing.
+        let png_wants_full_downcast = !self.supports_animation
+            && self.png_can_strip_stream
+            && !self.is_uncompressed_png
+            && !self.force_rgb24
+            && !self.force_rgba32
+            && c.current_security().mem_budget_policy.is_none()
+            && {
+                let stop = c.cancellation_token();
+                let pulse = StopOnly::borrowed(&stop);
+                png_benefits_from_downcast(&src_view, actual_has_alpha, src_is_gray, Some(&pulse))?
+            };
+        let large_png_streaming = self.png_can_strip_stream
+            && !self.is_uncompressed_png
+            && u64::from(w).saturating_mul(u64::from(h)) >= PNG_STREAMING_PIXEL_THRESHOLD
+            && !png_wants_full_downcast;
+        let prefer_streaming = !self.supports_animation
+            && (self.is_uncompressed_png
+                || large_png_streaming
+                || (self.png_can_strip_stream && c.current_security().mem_budget_policy.is_some()));
+        let streaming_cfg = if prefer_streaming {
+            zencodec_config(&self.mode)
+                .dyn_with_params(&EncodeParams::new().with_prefer_streaming(true))
+                .ok()
+        } else {
+            None
+        };
+        let effective_config: &dyn DynEncoderConfig =
+            streaming_cfg.as_deref().unwrap_or_else(|| zencodec_config(&self.mode));
         let apply_matte_now = self.matte.is_some() && actual_has_alpha;
         let opaque_matte_info = if apply_matte_now {
             opaque_matte_to_zenpixels_color(self.matte.as_ref().unwrap())?
@@ -920,7 +949,8 @@ impl Encoder for ZenEncoder {
         // - `prefer_streaming` is enabled (uncompressed PNG, large strip-capable PNGs, or tight budget),
         // - a private copy or grayscale compaction would otherwise be needed,
         // and the codec supports push_rows with an opaque or absent matte.
-        if (prefer_streaming || !can_borrow_zero_copy)
+        if !png_wants_full_downcast
+            && (prefer_streaming || !can_borrow_zero_copy)
             && effective_config.capabilities().push_rows()
             && (!apply_matte_now || opaque_matte.is_some())
         {

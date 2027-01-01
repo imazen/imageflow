@@ -167,6 +167,47 @@ fn smoke_test_corrupt_jpeg() {
 }
 
 #[test]
+fn smoke_test_corrupt_jpeg_no_crash_and_malformed_header_rejected() {
+    // Truncated JPEG: zenjpeg tolerates truncation without crashing; accept either
+    // clean decode or clean error, never panic.
+    let truncated_steps = vec![Node::CommandString {
+        kind: CommandStringKind::ImageResizer4,
+        value: "format=jpg".to_owned(),
+        decode: Some(0),
+        encode: Some(1),
+        watermarks: None,
+    }];
+    let _ = smoke_test(
+        Some(IoTestEnum::Url(
+            "https://imageflow-resources.s3-us-west-2.amazonaws.com/test_inputs/corrupt.jpg"
+                .to_owned(),
+        )),
+        Some(IoTestEnum::OutputBuffer),
+        None,
+        DEBUG_GRAPH,
+        truncated_steps,
+    );
+
+    // Truly malformed JPEG header must return a clean Err without panicking.
+    let malformed = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x02, 0xDE, 0xAD, 0xBE, 0xEF];
+    let bad_steps = vec![Node::CommandString {
+        kind: CommandStringKind::ImageResizer4,
+        value: "format=jpg".to_owned(),
+        decode: Some(0),
+        encode: Some(1),
+        watermarks: None,
+    }];
+    smoke_test(
+        Some(IoTestEnum::ByteArray(malformed)),
+        Some(IoTestEnum::OutputBuffer),
+        None,
+        DEBUG_GRAPH,
+        bad_steps,
+    )
+    .expect_err("Malformed JPEG header must return Err without crashing");
+}
+
+#[test]
 fn test_encode_jpeg_smoke() {
     let steps = vec![
         Node::Decode { io_id: 0, commands: None },
