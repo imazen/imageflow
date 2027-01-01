@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
+whereat::define_at_crate_info!(path = "imageflow_core/");
+
 #[macro_use]
 pub mod errors;
 pub use crate::errors::*;
