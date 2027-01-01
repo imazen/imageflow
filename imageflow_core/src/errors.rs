@@ -260,16 +260,71 @@ impl CodeLocation {
 
 /// The most widely-used error type. Preferred for its ability to store stack locations,
 /// map to ErrorCategories easily, and include structured information about the problematic
-/// operation node. Stays under 90 bytes, and allocation-free unless (a) a message is used,
-/// (b) more than one stack location is recorded, or (c) structured details are attached.
-/// No allocations ever occur if ErrorKind::AllocationFailed.
-#[derive(Clone, PartialEq)]
+/// operation node. Backed natively by `whereat::AtTraceBoxed` (8 bytes inline), keeping
+/// `size_of::<FlowError>() <= 64` bytes and allocation-free unless (a) a message is used,
+/// (b) a stack location is recorded, or (c) structured details are attached.
+/// No allocations ever occur if `ErrorKind::AllocationFailed`.
 pub struct FlowError {
     pub kind: ErrorKind,
     pub message: String,
-    pub at: ::tinyvec::TinyVec<[CodeLocation; 1]>,
+    trace: ::whereat::AtTraceBoxed,
     pub node: Option<Box<crate::flow::definitions::NodeDebugInfo>>,
     pub details: Option<Box<imageflow_types::json_messages::ErrorDetails>>,
+}
+
+impl PartialEq for FlowError {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.message == other.message
+            && self.node == other.node
+            && self.details == other.details
+    }
+}
+
+impl Clone for FlowError {
+    fn clone(&self) -> Self {
+        let mut trace = ::whereat::AtTraceBoxed::new();
+        if !self.kind.is_oom()
+            && let Some(src) = self.trace.as_ref()
+        {
+            let dst = trace.get_or_insert_mut();
+            if let Some(info) = src.crate_info() {
+                dst.set_crate_info(info);
+            }
+            for frame in src.frames() {
+                dst.push(::whereat::AtFrameOwned::new(frame.location()));
+            }
+        }
+        FlowError {
+            kind: self.kind.clone(),
+            message: self.message.clone(),
+            trace,
+            node: self.node.clone(),
+            details: self.details.clone(),
+        }
+    }
+}
+
+impl ::whereat::AtTraceable for FlowError {
+    fn trace_mut(&mut self) -> &mut ::whereat::AtTrace {
+        let t = self.trace.get_or_insert_mut();
+        if t.crate_info().is_none() {
+            t.set_crate_info(crate::at_crate_info());
+        }
+        t
+    }
+
+    fn trace(&self) -> Option<&::whereat::AtTrace> {
+        self.trace.as_ref()
+    }
+
+    fn fmt_message(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.message.is_empty() {
+            write!(f, "{:?}", self.kind)
+        } else {
+            f.write_str(&self.message)
+        }
+    }
 }
 
 impl From<::imageflow_helpers::colors::ParseColorError> for FlowError {
@@ -491,7 +546,7 @@ fn test_flow_error_size() {
     // print!("size_of(::smallvec::SmallVec<[CodeLocation;1]>) = {}; ", std::mem::size_of::<::smallvec::SmallVec<[CodeLocation;1]>>());
 
     print!("size_of(FlowError) = {} bytes;  ", std::mem::size_of::<FlowError>());
-    assert!(std::mem::size_of::<FlowError>() < 90);
+    assert!(std::mem::size_of::<FlowError>() <= 64);
 }
 
 /// Proves `FlowError::from_codec_error` bridges a zencodec-shaped error losslessly:
@@ -550,7 +605,10 @@ mod codec_error_bridge_tests {
         // context + kind present, and the imageflow call site was recorded:
         assert!(fe.message.contains("unit probe"));
         assert!(fe.message.contains("ImageDecodingError"));
-        assert!(!fe.at.is_empty(), "imageflow call-site location not recorded");
+        assert!(
+            fe.trace().is_some_and(|t| t.frame_count() > 0),
+            "imageflow call-site location not recorded"
+        );
 
         // Regression guard: the OLD bridge used `{}` (At's Display), which drops the
         // trace. Confirm Display alone really lacks it, so this test proves the fix.
@@ -593,7 +651,9 @@ mod codec_error_bridge_tests {
             "skipped-frame context lost: {}",
             fe.message
         );
-        assert_eq!(fe.at[0].line(), caller_line, "caller line mismatch: {:?}", fe.at);
+        let first_line =
+            fe.trace().and_then(|t| t.frames().next()).and_then(|f| f.location()).map(|l| l.line());
+        assert_eq!(first_line, Some(caller_line), "caller line mismatch: {:?}", fe.trace());
     }
 
     #[test]
@@ -617,19 +677,22 @@ mod codec_error_bridge_tests {
     #[test]
     fn map_codec_error_tracks_caller_and_mozjpeg_stop() {
         use crate::codecs::zen_decoder::map_codec_error;
+        let first_line = |fe: &FlowError| {
+            fe.trace().and_then(|t| t.frames().next()).and_then(|f| f.location()).map(|l| l.line())
+        };
         let err_c = mozjpeg_rs::Error::Cancelled;
         let line_1 = line!() + 1;
         let fe_1 = map_codec_error(ErrorKind::ImageEncodingError, "mozjpeg cancel", &err_c);
         assert_eq!(fe_1.kind, ErrorKind::OperationCancelled);
-        assert_eq!(fe_1.at[0].line(), line_1, "map_codec_error must record caller line");
+        assert_eq!(first_line(&fe_1), Some(line_1), "map_codec_error must record caller line");
 
         let err_t = mozjpeg_rs::Error::TimedOut;
         let line_2 = line!() + 1;
         let fe_2 = map_codec_error(ErrorKind::ImageEncodingError, "mozjpeg timeout", &err_t);
         assert_eq!(fe_2.kind, ErrorKind::OperationTimedOut);
         assert_eq!(fe_2.category(), ErrorCategory::OperationTimedOut);
-        assert_eq!(fe_2.at[0].line(), line_2, "distinct call sites must keep distinct lines");
-        assert_ne!(fe_1.at[0].line(), fe_2.at[0].line());
+        assert_eq!(first_line(&fe_2), Some(line_2), "distinct call sites must keep distinct lines");
+        assert_ne!(first_line(&fe_1), first_line(&fe_2));
     }
 }
 
@@ -643,20 +706,32 @@ impl ::std::error::Error for FlowError {
 impl FlowError {
     /// Create a FlowError without a recorded stack location
     pub fn without_location(kind: ErrorKind, message: String) -> Self {
-        FlowError { kind, message, at: ::tinyvec::TinyVec::new(), node: None, details: None }
-    }
-    /// Append the given stack location. Usually invoked as `result.map_err(|e| e.at(here!()))`
-    /// Does nothing if the FlowError is AllocationFailed and inline capacity is full.
-    pub fn at(mut self, c: CodeLocation) -> FlowError {
-        // Prevent allocations when the error is OOM
-        if self.at.len() >= self.at.capacity() {
-            if self.kind.is_oom() {
-                return self;
-            }
-            // Avoid repeated allocations once spilling past inline capacity
-            self.at.reserve(16);
+        FlowError {
+            kind,
+            message,
+            trace: ::whereat::AtTraceBoxed::new(),
+            node: None,
+            details: None,
         }
-        self.at.push(c);
+    }
+
+    /// Return the underlying `whereat::AtTrace`, if any frame has been recorded.
+    pub fn trace(&self) -> Option<&::whereat::AtTrace> {
+        self.trace.as_ref()
+    }
+
+    /// Append the caller's stack location to the `whereat` trace. Usually invoked as
+    /// `result.map_err(|e| e.at(here!()))`. Zero-allocation on `ErrorKind::AllocationFailed`.
+    #[track_caller]
+    pub fn at(mut self, _c: CodeLocation) -> FlowError {
+        if self.kind.is_oom() {
+            return self;
+        }
+        let t = self.trace.get_or_insert_mut();
+        if t.crate_info().is_none() {
+            t.set_crate_info(crate::at_crate_info());
+        }
+        t.push(::whereat::AtFrameOwned::new(Some(::std::panic::Location::caller())));
         self
     }
 
@@ -742,23 +817,15 @@ impl fmt::Debug for FlowError {
             None
         };
 
-        for recorded_frame in &self.at {
-            writeln!(
-                f,
-                "{}:{}:{}",
-                recorded_frame.file(),
-                recorded_frame.line(),
-                recorded_frame.col()
-            )?;
+        if let Some(trace) = self.trace.as_ref() {
+            for frame in trace.frames() {
+                if let Some(loc) = frame.location() {
+                    writeln!(f, "{}:{}:{}", loc.file(), loc.line(), loc.column())?;
 
-            if let Some(ref url) = url {
-                writeln!(
-                    f,
-                    "{}{}#L{}",
-                    url,
-                    recorded_frame.file().replace("\\", "/"),
-                    recorded_frame.line()
-                )?;
+                    if let Some(ref url) = url {
+                        writeln!(f, "{}{}#L{}", url, loc.file().replace('\\', "/"), loc.line())?;
+                    }
+                }
             }
         }
         if let Some(ref n) = self.node {
