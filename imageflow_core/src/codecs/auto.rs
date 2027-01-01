@@ -83,7 +83,7 @@ pub(crate) fn create_encoder(
                     })?;
                 let inner: Box<dyn Encoder> = match picked {
                     crate::codecs::NamedEncoders::ZenGifEncoder => Box::new(
-                        crate::codecs::zen_encoder::ZenEncoder::create_gif(c, io, bitmap_key)
+                        crate::codecs::zen_encoder::ZenEncoder::create_gif(c, io, bitmap_key, None)
                             .map_err(|e| e.at(here!()))?,
                     ),
                     _ => unreachable!("is_gif() matched but no branch handled {:?}", picked),
@@ -395,8 +395,13 @@ fn create_encoder_auto(
                 #[cfg(feature = "gif")]
                 {
                     Box::new(
-                        crate::codecs::zen_encoder::ZenEncoder::create_gif(ctx, io, bitmap_key)
-                            .map_err(|e| e.at(here!()))?,
+                        crate::codecs::zen_encoder::ZenEncoder::create_gif(
+                            ctx,
+                            io,
+                            bitmap_key,
+                            details.matte.clone(),
+                        )
+                        .map_err(|e| e.at(here!()))?,
                     )
                 }
                 #[cfg(not(feature = "gif"))]
@@ -448,6 +453,7 @@ fn create_encoder_auto(
                             None,
                             lossless,
                             generic_quality,
+                            details.matte.clone(),
                         )
                         .map_err(|e| e.at(here!()))?,
                     )
