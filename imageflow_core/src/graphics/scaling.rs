@@ -14,7 +14,7 @@ pub struct ScaleAndRenderParams {
     pub w: u32,
     pub h: u32,
     pub sharpen_percent_goal: f32,
-    pub interpolation_filter: crate::graphics::weights::Filter,
+    pub interpolation_filter: imageflow_types::Filter,
     pub scale_in_colorspace: WorkingFloatspace,
     pub orientation: Orientation,
 }
@@ -385,10 +385,10 @@ fn pixel_desc(alpha_meaningful: bool) -> PixelFormat {
     }
 }
 
-/// Map imageflow's internal Filter enum to zenresize's Filter enum.
+/// Map imageflow's Filter enum to zenresize's Filter enum.
 /// Both share the same filter set (zenresize was extracted from imageflow).
-fn map_filter(f: crate::graphics::weights::Filter) -> ZenFilter {
-    use crate::graphics::weights::Filter;
+fn map_filter(f: imageflow_types::Filter) -> ZenFilter {
+    use imageflow_types::Filter;
     match f {
         Filter::RobidouxFast => ZenFilter::RobidouxFast,
         Filter::Robidoux => ZenFilter::Robidoux,
@@ -399,7 +399,6 @@ fn map_filter(f: crate::graphics::weights::Filter) -> ZenFilter {
         Filter::LanczosSharp => ZenFilter::LanczosSharp,
         Filter::Lanczos2 => ZenFilter::Lanczos2,
         Filter::Lanczos2Sharp => ZenFilter::Lanczos2Sharp,
-        Filter::CubicFast => ZenFilter::CubicFast,
         Filter::Cubic => ZenFilter::Cubic,
         Filter::CubicSharp => ZenFilter::CubicSharp,
         Filter::CatmullRom => ZenFilter::CatmullRom,
@@ -407,20 +406,12 @@ fn map_filter(f: crate::graphics::weights::Filter) -> ZenFilter {
         Filter::CubicBSpline => ZenFilter::CubicBSpline,
         Filter::Hermite => ZenFilter::Hermite,
         Filter::Jinc => ZenFilter::Jinc,
-        Filter::RawLanczos3 => ZenFilter::RawLanczos3,
-        Filter::RawLanczos3Sharp => ZenFilter::RawLanczos3Sharp,
-        Filter::RawLanczos2 => ZenFilter::RawLanczos2,
-        Filter::RawLanczos2Sharp => ZenFilter::RawLanczos2Sharp,
         Filter::Triangle => ZenFilter::Triangle,
         Filter::Linear => ZenFilter::Linear,
         Filter::Box => ZenFilter::Box,
-        Filter::CatmullRomFast => ZenFilter::CatmullRomFast,
-        Filter::CatmullRomFastSharp => ZenFilter::CatmullRomFastSharp,
         Filter::Fastest => ZenFilter::Fastest,
-        Filter::MitchellFast => ZenFilter::MitchellFast,
         Filter::NCubic => ZenFilter::NCubic,
         Filter::NCubicSharp => ZenFilter::NCubicSharp,
-        Filter::LegacyIDCTFilter => ZenFilter::LegacyIDCTFilter,
     }
 }
 
@@ -462,7 +453,7 @@ mod composite_tests {
             w: SIZE,
             h: SIZE,
             sharpen_percent_goal: 0.0,
-            interpolation_filter: crate::graphics::weights::Filter::Robidoux,
+            interpolation_filter: imageflow_types::Filter::Robidoux,
             scale_in_colorspace: WorkingFloatspace::LinearRGB,
             orientation: Orientation::Identity,
         };
@@ -587,7 +578,7 @@ mod composite_tests {
                     w: dst_w,
                     h: dst_h,
                     sharpen_percent_goal: 0.0,
-                    interpolation_filter: crate::graphics::weights::Filter::Robidoux,
+                    interpolation_filter: imageflow_types::Filter::Robidoux,
                     scale_in_colorspace: WorkingFloatspace::LinearRGB,
                     orientation: Orientation::Identity,
                 };

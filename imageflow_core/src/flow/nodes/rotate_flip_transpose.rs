@@ -1,20 +1,25 @@
 use super::internal_prelude::*;
+use crate::graphics::bitmaps::Bitmap;
+use enough::Stop;
 use zenpixels::Orientation;
 use zenpixels_convert::{ConvertError, StopOnly, StopReason};
 
-pub static FLIP_V_PRIMITIVE: FlipVerticalMutNodeDef = FlipVerticalMutNodeDef {};
-pub static FLIP_H_PRIMITIVE: FlipHorizontalMutNodeDef = FlipHorizontalMutNodeDef {};
-pub static FLIP_V: MutProtect<FlipVerticalMutNodeDef> =
+pub static FLIP_V_PRIMITIVE: InPlaceOrientMutDef =
+    InPlaceOrientMutDef { orientation: Orientation::FlipV, fqn: "imazen.flip_vertical_mutate" };
+pub static FLIP_H_PRIMITIVE: InPlaceOrientMutDef =
+    InPlaceOrientMutDef { orientation: Orientation::FlipH, fqn: "imazen.flip_horizontal_mutate" };
+pub static ROTATE_180_PRIMITIVE: InPlaceOrientMutDef =
+    InPlaceOrientMutDef { orientation: Orientation::Rotate180, fqn: "imazen.rotate_180_mutate" };
+
+pub static FLIP_V: MutProtect<InPlaceOrientMutDef> =
     MutProtect { node: &FLIP_V_PRIMITIVE, fqn: "imazen.flip_vertical" };
-pub static FLIP_H: MutProtect<FlipHorizontalMutNodeDef> =
+pub static FLIP_H: MutProtect<InPlaceOrientMutDef> =
     MutProtect { node: &FLIP_H_PRIMITIVE, fqn: "imazen.flip_horizontal" };
+pub static ROTATE_180: MutProtect<InPlaceOrientMutDef> =
+    MutProtect { node: &ROTATE_180_PRIMITIVE, fqn: "imazen.rotate_180" };
+
 pub static APPLY_ORIENTATION: ApplyOrientationDef = ApplyOrientationDef {};
 pub static NO_OP: NoOpDef = NoOpDef {};
-pub static ROTATE_90: Rotate90Def = Rotate90Def {};
-pub static ROTATE_180: Rotate180Def = Rotate180Def {};
-pub static ROTATE_270: Rotate270Def = Rotate270Def {};
-pub static TRANSPOSE: TransposeDef = TransposeDef {};
-pub static TRANSVERSE: TransverseDef = TransverseDef {};
 
 pub static TRANSPOSE_MUT: OrientMutDef =
     OrientMutDef { orientation: Orientation::Transpose, fqn: "imazen.transpose_mut" };
@@ -24,6 +29,15 @@ pub static ROTATE_270_MUT: OrientMutDef =
     OrientMutDef { orientation: Orientation::Rotate270, fqn: "imazen.rotate_270_mut" };
 pub static TRANSVERSE_MUT: OrientMutDef =
     OrientMutDef { orientation: Orientation::Transverse, fqn: "imazen.transverse_mut" };
+
+pub static TRANSPOSE: OrientExpandDef =
+    OrientExpandDef { fqn: "imazen.transpose", mut_node: &TRANSPOSE_MUT };
+pub static TRANSVERSE: OrientExpandDef =
+    OrientExpandDef { fqn: "imazen.transverse", mut_node: &TRANSVERSE_MUT };
+pub static ROTATE_90: OrientExpandDef =
+    OrientExpandDef { fqn: "imazen.rotate_90", mut_node: &ROTATE_90_MUT };
+pub static ROTATE_270: OrientExpandDef =
+    OrientExpandDef { fqn: "imazen.rotate_270", mut_node: &ROTATE_270_MUT };
 
 fn expand_to_orient(
     ctx: &mut OpCtxMut,
@@ -100,15 +114,18 @@ impl NodeDefOneInputExpand for ApplyOrientationDef {
 }
 
 #[derive(Debug, Clone)]
-pub struct TransposeDef;
-impl NodeDef for TransposeDef {
+pub struct OrientExpandDef {
+    fqn: &'static str,
+    mut_node: &'static OrientMutDef,
+}
+impl NodeDef for OrientExpandDef {
     fn as_one_input_expand(&self) -> Option<&dyn NodeDefOneInputExpand> {
         Some(self)
     }
 }
-impl NodeDefOneInputExpand for TransposeDef {
+impl NodeDefOneInputExpand for OrientExpandDef {
     fn fqn(&self) -> &'static str {
-        "imazen.transpose"
+        self.fqn
     }
     fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
         Ok(input.transpose())
@@ -120,32 +137,7 @@ impl NodeDefOneInputExpand for TransposeDef {
         _p: NodeParams,
         parent: FrameInfo,
     ) -> Result<()> {
-        expand_to_orient(ctx, ix, parent, &TRANSPOSE_MUT)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct TransverseDef;
-impl NodeDef for TransverseDef {
-    fn as_one_input_expand(&self) -> Option<&dyn NodeDefOneInputExpand> {
-        Some(self)
-    }
-}
-impl NodeDefOneInputExpand for TransverseDef {
-    fn fqn(&self) -> &'static str {
-        "imazen.transverse"
-    }
-    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
-        Ok(input.transpose())
-    }
-    fn expand(
-        &self,
-        ctx: &mut OpCtxMut,
-        ix: NodeIndex,
-        _p: NodeParams,
-        parent: FrameInfo,
-    ) -> Result<()> {
-        expand_to_orient(ctx, ix, parent, &TRANSVERSE_MUT)
+        expand_to_orient(ctx, ix, parent, self.mut_node)
     }
 }
 
@@ -240,127 +232,160 @@ impl NodeDefOneInputOneCanvas for OrientMutDef {
 }
 
 #[derive(Debug, Clone)]
-pub struct FlipVerticalMutNodeDef;
-impl NodeDef for FlipVerticalMutNodeDef {
+pub struct InPlaceOrientMutDef {
+    orientation: Orientation,
+    fqn: &'static str,
+}
+
+impl NodeDef for InPlaceOrientMutDef {
     fn as_one_mutate_bitmap(&self) -> Option<&dyn NodeDefMutateBitmap> {
         Some(self)
     }
 }
-impl NodeDefMutateBitmap for FlipVerticalMutNodeDef {
+
+impl NodeDefMutateBitmap for InPlaceOrientMutDef {
     fn fqn(&self) -> &'static str {
-        "imazen.flip_vertical_mutate"
+        self.fqn
     }
     fn mutate(&self, c: &Context, bitmap_key: BitmapKey, _p: &NodeParams) -> Result<()> {
         let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
         let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-
-        crate::graphics::flip::flow_bitmap_rgba_flip_vertical_safe(&mut bitmap)
-            .map_err(|e| e.at(here!()))?;
-
-        Ok(())
+        let stop = c.stop();
+        apply_in_place_orientation(&mut bitmap, self.orientation, &stop).map_err(|e| e.at(here!()))
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct FlipHorizontalMutNodeDef;
-impl NodeDef for FlipHorizontalMutNodeDef {
-    fn as_one_mutate_bitmap(&self) -> Option<&dyn NodeDefMutateBitmap> {
-        Some(self)
-    }
-}
-impl NodeDefMutateBitmap for FlipHorizontalMutNodeDef {
-    fn fqn(&self) -> &'static str {
-        "imazen.flip_horizontal_mutate"
-    }
-    fn mutate(&self, c: &Context, bitmap_key: BitmapKey, _p: &NodeParams) -> Result<()> {
-        let bitmaps = c.borrow_bitmaps().map_err(|e| e.at(here!()))?;
-        let mut bitmap = bitmaps.try_borrow_mut(bitmap_key).map_err(|e| e.at(here!()))?;
-        crate::graphics::flip::flow_bitmap_rgba_flip_horizontal_safe(&mut bitmap)
-            .map_err(|e| e.at(here!()))?;
-
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Rotate90Def;
-impl NodeDef for Rotate90Def {
-    fn as_one_input_expand(&self) -> Option<&dyn NodeDefOneInputExpand> {
-        Some(self)
-    }
-}
-impl NodeDefOneInputExpand for Rotate90Def {
-    fn fqn(&self) -> &'static str {
-        "imazen.rotate_90"
-    }
-    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
-        Ok(input.transpose())
-    }
-    fn expand(
-        &self,
-        ctx: &mut OpCtxMut,
-        ix: NodeIndex,
-        _p: NodeParams,
-        parent: FrameInfo,
-    ) -> Result<()> {
-        expand_to_orient(ctx, ix, parent, &ROTATE_90_MUT)
+#[inline]
+fn reverse_row_in_place(row: &mut [u8], bpp: usize) {
+    match bpp {
+        1 => row.reverse(),
+        2 => row.as_chunks_mut::<2>().0.reverse(),
+        3 => row.as_chunks_mut::<3>().0.reverse(),
+        4 => row.as_chunks_mut::<4>().0.reverse(),
+        _ => {
+            let pixels = row.len() / bpp;
+            for i in 0..pixels / 2 {
+                let a = i * bpp;
+                let b = (pixels - 1 - i) * bpp;
+                let (left, right) = row.split_at_mut(b);
+                left[a..a + bpp].swap_with_slice(&mut right[..bpp]);
+            }
+        }
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Rotate270Def;
-impl NodeDef for Rotate270Def {
-    fn as_one_input_expand(&self) -> Option<&dyn NodeDefOneInputExpand> {
-        Some(self)
+/// Apply a non-transposing orientation (`FlipV`, `FlipH`, `Rotate180`) in-place with
+/// zero extra heap allocation across any pixel layout and cooperative cancellation.
+pub(crate) fn apply_in_place_orientation(
+    b: &mut Bitmap,
+    orient: Orientation,
+    stop: &dyn Stop,
+) -> Result<()> {
+    let w = b.w() as usize;
+    let h = b.h() as usize;
+    let bpp = b.bytes_per_pixel();
+    if w == 0 || h == 0 || bpp == 0 {
+        return Ok(());
     }
-}
-impl NodeDefOneInputExpand for Rotate270Def {
-    fn fqn(&self) -> &'static str {
-        "imazen.rotate_270"
-    }
-    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
-        Ok(input.transpose())
-    }
-    fn expand(
-        &self,
-        ctx: &mut OpCtxMut,
-        ix: NodeIndex,
-        _p: NodeParams,
-        parent: FrameInfo,
-    ) -> Result<()> {
-        expand_to_orient(ctx, ix, parent, &ROTATE_270_MUT)
+    let row_bytes = w * bpp;
+    let (data, stride) = b.as_strided_mut();
+
+    match orient {
+        Orientation::Identity => Ok(()),
+        Orientation::FlipH => {
+            for y in 0..h {
+                if y & 63 == 0 {
+                    stop.check().map_err(|r| FlowError::from(r).at(here!()))?;
+                }
+                let start = y * stride;
+                reverse_row_in_place(&mut data[start..start + row_bytes], bpp);
+            }
+            Ok(())
+        }
+        Orientation::FlipV | Orientation::Rotate180 => {
+            let reverse_pixels = orient == Orientation::Rotate180;
+            let half = h / 2;
+            if half > 0 {
+                let (top_half, bottom_half) = data.split_at_mut(half * stride);
+                for y in 0..half {
+                    if y & 63 == 0 {
+                        stop.check().map_err(|r| FlowError::from(r).at(here!()))?;
+                    }
+                    let top_start = y * stride;
+                    let bottom_y = (h - 1 - y) - half;
+                    let bottom_start = bottom_y * stride;
+                    let top_row = &mut top_half[top_start..top_start + row_bytes];
+                    let bot_row = &mut bottom_half[bottom_start..bottom_start + row_bytes];
+                    top_row.swap_with_slice(bot_row);
+                    if reverse_pixels {
+                        reverse_row_in_place(top_row, bpp);
+                        reverse_row_in_place(bot_row, bpp);
+                    }
+                }
+            }
+            if reverse_pixels && h % 2 == 1 {
+                let mid = half * stride;
+                reverse_row_in_place(&mut data[mid..mid + row_bytes], bpp);
+            }
+            Ok(())
+        }
+        _ => Err(nerror!(
+            crate::ErrorKind::InvalidArgument,
+            "Orientation {:?} cannot be applied in-place",
+            orient
+        )),
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Rotate180Def;
-impl NodeDef for Rotate180Def {
-    fn as_one_input_expand(&self) -> Option<&dyn NodeDefOneInputExpand> {
-        Some(self)
-    }
-}
-impl NodeDefOneInputExpand for Rotate180Def {
-    fn fqn(&self) -> &'static str {
-        "imazen.rotate_180"
-    }
-    fn estimate(&self, _p: &NodeParams, input: FrameEstimate) -> Result<FrameEstimate> {
-        Ok(input)
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphics::bitmaps::{Bitmap, BitmapCompositing};
+    use imageflow_types::PixelLayout;
 
-    fn expand(
-        &self,
-        ctx: &mut OpCtxMut,
-        ix: NodeIndex,
-        _p: NodeParams,
-        _parent: FrameInfo,
-    ) -> Result<()> {
-        ctx.replace_node(
-            ix,
-            vec![
-                Node::n(&FLIP_V as &dyn NodeDef, NodeParams::None),
-                Node::n(&FLIP_H, NodeParams::None),
-            ],
-        );
-        Ok(())
+    #[test]
+    fn in_place_orientations_match_zenpixels_convert() {
+        let dims = [(1, 1), (5, 7), (8, 6)];
+        let layouts = [PixelLayout::RGBA, PixelLayout::RGB, PixelLayout::Gray];
+        let orients = [Orientation::FlipH, Orientation::FlipV, Orientation::Rotate180];
+
+        for &(w, h) in &dims {
+            for &layout in &layouts {
+                let mut src =
+                    Bitmap::create_u8(w, h, layout, true, BitmapCompositing::ReplaceSelf).unwrap();
+                let bpp = src.bytes_per_pixel();
+                for y in 0..h {
+                    let row = src.row_mut(y).unwrap();
+                    for x in 0..w as usize {
+                        for c in 0..bpp {
+                            row[x * bpp + c] = ((x * 37 + y as usize * 17 + c * 53) & 0xFF) as u8;
+                        }
+                    }
+                }
+
+                for &orient in &orients {
+                    let expected =
+                        zenpixels_convert::orient::apply_orientation(&src.as_pixel_view(), orient)
+                            .unwrap();
+                    let mut actual =
+                        Bitmap::create_u8(w, h, layout, true, BitmapCompositing::ReplaceSelf)
+                            .unwrap();
+                    for y in 0..h {
+                        actual.row_mut(y).unwrap().copy_from_slice(src.row(y).unwrap());
+                    }
+                    apply_in_place_orientation(&mut actual, orient, &enough::Unstoppable).unwrap();
+
+                    let exp_view = expected.as_view();
+                    let act_view = actual.as_pixel_view();
+                    for y in 0..h {
+                        assert_eq!(
+                            act_view.row(y),
+                            exp_view.row(y),
+                            "mismatch for {w}x{h} {layout:?} {orient:?} row {y}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

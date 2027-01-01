@@ -3,7 +3,6 @@ use imageflow_core::graphics::bitmaps::*;
 use imageflow_core::graphics::color::WorkingFloatspace;
 use imageflow_core::graphics::scaling::ScaleAndRenderParams;
 use imageflow_types::*;
-use itertools::Itertools;
 use std::time::Duration;
 
 fn benchmark_transpose(ctx: &mut Criterion) {
@@ -58,13 +57,20 @@ fn benchmark_flip_v(ctx: &mut Criterion) {
                     .fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string())))
                     .unwrap();
 
+                let mut bitmap_b =
+                    Bitmap::create_u8(w, h, fmt, true, BitmapCompositing::ReplaceSelf).unwrap();
+
                 let mut group =
                     ctx.benchmark_group(format!("flip_v w={} && h={} fmt={:?}", w, h, fmt));
 
                 group.bench_function("Rust", |b| {
                     b.iter(|| {
-                        imageflow_core::graphics::flip::flow_bitmap_rgba_flip_vertical_safe(
-                            &mut bitmap_a,
+                        let src_view = bitmap_a.as_pixel_view();
+                        let mut dst_view = bitmap_b.pixel_buf_mut().as_view_mut();
+                        zenpixels_convert::orient::apply_orientation_into(
+                            &src_view,
+                            zenpixels::Orientation::FlipV,
+                            &mut dst_view,
                         )
                         .unwrap();
                     })
@@ -88,13 +94,20 @@ fn benchmark_flip_h(ctx: &mut Criterion) {
                 a.fill_rect(0, 0, w, h, &Color::Srgb(ColorSrgb::Hex("FF0000FF".to_string())))
                     .unwrap();
 
+                let mut dst =
+                    Bitmap::create_u8(w, h, fmt, true, BitmapCompositing::ReplaceSelf).unwrap();
+
                 let mut group =
                     ctx.benchmark_group(format!("flip_h w={} && h={} fmt={:?}", w, h, fmt));
 
                 group.bench_function("Rust", |b| {
                     b.iter(|| {
-                        imageflow_core::graphics::flip::flow_bitmap_rgba_flip_horizontal_safe(
-                            &mut a,
+                        let src_view = a.as_pixel_view();
+                        let mut dst_view = dst.pixel_buf_mut().as_view_mut();
+                        zenpixels_convert::orient::apply_orientation_into(
+                            &src_view,
+                            zenpixels::Orientation::FlipH,
+                            &mut dst_view,
                         )
                         .unwrap();
                     })
@@ -137,7 +150,7 @@ fn benchmark_scale_2d(ctx: &mut Criterion) {
                         w: 800u32,
                         h: 800u32,
                         sharpen_percent_goal: 0.0,
-                        interpolation_filter: imageflow_core::graphics::weights::Filter::Robidoux,
+                        interpolation_filter: imageflow_types::Filter::Robidoux,
                         scale_in_colorspace: float_space,
                         orientation: zenpixels::Orientation::Identity,
                     };
@@ -219,7 +232,7 @@ fn benchmark_downscaling(ctx: &mut Criterion) {
     let mut output = [[0u8; 8]; 8];
     let input = [0u8; 64];
     let input_ptr = input.as_ptr();
-    let mut row = output.iter_mut().map(|ele| ele.as_mut_ptr()).collect_vec();
+    let mut row: Vec<_> = output.iter_mut().map(|ele| ele.as_mut_ptr()).collect();
     let funs = [
         flow_scale_spatial_srgb_7x7,
         flow_scale_spatial_srgb_6x6,
@@ -349,7 +362,7 @@ fn benchmark_full_scale_pipeline(ctx: &mut Criterion) {
             w: dst_w,
             h: dst_h,
             sharpen_percent_goal: 0.0,
-            interpolation_filter: imageflow_core::graphics::weights::Filter::Robidoux,
+            interpolation_filter: imageflow_types::Filter::Robidoux,
             scale_in_colorspace: WorkingFloatspace::LinearRGB,
             orientation: zenpixels::Orientation::Identity,
         };

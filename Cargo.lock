@@ -1396,14 +1396,12 @@ dependencies = [
  "imageflow_types",
  "imgref",
  "include_dir",
- "itertools 0.16.0",
  "lcms",
  "moxcms 0.9.3",
  "mozjpeg-rs",
  "petgraph",
  "rayon",
  "rgb",
- "safe_unaligned_simd",
  "schemars",
  "seahash",
  "serde",
@@ -1564,15 +1562,6 @@ name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
