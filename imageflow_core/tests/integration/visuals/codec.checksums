@@ -49,9 +49,7 @@ x north-axe-3d46871ac4:sea  x86_64-avx512  @8ca16e2d  superseded
 
 ## test_transparent_png_to_png_rounded_corners shirt_cropped
 tolerance max-delta:1 zensim:99 (dissim 0.01) pixels-changed:1.0%
-= moot-song-b4af647101:sea  x86_64-avx512  @8ca16e2d  new-baseline
-~ next-flock-5c9d9d9c01:sea  x86_64-avx512  @efaa8e2d  auto-accepted vs moot-song-b4af647101:sea (zensim:98.21 (dissim 0.018), 15.9% pixels ±1, max-delta:[1,1,1], category:rounding, biased)
-~ ionic-cloud-e7855fe1f1:sea  x86_64-avx512  @28f838a1  auto-accepted vs moot-song-b4af647101:sea score=97.6 maxΔ=[1,1,1]
+= snowy-stork-10d9a649bf:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_jpeg_crop waterhouse_100x200
 tolerance off-by-one

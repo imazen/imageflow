@@ -368,11 +368,11 @@ tolerance off-by-one
 
 ## graph_core l1_state_after_round_corners_then_draw_compose
 tolerance off-by-one
-= heavy-hill-b9d6631357:xxh3  x86_64-avx512  @ff289211  human-verified (png 873B enc:35979c7265e42de2)
+= deep-wasp-7913cb1d00:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l1_state_after_round_corners_then_draw_overwrite
 tolerance off-by-one
-= heavy-hill-b9d6631357:xxh3  x86_64-avx512  @ff289211  human-verified (png 873B enc:35979c7265e42de2)
+= deep-wasp-7913cb1d00:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l1_state_double_draw_on_opaque_magenta
 tolerance off-by-one
@@ -461,7 +461,7 @@ tolerance off-by-one
 
 ## graph_core l2_cmd_kitchen_sink_server_query
 tolerance off-by-one
-= sharp-cone-24847fd83c:xxh3  x86_64-avx512  @ff289211  human-verified (png 186B enc:ae543c0e27431552)
+= legal-brick-bad1e50145:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l2_cmd_mode_carve
 tolerance off-by-one
@@ -513,15 +513,15 @@ tolerance off-by-one
 
 ## graph_core l2_cmd_roundcorners_4quad_custom
 tolerance off-by-one
-= minor-lime-4dfe010d52:xxh3  x86_64-avx512  @ff289211  human-verified (png 729B enc:db8b090567c908f1)
+= south-glen-9a7ec04ea1:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l2_cmd_roundcorners_uniform_opaque_bg
 tolerance off-by-one
-= mixed-moon-8232df104d:xxh3  x86_64-avx512  @ff289211  human-verified (png 910B enc:6f06d848d16e5fe1)
+= eager-mule-3cab14ff41:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l2_cmd_roundcorners_uniform_transparent
 tolerance off-by-one
-= edgy-arc-5e0df28eaf:xxh3  x86_64-avx512  @ff289211  human-verified (png 781B enc:67ec6265e6a05560)
+= broad-seed-3d9b73f90f:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l2_cmd_sharpen_always_linear
 tolerance off-by-one
@@ -641,7 +641,7 @@ tolerance off-by-one
 
 ## graph_core l3_deep_canvas_chain_all_compositors
 tolerance off-by-one
-= fresh-duck-4b8ba5b4c5:xxh3  x86_64-avx512  @ff289211  human-verified (png 1513B enc:e644864751be9ee3)
+= oral-cub-ab521fc8af:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l3_region_out_of_bounds_bg_fill
 tolerance identical
@@ -845,7 +845,7 @@ tolerance off-by-one
 
 ## graph_core l5_mutprotect_all_6_simultaneous_fanout#5
 tolerance off-by-one
-= deep-flow-7d4d0c7398:xxh3  x86_64-avx512  @ff289211  human-verified (png 358B enc:aecf5c45ef431070) vs src:alpha_dirty (s2:85.59 zs:29.45 d:206)
+= faded-rain-4f76a89ab0:xxh3  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## graph_core l5_mutprotect_all_6_simultaneous_fanout#6
 tolerance off-by-one

@@ -2,7 +2,7 @@
 
 ## test_round_corners_custom_percent semitransparent_mixed_radii
 tolerance off-by-one
-= mad-port-dff48806b5:sea  x86_64-avx512  @8ca16e2d  human-verified
+= solid-fury-b0174d7156:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_fill_rect_original blue_on_transparent
 tolerance off-by-one
@@ -18,7 +18,7 @@ tolerance off-by-one
 
 ## test_round_corners_circle_wide_canvas 200x150_black
 tolerance off-by-one
-= cozy-cloud-312b8c473b:sea  x86_64-avx512  @8ca16e2d  human-verified
+= stark-boot-de2d43a14a:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_partial_region overlap_40pct
 tolerance off-by-one
@@ -26,7 +26,7 @@ tolerance off-by-one
 
 ## test_round_corners_excessive_radius 200x150_r100
 tolerance off-by-one
-= fresh-pine-80bf247392:sea  x86_64-avx512  @8ca16e2d  human-verified
+= dusk-root-3eead16e8c:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_pixels_region pixel_coords
 tolerance off-by-one
@@ -34,19 +34,19 @@ tolerance off-by-one
 
 ## test_round_corners_small 100x100_r5
 tolerance off-by-one
-= sole-wolf-a89e7d6ea8:sea  x86_64-avx512  @8ca16e2d  human-verified
+= lunar-wave-288d4354ed:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_round_corners_custom_pixels semitransparent_mixed_radii
 tolerance off-by-one
-= late-sand-154de3acc8:sea  x86_64-avx512  @8ca16e2d  human-verified
+= few-fern-82c0f2153f:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_round_corners_circle_tall_canvas 150x200_transparent
 tolerance off-by-one
-= final-loom-31f079eefc:sea  x86_64-avx512  @8ca16e2d  human-verified
+= paced-hare-9551d98a63:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_round_image_corners_transparent waterhouse_400x300_r100
 tolerance off-by-one
-= north-doe-e6e0c779a0:sea  x86_64-avx512  @8ca16e2d  human-verified
+= dim-crab-953f3b7457:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_expand_rect fill_expand_hermite_linear
 tolerance off-by-one
@@ -62,11 +62,11 @@ tolerance off-by-one
 
 ## test_round_corners_command_string landscape_mixed_radii_png
 tolerance zensim:92 (dissim 0.08)
-= avid-kelp-a0a5bd26d5:sea  x86_64-avx512  @8ca16e2d  human-verified
+= ripe-reed-045e0a6f51:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_round_corners_large 400x400_r200
 tolerance off-by-one
-= heavy-yew-a70bb2e52e:sea  x86_64-avx512  @8ca16e2d  human-verified
+= pure-viper-5aa3a31e93:sea  x86_64-avx512  @391fb0ac  zenblend-rounded-rect-aa-verified
 
 ## test_fill_rect eeccff_hermite_400x400
 tolerance off-by-one
